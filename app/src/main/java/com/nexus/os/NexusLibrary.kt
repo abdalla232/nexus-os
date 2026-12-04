@@ -8,6 +8,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -60,6 +61,9 @@ internal fun NexusLibrary(arabic:Boolean){
     var content by remember{mutableStateOf("")}
     var selected by remember{mutableStateOf<LibraryItem?>(null)}
     var remove by remember{mutableStateOf<LibraryItem?>(null)}
+    var exportId by rememberSaveable{mutableStateOf<String?>(null)}
+    var notice by remember{mutableStateOf("")}
+    var exportReview by remember{mutableStateOf<LibraryItem?>(null)}
     LaunchedEffect(Unit){
         try{items=withContext(Dispatchers.IO){store.load()};ready=true}
         catch(e:CancellationException){throw e}
@@ -102,10 +106,32 @@ internal fun NexusLibrary(arabic:Boolean){
             }
         }
     }
+    val exporter=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")){uri->
+        val id=exportId
+        exportId=null
+        if(uri!=null&&id!=null){
+            busy=true;error="";notice=""
+            scope.launch{
+                try{
+                    withContext(Dispatchers.IO){
+                        val item=store.load().firstOrNull{it.id==id}?:error("Item not found")
+                        check(item.kind in listOf("Python","Bash") && digest(item.content)==item.hash)
+                        val bytes=JSONObject().put("format","nexus-script-v1").put("name",item.name)
+                            .put("kind",item.kind).put("content",item.content).put("sha256",item.hash)
+                            .toString().toByteArray(Charsets.UTF_8)
+                        context.contentResolver.openOutputStream(uri,"wt")?.use{it.write(bytes)}?:error("Cannot export document")
+                    }
+                    notice=tr("تم تصدير حزمة السكربت. شغّلها يدوياً في Termux بعد المراجعة.","Script bundle exported. Review and run manually in Termux.")
+                }catch(e:CancellationException){throw e}
+                catch(e:Exception){error=e.message?:"Export failed"}
+                finally{busy=false}
+            }
+        }
+    }
     Card(Modifier.fillMaxWidth()){
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
             Text("Nexus Library",style=MaterialTheme.typography.headlineSmall)
-            Text(tr("محتوى محلي للمراجعة فقط. لا يُرسل إلى الوكيل أو Termux ولا يُنفذ.","Local review-only content. Not sent to AI or Termux, and never executed."))
+            Text(tr("المكتبة محلية. تصدير السكربتات اختياري للتشغيل اليدوي في Termux؛ لا تنفيذ تلقائي أو إرسال للوكيل.","Local library. Optional script export for manual Termux execution; no automatic execution or AI transfer."))
             Text(tr("الحد: 12 عنصراً، 32 KiB لكل عنصر.","Limit: 12 items, 32 KiB each."),style=MaterialTheme.typography.bodySmall)
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(4.dp)){
                 listOf("Python","Bash","Skill").forEach{k->
@@ -126,18 +152,32 @@ internal fun NexusLibrary(arabic:Boolean){
             },enabled=ready&&!busy&&name.isNotBlank()&&content.isNotBlank()&&items.size<MAX_ITEMS,modifier=Modifier.fillMaxWidth()){Text(tr("حفظ للمراجعة","Save for review"))}
             if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
             if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
+            if(notice.isNotBlank())Text(notice,color=MaterialTheme.colorScheme.primary)
             Text(tr("العناصر المحفوظة","Saved items")+" ("+items.size+"/"+MAX_ITEMS+")")
             items.forEach{item->
                 HorizontalDivider()
                 Text(item.name,style=MaterialTheme.typography.titleMedium)
-                Text(item.kind+" · "+tr("التنفيذ معطّل","Execution disabled"))
+                Text(item.kind+" · "+if(item.kind=="Skill")tr("للمراجعة فقط","Review only")else tr("تشغيل يدوي","Manual execution"))
                 Text("SHA-256: "+item.hash.take(16)+"…",style=MaterialTheme.typography.labelSmall)
                 Row{
                     TextButton(onClick={selected=item}){Text(tr("عرض","View"))}
+                    if(item.kind!="Skill")TextButton(enabled=ready&&!busy&&exportId==null,onClick={exportReview=item}){Text(tr("تصدير","Export"))}
                     TextButton(enabled=!busy,onClick={remove=item}){Text(tr("حذف","Delete"))}
                 }
             }
         }
+    }
+    exportReview?.let{item->
+        AlertDialog(onDismissRequest={exportReview=null},title={Text(tr("تصدير السكربت","Export script"))},
+            text={Column(Modifier.heightIn(max=320.dp).verticalScroll(rememberScrollState())){
+                Text(tr("احفظ الحزمة في Downloads. ستتطلب موافقة ثانية في Termux. السكربت الموثوق فقط: يستطيع الوصول إلى ملفات Termux والشبكة بحسب صلاحيات التطبيق.","Save the bundle in Downloads. A second approval is required in Termux. Trusted scripts only: code can access Termux files and network under app permissions."))
+                Spacer(Modifier.height(8.dp))
+                Text(item.kind+" · "+item.name)
+                Text("SHA-256: "+item.hash,style=MaterialTheme.typography.labelSmall)
+                Text(item.content,fontFamily=FontFamily.Monospace)
+            }},
+            confirmButton={TextButton(onClick={exportReview=null;exportId=item.id;exporter.launch("Nexus-script-"+item.id.take(8)+".json")}){Text(tr("تصدير","Export"))}},
+            dismissButton={TextButton(onClick={exportReview=null}){Text(tr("إلغاء","Cancel"))}})
     }
     selected?.let{item->AlertDialog(onDismissRequest={selected=null},title={Text(item.name)},text={
         Column(Modifier.heightIn(max=320.dp).verticalScroll(rememberScrollState())){
