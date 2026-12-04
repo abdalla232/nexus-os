@@ -10,13 +10,15 @@ from http.server import ThreadingHTTPServer
 import nexus_chat_lab as base
 import nexus_tool_provider as tool_provider
 from nexus_jobs import Registry
+from nexus_guardian import Guardian
 from nexus_agent import Proposals, INSTRUCTIONS, local_answer
 
 MAX_BODY = 768 * 1024
 MAX_HISTORY = 12
 LOCK = threading.Lock()
 JOBS = Registry(LOCK)
-PROPOSALS = Proposals(JOBS)
+GUARDIAN = Guardian(JOBS)
+PROPOSALS = Proposals(GUARDIAN)
 ACTIVE_LOCK = threading.Lock()
 ACTIVE = None
 ENGINE = None
@@ -216,6 +218,8 @@ class Handler(base.Handler):
             return
         if self.path == "/health":
             self.fixed(200, {"service": "nexus-lab-v2"})
+        elif self.path == "/guardian":
+            self.fixed(200, GUARDIAN.snapshot())
         elif self.path == "/catalog":
             self.fixed(200, JOBS.catalog())
         elif self.path == "/jobs":
@@ -244,6 +248,26 @@ class Handler(base.Handler):
         if not self.auth():
             self.fixed(401, {"error": "unauthorized"})
             return
+        if self.path in ("/guardian/rule", "/guardian/pause"):
+            try:
+                d = self.payload()
+                if not isinstance(d, dict):
+                    raise ValueError()
+                if self.path == "/guardian/rule":
+                    if set(d) != {"script","enabled"}:
+                        raise ValueError()
+                    result = GUARDIAN.set_rule(d["script"],d["enabled"])
+                else:
+                    if set(d) != {"paused"} or type(d["paused"]) is not bool:
+                        raise ValueError()
+                    PROPOSALS.clear()
+                    result = GUARDIAN.set_pause(d["paused"])
+                self.fixed(200,result)
+            except (ValueError,TypeError,KeyError):
+                self.fixed(400,{"error":"invalid guardian request"})
+            except OSError:
+                self.fixed(503,{"error":"guardian storage unavailable; check status"})
+            return
         if self.path == "/agent/decide":
             try:
                 d = self.payload()
@@ -264,8 +288,8 @@ class Handler(base.Handler):
                 if self.path == "/jobs/start":
                     if set(d) != {"script", "approved"} or d["approved"] is not True:
                         raise ValueError()
-                    row = JOBS.start(d["script"])
-                    self.fixed(200 if row else 409, row or {"error": "busy"})
+                    row = GUARDIAN.start(d["script"],source="manual")
+                    self.fixed(200 if row else 409, row or {"error": "guardian blocked or job unavailable"})
                 else:
                     if set(d) != {"id"} or not identifier(d["id"]):
                         raise ValueError()
@@ -390,9 +414,11 @@ def main():
     if not actual or os.path.realpath(actual) != expected or not os.path.isdir(expected):
         raise SystemExit("Use the dedicated Nexus lab profile.")
     with ThreadingHTTPServer((base.HOST, base.PORT), Handler) as server:
-        JOBS.attach_ledger(os.path.expanduser("~/nexus-builder/manager-data"))
+        directory = os.path.expanduser("~/nexus-builder/manager-data")
+        JOBS.attach_ledger(directory)
+        GUARDIAN.attach(directory)
         server.timeout = 1
-        print("NEXUS V0.9.1 LAB BRIDGE: 127.0.0.1:18765", flush=True)
+        print("NEXUS V0.10 LAB BRIDGE: 127.0.0.1:18765", flush=True)
         print("Temporary pairing token:", base.TOKEN, flush=True)
         print("Trusted local test only. Ctrl+C to stop.", flush=True)
         try:

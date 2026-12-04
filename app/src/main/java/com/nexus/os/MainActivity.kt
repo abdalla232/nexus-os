@@ -62,7 +62,8 @@ private val tiles = listOf(
     Tile("trading","التداول","Trading",Icons.Outlined.ShowChart),
     Tile("system","المراقبة","Monitor",Icons.Outlined.Memory),
     Tile("network","الشبكة","Network",Icons.Outlined.Wifi),
-    Tile("tools","الأدوات","Tools",Icons.Outlined.Build)
+    Tile("tools","الأدوات","Tools",Icons.Outlined.Build),
+    Tile("guardian","الحماية","Guardian",Icons.Outlined.Shield)
 )
 private data class Task(val title:String,val done:Boolean)
 private fun loadTasks(ctx:Context): List<Task> = runCatching {
@@ -166,6 +167,7 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                                             Text(tr(tile.ar,tile.en),fontSize=12.sp,textAlign=TextAlign.Center)
                                         }
                                     }
+                                    repeat(4-line.size) { Spacer(Modifier.weight(1f)) }
                                 }
                             }
                             Glass(Modifier.fillMaxWidth()) {
@@ -199,6 +201,7 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                         "apps" -> NexusApps(arabic) { screen=it }
                         "library" -> NexusLibrary(arabic)
                         "skills", "scripts", "jobs" -> NexusManager(bridge, arabic, screen) { screen=it }
+                        "guardian" -> GuardianPanel(bridge, arabic) { screen=it }
                         "tools" -> ToolProviderPanel(bridge, arabic)
                         "terminal" -> RuntimePanel(arabic)
                         "system" -> Glass(Modifier.fillMaxWidth()) {
@@ -219,7 +222,7 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                             files.forEach { Text(it.name) }
                         }
                         "updates" -> Glass(Modifier.fillMaxWidth()) {
-                            Text("0.9.2-agent-ui-lab")
+                            Text("0.10.0-guardian-lab")
                             Text(tr("لا يوجد محرك تحديث أو استرداد نشط بعد.","No active updater or recovery engine yet."))
                         }
                         else -> Glass(Modifier.fillMaxWidth()) {

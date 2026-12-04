@@ -1,0 +1,134 @@
+"""Lab policy gate for managed fixed diagnostics only. Not a UID security boundary."""
+import json
+import os
+import tempfile
+import threading
+import time
+from pathlib import Path
+from nexus_jobs import CATALOG
+
+class Guardian:
+    def __init__(self, registry):
+        self.registry = registry
+        self.lock = threading.RLock()
+        self.path = None
+        self.paused = True
+        self.allowed = {name: False for name in CATALOG}
+        self.audit = []
+        self.failed = False
+
+    def attach(self, directory):
+        with self.lock:
+            p = Path(directory) / "guardian.json"
+            if p.is_symlink():
+                raise ValueError("Invalid Guardian file")
+            if p.exists():
+                if not p.is_file() or p.stat().st_size > 262144:
+                    raise ValueError("Invalid Guardian file")
+                data = json.loads(p.read_text(encoding="utf-8"))
+                if (not isinstance(data, dict) or set(data) != {"paused","allowed","audit"}
+                        or type(data["paused"]) is not bool
+                        or not isinstance(data["allowed"], dict)
+                        or set(data["allowed"]) != set(CATALOG)
+                        or any(type(v) is not bool for v in data["allowed"].values())
+                        or not isinstance(data["audit"], list) or len(data["audit"]) > 100):
+                    raise ValueError("Invalid Guardian state")
+                for row in data["audit"]:
+                    if (not isinstance(row, dict) or set(row) != {"time","event","script","source","job"}
+                            or type(row["time"]) is not int
+                            or any(not isinstance(row[k],str) or len(row[k]) > 80 for k in ("event","script","source","job"))):
+                        raise ValueError("Invalid audit row")
+                self.paused = data["paused"]
+                self.allowed = data["allowed"]
+                self.audit = data["audit"]
+            else:
+                # Existing diagnostics remain available, but still require each approval.
+                self.paused = False
+                self.allowed = {name: True for name in CATALOG}
+            self.path = p
+            self._event("BRIDGE_STARTED")
+
+    def _save(self):
+        if self.path is None or self.failed:
+            raise OSError("Guardian not ready")
+        temp = None
+        try:
+            fd, temp = tempfile.mkstemp(prefix=".guardian-", dir=self.path.parent)
+            with os.fdopen(fd,"w",encoding="utf-8") as out:
+                json.dump({"paused":self.paused,"allowed":self.allowed,"audit":self.audit},out)
+                out.flush()
+                os.fsync(out.fileno())
+            os.replace(temp,self.path)
+            temp = None
+        except (OSError,ValueError):
+            self.failed = True
+            self.paused = True
+            self.registry.stop_all()
+            raise
+        finally:
+            if temp is not None:
+                try:
+                    os.unlink(temp)
+                except OSError:
+                    pass
+
+    def _event(self, event, script="", source="", job=""):
+        self.audit.insert(0,{"time":int(time.time()),"event":event,"script":script,"source":source,"job":job})
+        del self.audit[100:]
+        self._save()
+
+    def snapshot(self):
+        with self.lock:
+            return {"ready":self.path is not None and not self.failed,
+                    "paused":self.paused,"allowed":dict(self.allowed),
+                    "audit":[dict(row) for row in self.audit[:30]],
+                    "scope":"managed-fixed-diagnostics"}
+
+    def start(self, name, source="agent"):
+        if not isinstance(name,str) or name not in CATALOG or source not in ("agent","manual"):
+            raise ValueError("Unknown action")
+        with self.lock:
+            if self.path is None or self.failed:
+                return None
+            try:
+                if self.paused or not self.allowed[name]:
+                    self._event("DENIED",name,source)
+                    return None
+                self._event("APPROVED",name,source)
+                row = self.registry.start(name)
+                self._event("DISPATCHED" if row else "UNAVAILABLE",name,source,row["id"] if row else "")
+                return row
+            except (OSError,ValueError):
+                return None
+
+    def reject(self, name):
+        with self.lock:
+            if name not in CATALOG:
+                raise ValueError("Unknown action")
+            self._event("REJECTED",name,"agent")
+
+    def set_rule(self, name, enabled):
+        if not isinstance(name,str) or name not in CATALOG or type(enabled) is not bool:
+            raise ValueError("Invalid policy")
+        with self.lock:
+            if self.path is None or self.failed:
+                raise OSError("Guardian unavailable")
+            self.allowed[name] = enabled
+            self._event("RULE_ENABLED" if enabled else "RULE_DISABLED",name,"owner")
+            # Disabling affects future dispatches. Use pause to cancel running work.
+            return self.snapshot()
+
+    def set_pause(self, paused):
+        if type(paused) is not bool:
+            raise ValueError("Invalid pause")
+        with self.lock:
+            if paused:
+                self.paused = True
+                stopped = self.registry.stop_all()
+            else:
+                if self.path is None or self.failed:
+                    raise OSError("Guardian unavailable")
+                self.paused = False
+                stopped = 0
+            self._event("PAUSED" if paused else "RESUMED",source="owner")
+            return {**self.snapshot(),"stop_requested":stopped}

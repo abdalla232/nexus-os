@@ -144,6 +144,19 @@ class Registry:
             self._record()
             return True
 
+    def stop_all(self):
+        with self.lock:
+            count = 0
+            for row in self.rows:
+                event = self.cancel.get(row["id"])
+                if event is not None and row["status"] in ACTIVE:
+                    event.set()
+                    row["status"] = "STOPPING"
+                    count += 1
+            if count:
+                self._record()
+            return count
+
     def shutdown(self):
         with self.lock:
             self.closing = True

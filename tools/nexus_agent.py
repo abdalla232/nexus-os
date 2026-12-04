@@ -81,6 +81,8 @@ class Proposals:
                 return 409, {"error": "proposal mismatch"}
             if approved is False:
                 self.pending = None
+                if hasattr(self.registry, "reject"):
+                    self.registry.reject(row["script"])
                 return 200, {"rejected": True}
             if approved is not True:
                 return 400, {"error": "explicit decision required"}

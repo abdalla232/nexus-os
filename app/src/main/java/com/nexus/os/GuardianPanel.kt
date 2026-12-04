@@ -1,0 +1,124 @@
+package com.nexus.os
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.*
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.Proxy
+import java.net.URL
+import java.text.DateFormat
+import java.util.Date
+
+private suspend fun guardianRequest(token:String,path:String,body:JSONObject?=null):JSONObject=withContext(Dispatchers.IO){
+    val c=URL("http://127.0.0.1:18765"+path).openConnection(Proxy.NO_PROXY) as HttpURLConnection
+    try{
+        c.instanceFollowRedirects=false;c.useCaches=false;c.connectTimeout=5000;c.readTimeout=10000
+        c.setRequestProperty("Authorization","Bearer "+token)
+        if(body!=null){
+            c.requestMethod="POST";c.doOutput=true;c.setRequestProperty("Content-Type","application/json")
+            val bytes=body.toString().toByteArray(Charsets.UTF_8)
+            c.setFixedLengthStreamingMode(bytes.size);c.outputStream.use{it.write(bytes)}
+        }
+        check(c.responseCode==200){"Guardian HTTP "+c.responseCode}
+        JSONObject(c.inputStream.bufferedReader().use{it.readText()})
+    }finally{c.disconnect()}
+}
+
+@Composable
+internal fun GuardianPanel(state:NexusChatState,arabic:Boolean,open: (String)->Unit){
+    fun tr(ar:String,en:String)=if(arabic)ar else en
+    val scope=rememberCoroutineScope()
+    var data by remember{mutableStateOf<JSONObject?>(null)}
+    var error by remember{mutableStateOf("")}
+    var busy by remember{mutableStateOf(false)}
+    var confirmResume by remember{mutableStateOf(false)}
+    var audit by remember{mutableStateOf(false)}
+    val scripts=listOf("python_check" to tr("اختبار Python","Python self-test"),
+        "tools_check" to tr("فحص الأدوات","Tool availability"),
+        "workspace_check" to tr("اختبار مساحة مؤقتة","Temporary workspace"))
+    fun request(path:String="/guardian",body:JSONObject?=null){
+        if(!state.connected||busy)return
+        busy=true;error=""
+        val token=state.token
+        scope.launch{
+            try{data=guardianRequest(token,path,body)}
+            catch(e:CancellationException){throw e}
+            catch(e:Exception){
+                error=tr("لم يتأكد الطلب. أعد قراءة الحالة.","Request not confirmed. Refresh status.")+" "+(e.message?:"")
+                data=null
+            }
+            finally{busy=false}
+        }
+    }
+    LaunchedEffect(state.connected,state.token){data=null;error="";if(state.connected)request()}
+    val current=data
+    val ready=current?.optBoolean("ready")==true
+    val paused=current?.optBoolean("paused",true)!=false
+    Card(Modifier.fillMaxWidth()){
+        Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+            Text("Nexus Guardian",style=MaterialTheme.typography.headlineSmall)
+            Text(tr("سياسات المهام التشخيصية المدمجة فقط. لا يعزل Termux أو يتحكم بالتطبيقات الأخرى.",
+                "Policy gate for built-in diagnostic jobs only. Not Termux isolation or control of other apps."))
+            if(!state.connected)Button(onClick={open("ai")}){Text(tr("اربط الوكيل","Pair agent"))}
+            if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
+            if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
+            Text(if(!ready)tr("الحالة غير مؤكدة أو التخزين غير متاح","Status unknown or storage unavailable")
+                else if(paused)tr("المهام محظورة","Jobs paused")else tr("المهام مسموحة بعد الموافقة","Jobs enabled with approval"),
+                style=MaterialTheme.typography.titleMedium)
+            Button(enabled=state.connected&&!busy,onClick={
+                request("/guardian/pause",JSONObject().put("paused",true))
+            },colors=ButtonDefaults.buttonColors(containerColor=MaterialTheme.colorScheme.error,onContainerColor=MaterialTheme.colorScheme.onError),
+                modifier=Modifier.fillMaxWidth()){Text(tr("إيقاف طارئ للمهام","Emergency pause jobs"))}
+            OutlinedButton(enabled=ready&&paused&&!busy,onClick={confirmResume=true},modifier=Modifier.fillMaxWidth()){
+                Text(tr("استئناف السماح بالمهام","Resume job permissions"))
+            }
+            Text(tr("الإيقاف يمنع بدء مهام جديدة ويطلب إلغاء المهام النشطة. لا يعيد تشغيلها تلقائياً.",
+                "Pause blocks new jobs and requests cancellation of active jobs. Resume never restarts them."),style=MaterialTheme.typography.bodySmall)
+            OutlinedButton(enabled=state.connected&&!busy,onClick={request()},modifier=Modifier.fillMaxWidth()){Text(tr("تحديث الحالة","Refresh status"))}
+        }
+    }
+    if(current!=null){
+        Card(Modifier.fillMaxWidth()){
+            Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                Text(tr("سياسة الأدوات","Tool policy"),style=MaterialTheme.typography.titleMedium)
+                Text(tr("السماح لا يلغي الموافقة لكل مهمة. تعطيل أداة يمنع التشغيل الجديد فقط.","Allow still requires each approval. Disabling a tool blocks future starts only."),style=MaterialTheme.typography.bodySmall)
+                val allowed=current.optJSONObject("allowed")
+                scripts.forEach{(id,title)->
+                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                        Text(title,Modifier.weight(1f))
+                        Switch(checked=allowed?.optBoolean(id)==true,enabled=ready&&!busy,onCheckedChange={enabled->
+                            request("/guardian/rule",JSONObject().put("script",id).put("enabled",enabled))
+                        })
+                    }
+                }
+                HorizontalDivider()
+                Text(tr("الملفات الخارجية، الأوامر الحرة، المهارات المستوردة: غير مفعلة عبر الوكيل.","External files, arbitrary commands, imported skills: not enabled through agent."))
+            }
+        }
+        Card(Modifier.fillMaxWidth()){
+            Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                Text(tr("سجل التدقيق","Audit log"),style=MaterialTheme.typography.titleMedium)
+                TextButton(onClick={audit=!audit}){Text(if(audit)tr("إخفاء","Hide")else tr("آخر 30 حدثاً","Last 30 events"))}
+                if(audit){
+                    val rows=current.optJSONArray("audit")
+                    for(i in 0 until minOf(rows?.length()?:0,30)){
+                        val row=rows!!.getJSONObject(i)
+                        HorizontalDivider()
+                        TechnicalText(row.optString("event")+" · "+row.optString("source"))
+                        if(row.optString("script").isNotEmpty())TechnicalText(row.optString("script"))
+                        Text(DateFormat.getDateTimeInstance().format(Date(row.optLong("time")*1000)),style=MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+        }
+    }
+    if(confirmResume)AlertDialog(onDismissRequest={confirmResume=false},title={Text(tr("استئناف السماح؟","Resume permissions?"))},
+        text={Text(tr("لا يتم تشغيل أي مهمة تلقائياً؛ ستحتاج موافقة جديدة.","No automatic task restart; fresh approval required."))},
+        confirmButton={TextButton(onClick={confirmResume=false;request("/guardian/pause",JSONObject().put("paused",false))}){Text(tr("استئناف","Resume"))}},
+        dismissButton={TextButton(onClick={confirmResume=false}){Text(tr("إلغاء","Cancel"))}})
+}
