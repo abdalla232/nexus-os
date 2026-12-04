@@ -13,6 +13,10 @@ import android.view.inputmethod.EditorInfo;
 import android.text.InputType;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.ImageButton;
+import android.widget.PopupMenu;
+import android.view.KeyEvent;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -35,11 +39,13 @@ public final class TerminalActivity extends Activity {
     private TextView output, indicator;
     private EditText input;
     private ScrollView scroll;
-    private Button send, start, stop;
+    private ImageButton send;
+    private Button start, stop;
+    private boolean wasReady, pendingKeyboard;
     private int historyPos;
     private final android.content.ServiceConnection connection=new android.content.ServiceConnection(){
         @Override public void onServiceConnected(android.content.ComponentName n, android.os.IBinder b){
-            service=((TerminalService.LocalBinder)b).service();lastVersion=-1;historyPos=service.history().size();render();
+            service=((TerminalService.LocalBinder)b).service();lastVersion=-1;historyPos=service.history().size();wasReady=false;render();
         }
         @Override public void onServiceDisconnected(android.content.ComponentName n){service=null;lastVersion=-1;render();}
     };
@@ -84,6 +90,7 @@ public final class TerminalActivity extends Activity {
         actions.addView(start, weight());
         actions.addView(stop, weight());
         actions.addView(button("Clear", v -> { if(service!=null)service.clear(); render(); }), weight());
+        actions.addView(button("Copy", v -> copyConsole()), weight());
         root.addView(actions);
 
         output = label("", 14, fg);
@@ -91,26 +98,36 @@ public final class TerminalActivity extends Activity {
         output.setPadding(dp(12),dp(10),dp(12),dp(10));
         output.setLineSpacing(dp(2),1f);
         output.setTextIsSelectable(true);
+        output.setOnClickListener(v -> focusInput(true));
         output.setGravity(Gravity.TOP | Gravity.LEFT);
         output.setTextDirection(View.TEXT_DIRECTION_LTR);
         scroll = new ScrollView(this);
         scroll.setFillViewport(true);
+        scroll.setOnClickListener(v -> focusInput(true));
         scroll.setBackground(surface(0xff11101a,0xff363147,16));
         scroll.addView(output);
         LinearLayout.LayoutParams consoleParams=new LinearLayout.LayoutParams(-1,0,1);
         consoleParams.setMargins(0,dp(8),0,dp(8));root.addView(scroll,consoleParams);
 
-        LinearLayout historyRow = new LinearLayout(this);
-        historyRow.addView(button("↑ History", v -> navigateHistory(-1)), weight());
-        historyRow.addView(button("↓ History", v -> navigateHistory(1)), weight());
-        historyRow.addView(button("Copy", v -> {
-            String text;
-            text = service == null ? "" : service.snapshot();
-            android.content.ClipboardManager clip = (android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
-            if (clip != null) clip.setPrimaryClip(android.content.ClipData.newPlainText("Nexus Terminal", text));
-            Toast.makeText(this, "Console copied", Toast.LENGTH_SHORT).show();
-        }), weight());
-        root.addView(historyRow);
+        // Two rows of working local editor/history keys. PTY-only keys are deferred.
+        LinearLayout row1 = new LinearLayout(this);
+        addKey(row1,"ESC","Hide keyboard",v -> hideKeyboard());
+        addKey(row1,"/","Insert slash",v -> insert("/"));
+        addKey(row1,"-","Insert hyphen",v -> insert("-"));
+        addKey(row1,"HOME","Beginning of command",v -> moveCursor(0));
+        addKey(row1,"↑","Previous command",v -> navigateHistory(-1));
+        addKey(row1,"END","End of command",v -> moveCursor(input.length()));
+        addKey(row1,"PGUP","Scroll output up",v -> scroll.smoothScrollBy(0,-scroll.getHeight()));
+        root.addView(row1);
+        LinearLayout row2 = new LinearLayout(this);
+        addKey(row2,"TAB","Insert tab, no completion yet",v -> insert("\t"));
+        addKey(row2,"CTRL","Local control-key shortcuts",v -> controlMenu(v));
+        addKey(row2,"|","Insert pipe",v -> insert("|"));
+        addKey(row2,"←","Cursor left",v -> moveCursor(cursor()-1));
+        addKey(row2,"↓","Next command",v -> navigateHistory(1));
+        addKey(row2,"→","Cursor right",v -> moveCursor(cursor()+1));
+        addKey(row2,"PGDN","Scroll output down",v -> scroll.smoothScrollBy(0,scroll.getHeight()));
+        root.addView(row2);
 
         LinearLayout commandRow = new LinearLayout(this);
         input = new EditText(this);
@@ -119,18 +136,28 @@ public final class TerminalActivity extends Activity {
         input.setPadding(dp(12),dp(10),dp(12),dp(10));
         input.setTypeface(Typeface.MONOSPACE);
         input.setTextDirection(View.TEXT_DIRECTION_LTR);
+        input.setFocusableInTouchMode(true);
+        input.setSelectAllOnFocus(false);
         input.setHint("$  Enter command");
         input.setSingleLine(true);
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
         input.setImeOptions(EditorInfo.IME_ACTION_SEND | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
         input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(4096)});
         input.setOnEditorActionListener((v, action, event) -> {
-            if (action == EditorInfo.IME_ACTION_SEND) { sendCommand(); return true; }
+            if (action == EditorInfo.IME_ACTION_SEND || (event != null && event.getKeyCode()==KeyEvent.KEYCODE_ENTER && event.getAction()==KeyEvent.ACTION_DOWN)) { sendCommand(); return true; }
             return false;
         });
-        send = button("Send", v -> sendCommand());
+        send = new ImageButton(this);
+        send.setImageResource(com.nexus.runtime.R.drawable.ic_terminal_send);
+        send.setImageTintList(android.content.res.ColorStateList.valueOf(0xfff3eeff));
+        send.setContentDescription("Send command"); send.setTooltipText("Send command");
+        send.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x44ffffff),surface(0xff67549a,0xff8e7fc3,12),null));
+        send.setScaleType(android.widget.ImageView.ScaleType.CENTER_INSIDE);send.setPadding(dp(12),dp(12),dp(12),dp(12));
+        send.setFocusable(false);send.setOnClickListener(v -> sendCommand());
+        commandRow.setGravity(Gravity.CENTER_VERTICAL);
         commandRow.addView(input, new LinearLayout.LayoutParams(0,-2,1));
-        commandRow.addView(send, new LinearLayout.LayoutParams(-2,-2));
+        LinearLayout.LayoutParams sendParams = new LinearLayout.LayoutParams(dp(48),dp(48));sendParams.setMargins(dp(6),0,0,0);
+        commandRow.addView(send, sendParams);
         root.addView(commandRow);
         setContentView(root);
         if(android.os.Build.VERSION.SDK_INT>=33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=android.content.pm.PackageManager.PERMISSION_GRANTED && !getPreferences(0).getBoolean("asked_notifications",false)) {
@@ -160,7 +187,7 @@ public final class TerminalActivity extends Activity {
             if(v!=lastVersion){
                 boolean follow=output.getHeight()-scroll.getHeight()-scroll.getScrollY()<dp(48);
                 output.setText(s.snapshot());lastVersion=v;
-                if(follow)scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
+                if(follow)scroll.post(() -> scroll.scrollTo(0, Math.max(0,output.getHeight()-scroll.getHeight())));
             }
         }
         indicator.setText(s==null?"Connecting to runtime…":s.status());
@@ -168,19 +195,98 @@ public final class TerminalActivity extends Activity {
         boolean active=s!=null&&s.active(),ready=s!=null&&s.ready();
         start.setEnabled(s!=null&&!active);stop.setEnabled(active&&!s.stopping());
         send.setEnabled(ready);input.setEnabled(ready);
+        if (ready && !wasReady) { pendingKeyboard=true; focusPendingKeyboard(); }
+        if (!ready) pendingKeyboard=false;
+        wasReady=ready;
         start.setAlpha(start.isEnabled()?1f:.45f);stop.setAlpha(stop.isEnabled()?1f:.45f);send.setAlpha(ready?1f:.45f);
+    }
+    private void addKey(LinearLayout row,String title,String description,View.OnClickListener click){
+        Button b=button(title,click);
+        b.setTextSize(11);b.setPadding(dp(1),0,dp(1),0);
+        b.setContentDescription(description);b.setTooltipText(description);b.setFocusable(false);
+        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(40),1);
+        p.setMargins(dp(2),dp(2),dp(2),dp(2));row.addView(b,p);
+    }
+    private void copyConsole(){
+        String text=service==null?"":service.snapshot();
+        android.content.ClipboardManager clip=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
+        if(clip!=null)clip.setPrimaryClip(android.content.ClipData.newPlainText("Nexus Terminal",text));
+        Toast.makeText(this,"Console copied",Toast.LENGTH_SHORT).show();
+    }
+    private void focusInput(boolean keyboard){
+        if(input==null||!input.isEnabled())return;
+        input.requestFocus();
+        if(keyboard){
+            InputMethodManager manager=(InputMethodManager)getSystemService(INPUT_METHOD_SERVICE);
+            if(manager!=null)input.post(() -> {
+                if(visible&&!closed&&input.isEnabled()&&input.hasFocus()&&hasWindowFocus())
+                    manager.showSoftInput(input,InputMethodManager.SHOW_IMPLICIT);
+            });
+        }
+    }
+    private void focusPendingKeyboard(){
+        if(pendingKeyboard&&visible&&hasWindowFocus()&&input!=null&&input.isEnabled()){
+            pendingKeyboard=false;focusInput(true);
+        }
+    }
+    @Override public void onWindowFocusChanged(boolean focused){
+        super.onWindowFocusChanged(focused);
+        if(focused)focusPendingKeyboard();
+    }
+    private void hideKeyboard(){
+        InputMethodManager manager=(InputMethodManager)getSystemService(INPUT_METHOD_SERVICE);
+        if(manager!=null&&input!=null)manager.hideSoftInputFromWindow(input.getWindowToken(),0);
+    }
+    private int cursor(){
+        return Math.max(0,Math.min(input.length(),input.getSelectionEnd()));
+    }
+    private void moveCursor(int position){
+        if(!input.isEnabled())return;
+        focusInput(true);input.setSelection(Math.max(0,Math.min(input.length(),position)));
+    }
+    private void insert(String value){
+        if(!input.isEnabled())return;
+        int start=Math.max(0,Math.min(input.getSelectionStart(),input.getSelectionEnd()));
+        int end=Math.max(start,Math.max(input.getSelectionStart(),input.getSelectionEnd()));
+        start=Math.min(start,input.length());end=Math.min(end,input.length());
+        input.getText().replace(start,end,value);focusInput(true);
+    }
+    private void controlMenu(View anchor){
+        if(!input.isEnabled())return;
+        PopupMenu menu=new PopupMenu(this,anchor);
+        String[] labels={"Ctrl+A · Line start","Ctrl+E · Line end","Ctrl+U · Delete before cursor","Ctrl+K · Delete after cursor","Ctrl+W · Delete previous word","Ctrl+L · Clear console","Paste"};
+        for(int i=0;i<labels.length;i++)menu.getMenu().add(0,i, i,labels[i]);
+        menu.setOnMenuItemClickListener(item -> {
+            int pos=cursor();
+            switch(item.getItemId()){
+                case 0: moveCursor(0);break;
+                case 1: moveCursor(input.length());break;
+                case 2: input.getText().delete(0,pos);break;
+                case 3: input.getText().delete(pos,input.length());break;
+                case 4:
+                    int from=pos;
+                    while(from>0&&Character.isWhitespace(input.getText().charAt(from-1)))from--;
+                    while(from>0&&!Character.isWhitespace(input.getText().charAt(from-1)))from--;
+                    input.getText().delete(from,pos);break;
+                case 5: if(service!=null)service.clear();render();break;
+                case 6: input.onTextContextMenuItem(android.R.id.paste);break;
+                default:return false;
+            }
+            focusInput(true);return true;
+        });menu.show();
     }
     private void navigateHistory(int delta){
         if(service==null)return;
         ArrayList<String> history=service.history();
         if(history.isEmpty())return;
         historyPos=Math.max(0,Math.min(history.size(),historyPos+delta));
-        input.setText(historyPos==history.size()?"":history.get(historyPos));input.setSelection(input.length());
+        if(!input.isEnabled())return;
+        input.setText(historyPos==history.size()?"":history.get(historyPos));input.setSelection(input.length());focusInput(true);
     }
     private void sendCommand(){
         if(service==null)return;
         if(service.send(input.getText().toString())){
-            historyPos=service.history().size();input.setText("");
+            historyPos=service.history().size();input.setText("");focusInput(true);
         }else Toast.makeText(this,"Not ready, invalid command, or queue full",Toast.LENGTH_SHORT).show();
     }
     private void startSession(){
@@ -196,7 +302,7 @@ public final class TerminalActivity extends Activity {
     }
     @Override protected void onStop(){
         visible=false;ui.removeCallbacks(refresh);
-        if(bound){unbindService(connection);bound=false;}service=null;lastVersion=-1;
+        if(bound){unbindService(connection);bound=false;}service=null;lastVersion=-1;wasReady=false;pendingKeyboard=false;
         super.onStop();
     }
     @Override protected void onDestroy(){closed=true;ui.removeCallbacksAndMessages(null);super.onDestroy();}
