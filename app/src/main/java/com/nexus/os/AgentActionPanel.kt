@@ -9,6 +9,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.Alignment
 import kotlinx.coroutines.*
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -52,7 +53,7 @@ internal fun AgentActionPanel(state:NexusChatState,arabic:Boolean,scope:Coroutin
     val proposal=state.proposal
     val jobId=state.agentJob
     var detail by remember(jobId){mutableStateOf<JSONObject?>(null)}
-    var inspect by remember{mutableStateOf(false)}
+    var inspect by remember(jobId){mutableStateOf(false)}
     var remaining by remember(proposal){mutableStateOf(300L)}
     LaunchedEffect(proposal){
         if(proposal==null)return@LaunchedEffect
@@ -100,32 +101,54 @@ internal fun AgentActionPanel(state:NexusChatState,arabic:Boolean,scope:Coroutin
         Card(Modifier.fillMaxWidth()){
             Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
                 Text(tr("اقتراح مهمة · لم تُنفذ","Proposed action · not executed"),style=MaterialTheme.typography.labelMedium)
-                Text(title,style=MaterialTheme.typography.titleSmall)
+                Text(title,style=MaterialTheme.typography.titleMedium)
+                TechnicalText(remaining.toString()+" s",style=MaterialTheme.typography.labelSmall)
                 Text(if(proposal.script=="workspace_check")tr("كتابة وقراءة ملف مؤقت فقط","Write and read a disposable file only")else tr("فحص تشخيصي للقراءة","Read-only diagnostic"),style=MaterialTheme.typography.bodySmall)
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
                     Button(enabled=!state.agentBusy&&remaining>0,onClick={decide(proposal,true)}){Text(tr("موافقة وتشغيل","Approve & run"))}
                     TextButton(enabled=!state.agentBusy,onClick={decide(proposal,false)}){Text(tr("رفض","Reject"))}
-                    Text(remaining.toString()+"s",style=MaterialTheme.typography.labelSmall)
+                    // Countdown is shown separately to preserve touch target widths.
                 }
             }
         }
     }
     if(jobId!=null){
-        val status=detail?.optString("status")?:tr("بانتظار النتيجة","Awaiting result")
-        Card(Modifier.fillMaxWidth()){
-            Row(Modifier.padding(8.dp).fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
-                Column(Modifier.weight(1f)){
-                    Text(tr("نتيجة التنفيذ الفعلية","Actual job result"),style=MaterialTheme.typography.labelMedium)
-                    Text(status,style=MaterialTheme.typography.titleSmall)
+        val status=detail?.optString("status").orEmpty()
+        val task=when(detail?.optString("script")){
+            "python_check"->tr("اختبار Python","Python self-test")
+            "tools_check"->tr("فحص توفر الأدوات","Tool availability")
+            "workspace_check"->tr("اختبار مجلد مؤقت","Temporary workspace test")
+            else->tr("مهمة تشخيصية","Diagnostic job")
+        }
+        val label=when(status){
+            "COMPLETED"->tr("اكتمل التنفيذ","Completed")
+            "FAILED"->tr("فشل التنفيذ","Failed")
+            "TIMEOUT"->tr("انتهت المهلة","Timed out")
+            "STOPPED"->tr("تم الإيقاف","Stopped")
+            "INTERRUPTED"->tr("انقطع التنفيذ","Interrupted")
+            "QUEUED"->tr("بانتظار التنفيذ","Queued")
+            "RUNNING"->tr("قيد التنفيذ","Running")
+            "STOPPING"->tr("جارٍ الإيقاف","Stopping")
+            else->tr("بانتظار النتيجة","Awaiting result")
+        }
+        Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(
+            containerColor=if(status=="COMPLETED") MaterialTheme.colorScheme.secondaryContainer
+            else MaterialTheme.colorScheme.surfaceVariant)){
+            Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                Text(tr("نتيجة التنفيذ الفعلية","Actual job result"),style=MaterialTheme.typography.labelMedium)
+                Text(task,style=MaterialTheme.typography.titleMedium)
+                Text(label,style=MaterialTheme.typography.bodyMedium)
+                if(status.isNotEmpty())TechnicalText(status+" · "+(detail?.optLong("elapsed_ms")?:0L)+" ms")
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End,verticalAlignment=Alignment.CenterVertically){
+                    TextButton(enabled=detail!=null,onClick={inspect=true}){Text(tr("التفاصيل","Details"))}
+                    TextButton(onClick={state.agentJob=null}){Text(tr("إخفاء","Hide"))}
                 }
-                TextButton(enabled=detail!=null,onClick={inspect=true}){Text(tr("النتيجة","Result"))}
-                TextButton(onClick={state.agentJob=null}){Text(tr("إخفاء","Hide"))}
             }
         }
     }
     if(inspect&&detail!=null)AlertDialog(onDismissRequest={inspect=false},title={Text(tr("سجل المهمة","Job log"))},
-        text={Column(Modifier.heightIn(max=300.dp).verticalScroll(rememberScrollState())){
-            Text(detail!!.optString("status")+" · "+detail!!.optLong("elapsed_ms")+" ms")
-            Text(detail!!.optString("log").take(4096),fontFamily=FontFamily.Monospace)
+        text={Column(Modifier.heightIn(max=300.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
+            TechnicalText(detail!!.optString("status")+" · "+detail!!.optLong("elapsed_ms")+" ms")
+            TechnicalText(detail!!.optString("log").take(4096))
         }},confirmButton={TextButton(onClick={inspect=false}){Text(tr("إغلاق","Close"))}})
 }

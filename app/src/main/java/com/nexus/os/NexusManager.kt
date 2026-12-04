@@ -142,8 +142,8 @@ internal fun NexusManager(state:NexusChatState, arabic:Boolean, section:String, 
                     jobs.forEach{item->
                         HorizontalDivider()
                         Text(scripts.firstOrNull{it.id==item.script}?.let{if(arabic)it.ar else it.en}?:item.script,style=MaterialTheme.typography.titleMedium)
-                        Text(item.status+" · "+item.ms+" ms")
-                        if(item.log.isNotBlank())Text(item.log,fontFamily=FontFamily.Monospace,style=MaterialTheme.typography.bodySmall)
+                        TechnicalText(item.status+" · "+item.ms+" ms")
+                        if(item.log.isNotBlank())TechnicalText(item.log)
                         if(item.active)OutlinedButton(enabled=item.status!="STOPPING"&&!sending,onClick={
                             sending=true;val token=state.token
                             scope.launch{
