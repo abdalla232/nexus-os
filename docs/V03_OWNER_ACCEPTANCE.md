@@ -1,0 +1,5 @@
+# V0.3 owner acceptance — 2026-12-05
+Tested candidate: c31c00ff7869ffaf79d466d94a69d1c5390e7ed3.
+The owner reported that everything worked and response speed improved. The eight UI acceptance checklist entries were checked: pairing, model discovery, send/receive, conversation continuity, new chats, restoring previous chats, stop response, UI smoothness.
+This is owner-reported on-device acceptance, not independently instrumented QA. No new numerical benchmark, resource/thermal measurement, restart fault injection, or security isolation verification has been supplied. No production security claim. Preserve the tested code at baseline/v0.3-lab; V0.2.1 remains unchanged. No trading projects or Termux package changes.
+Next phase proposal: isolated Android runtime foundation. First design and verify separate Android package identity/UID and a minimal authenticated, explicitly bounded IPC contract; avoid arbitrary shell endpoint, broad permissions, root, or shared credentials. Add a narrow capability test before expanding toward Forge, Guardian and Recovery.
