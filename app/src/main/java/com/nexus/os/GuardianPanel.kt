@@ -72,7 +72,7 @@ internal fun GuardianPanel(state:NexusChatState,arabic:Boolean,open: (String)->U
                 style=MaterialTheme.typography.titleMedium)
             Button(enabled=state.connected&&!busy,onClick={
                 request("/guardian/pause",JSONObject().put("paused",true))
-            },colors=ButtonDefaults.buttonColors(containerColor=MaterialTheme.colorScheme.error,onContainerColor=MaterialTheme.colorScheme.onError),
+            },colors=ButtonDefaults.buttonColors(containerColor=MaterialTheme.colorScheme.error,contentColor=MaterialTheme.colorScheme.onError),
                 modifier=Modifier.fillMaxWidth()){Text(tr("إيقاف طارئ للمهام","Emergency pause jobs"))}
             OutlinedButton(enabled=ready&&paused&&!busy,onClick={confirmResume=true},modifier=Modifier.fillMaxWidth()){
                 Text(tr("استئناف السماح بالمهام","Resume job permissions"))
