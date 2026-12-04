@@ -1,0 +1,40 @@
+workflows:
+  nexus-native-preview:
+    name: Nexus OS native debug APK
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    environment:
+      java: 17
+    scripts:
+      - name: Set up pinned Gradle and SDK
+        script: |
+          set -eu
+          DIST="gradle-8.9-bin.zip"
+          BASE="https://services.gradle.org/distributions"
+          TOOL_DIR="$CM_BUILD_DIR/.ci-tools"
+          mkdir -p "$TOOL_DIR"
+          curl --fail --location --retry 2 "$BASE/$DIST" -o "$TOOL_DIR/$DIST"
+          curl --fail --location --retry 2 "$BASE/$DIST.sha256" -o "$TOOL_DIR/$DIST.sha256"
+          (cd "$TOOL_DIR"; printf '%s  %s\n' "$(cat "$DIST.sha256")" "$DIST" | shasum -a 256 -c -; unzip -q "$DIST")
+          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          test -n "$SDK"
+          printf 'sdk.dir=%s\n' "$SDK" > "$CM_BUILD_DIR/local.properties"
+          sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Compile and lint
+        script: |
+          set -eu
+          "$CM_BUILD_DIR/.ci-tools/gradle-8.9/bin/gradle" --no-daemon :app:assembleDebug :app:lintDebug
+      - name: Verify APK package and permissions
+        script: |
+          set -eu
+          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          AAPT="$SDK/build-tools/35.0.0/aapt"
+          APK="$CM_BUILD_DIR/app/build/outputs/apk/debug/app-debug.apk"
+          "$AAPT" dump badging "$APK" | grep -F "package: name='com.nexus.os.preview'"
+          "$AAPT" dump permissions "$APK"
+          if "$AAPT" dump permissions "$APK" | grep -E 'android.permission.(INTERNET|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|MANAGE_EXTERNAL_STORAGE)'; then exit 1; fi
+          (cd "$(dirname "$APK")"; shasum -a 256 app-debug.apk > SHA256SUMS)
+    artifacts:
+      - app/build/outputs/apk/debug/app-debug.apk
+      - app/build/outputs/apk/debug/SHA256SUMS
+      - app/build/reports/lint-results-debug.html
