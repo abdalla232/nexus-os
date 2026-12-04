@@ -207,7 +207,7 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
     Column(modifier.padding(bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             TextButton(enabled = !state.busy, onClick = { history = true }) { Text(tr("الجلسات", "Chats")) }
-            TextButton(enabled = !state.busy, onClick = { state.newChat() }) { Text(tr("+ جديدة", "+ New")) }
+            TextButton(enabled = !state.busy && state.sessions.size < 8, onClick = { state.newChat() }) { Text(tr("+ جديدة", "+ New")) }
             TextButton(enabled = !state.busy && state.connected, onClick = { settings = true }) { Text(tr("النموذج", "Model")) }
             if (state.connected) TextButton(enabled = !state.busy, onClick = { state.connected = false; state.token = "" }) { Text(tr("فصل", "Disconnect")) }
         }
@@ -273,6 +273,7 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
     if (history) AlertDialog(onDismissRequest = { history = false },
         title = { Text(tr("المحادثات المحلية", "Local chats")) },
         text = { LazyColumn(Modifier.heightIn(max = 320.dp)) {
+            item { Text(tr("الحد: 8 محادثات، آخر 12 تبادلاً لكل محادثة.", "Limit: 8 chats, last 12 exchanges per chat."), style = MaterialTheme.typography.bodySmall) }
             itemsIndexed(state.sessions) { i, s ->
                 TextButton(onClick = { state.select(s.id); history = false }) { Text(s.name.ifBlank { tr("محادثة ", "Chat ") + (i+1) }) }
             }

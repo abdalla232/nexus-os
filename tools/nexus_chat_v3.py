@@ -9,7 +9,7 @@ import uuid
 from http.server import ThreadingHTTPServer
 import nexus_chat_lab as base
 
-MAX_BODY = 160 * 1024
+MAX_BODY = 768 * 1024
 MAX_HISTORY = 12
 LOCK = threading.Lock()
 ACTIVE_LOCK = threading.Lock()
@@ -43,6 +43,7 @@ def validate(data):
     for k in ("model", "effort", "tier"):
         if not isinstance(data.get(k), str) or len(data[k]) > 100:
             raise ValueError()
+    data["history"] = history
     return data
 
 class Engine(base.WarmCodex):
