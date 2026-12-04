@@ -1,6 +1,7 @@
 package com.nexus.runtime;
 
 import android.app.Activity;
+import android.content.Intent;
 import android.os.Bundle;
 import android.os.Process;
 import android.os.SystemClock;
@@ -41,6 +42,10 @@ public final class RuntimeActivity extends Activity {
         description.setText("Local system shell test only. No Termux packages, network or remote command interface.\nPackage: " + getPackageName() + "\nAndroid UID: " + Process.myUid());
         layout.addView(description);
         run = new Button(this); run.setText("Run local shell test"); layout.addView(run);
+        Button terminal = new Button(this);
+        terminal.setText("Open Nexus Terminal");
+        terminal.setOnClickListener(v -> startActivity(new Intent(this, TerminalActivity.class)));
+        layout.addView(terminal);
         output = new TextView(this); output.setTextSize(14); output.setTypeface(Typeface.MONOSPACE);
         output.setTextIsSelectable(true); output.setText("Ready");
         ScrollView scroller = new ScrollView(this); scroller.addView(output);

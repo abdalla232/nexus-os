@@ -8,6 +8,8 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <activity android:name=".TerminalActivity" android:exported="false" android:launchMode="singleTop"
+            android:windowSoftInputMode="adjustResize"/>
         <service android:name=".ProbeService" android:exported="true"
             android:permission="com.nexus.runtime.permission.PROBE"/>
     </application>
