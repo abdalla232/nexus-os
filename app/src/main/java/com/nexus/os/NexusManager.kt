@@ -48,7 +48,8 @@ internal fun NexusApps(arabic:Boolean, open:(String)->Unit) {
                 "tools" to tr("Termux — الأدوات","Termux — tools"),
                 "scripts" to tr("Scripts — السكربتات","Scripts — diagnostics"),
                 "skills" to tr("Skills — المهارات","Skills — catalog"),
-                "jobs" to tr("Jobs — سجل التنفيذ","Jobs — execution log")
+                "jobs" to tr("Jobs — سجل التنفيذ","Jobs — execution log"),
+                "library" to tr("Library — مكتبتي","Library — imported content")
             ).forEach{(id,title)->
                 OutlinedButton(onClick={open(id)},modifier=Modifier.fillMaxWidth()){Text(title)}
             }
@@ -67,8 +68,13 @@ internal fun NexusManager(state:NexusChatState, arabic:Boolean, section:String, 
     var pending by remember {mutableStateOf<ScriptEntry?>(null)}
     var sending by remember {mutableStateOf(false)}
     var loaded by remember {mutableStateOf(false)}
+    var ledgerError by remember {mutableStateOf(false)}
+    var persistent by remember {mutableStateOf(false)}
     suspend fun loadJobs(token:String){
-        val a=managerRequest(token,"/jobs").getJSONArray("jobs")
+        val response=managerRequest(token,"/jobs")
+        ledgerError=response.optBoolean("ledger_error")
+        persistent=response.optBoolean("persistent")
+        val a=response.getJSONArray("jobs")
         check(a.length()<=20)
         jobs=List(a.length()){i->val j=a.getJSONObject(i);RunEntry(j.getString("id"),j.getString("script"),j.getString("status"),j.getLong("elapsed_ms"),j.optString("log").take(4096))}
     }
@@ -123,13 +129,15 @@ internal fun NexusManager(state:NexusChatState, arabic:Boolean, section:String, 
                 Button(onClick={open("ai")}){Text(tr("فتح الوكيل","Open agent"))}
             }else if(!loaded&&error.isEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth())
             if(error.isNotBlank()) Text(error,color=MaterialTheme.colorScheme.error)
+            if(ledgerError) Text(tr("تعذر حفظ السجل. تم منع بدء مهام جديدة.","Job ledger failed. New jobs blocked."),color=MaterialTheme.colorScheme.error)
+            if(section!="jobs") OutlinedButton(onClick={open("library")},modifier=Modifier.fillMaxWidth()){Text(tr("مكتبتي — استيراد محتوى","My library — import content"))}
             when(section){
                 "skills"->{
                     Text(tr("مهارات المشروع المثبتة، فهرس فقط؛ لا يتم تشغيلها أو تثبيت غيرها.","Project skill catalog only; no activation or installation."))
                     skills.forEach{item->HorizontalDivider();Text(item.id);Text(if(item.present)tr("موجودة","Present")else tr("غير موجودة","Missing"),style=MaterialTheme.typography.labelMedium)}
                 }
                 "jobs"->{
-                    Text(tr("آخر 20 مهمة في جلسة الربط الحالية. السجل مؤقت.","Last 20 jobs in this bridge session. Temporary log."))
+                    Text(if(persistent) tr("آخر 20 مهمة محفوظة محلياً في Termux.","Last 20 jobs stored locally in Termux.") else tr("السجل مؤقت.","Temporary log."))
                     if(jobs.isEmpty()&&loaded)Text(tr("لا توجد مهام بعد","No jobs yet"))
                     jobs.forEach{item->
                         HorizontalDivider()
@@ -152,7 +160,7 @@ internal fun NexusManager(state:NexusChatState, arabic:Boolean, section:String, 
                     scripts.forEach{item->
                         HorizontalDivider();Text(if(arabic)item.ar else item.en,style=MaterialTheme.typography.titleMedium)
                         Text(item.scope,style=MaterialTheme.typography.labelMedium)
-                        Button(enabled=state.connected&&!state.busy&&!sending&&jobs.none{it.active},onClick={pending=item}){Text(tr("تشغيل","Run"))}
+                        Button(enabled=state.connected&&!state.busy&&!sending&&!ledgerError&&jobs.none{it.active},onClick={pending=item}){Text(tr("تشغيل","Run"))}
                     }
                 }
             }

@@ -347,8 +347,9 @@ def main():
     if not actual or os.path.realpath(actual) != expected or not os.path.isdir(expected):
         raise SystemExit("Use the dedicated Nexus lab profile.")
     with ThreadingHTTPServer((base.HOST, base.PORT), Handler) as server:
+        JOBS.attach_ledger(os.path.expanduser("~/nexus-builder/manager-data"))
         server.timeout = 1
-        print("NEXUS V0.3 LAB BRIDGE: 127.0.0.1:18765", flush=True)
+        print("NEXUS V0.8.1 LAB BRIDGE: 127.0.0.1:18765", flush=True)
         print("Temporary pairing token:", base.TOKEN, flush=True)
         print("Trusted local test only. Ctrl+C to stop.", flush=True)
         try:
