@@ -1,5 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="com.nexus.runtime.permission.PROBE"/>
+    <queries><package android:name="com.nexus.runtime"/></queries>
     <application android:networkSecurityConfig="@xml/network_security_config" android:label="Nexus OS Preview" android:icon="@drawable/ic_nexus"
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
         android:supportsRtl="true" android:allowBackup="false">

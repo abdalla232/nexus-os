@@ -196,6 +196,7 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                                 }
                             }
                         }
+                        "terminal" -> RuntimePanel(arabic)
                         "system" -> Glass(Modifier.fillMaxWidth()) {
                             val am=ctx.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
                             val mem=ActivityManager.MemoryInfo().also{am.getMemoryInfo(it)}
@@ -214,7 +215,7 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                             files.forEach { Text(it.name) }
                         }
                         "updates" -> Glass(Modifier.fillMaxWidth()) {
-                            Text("0.3.0-lab")
+                            Text("0.4.0-lab")
                             Text(tr("لا يوجد محرك تحديث أو استرداد نشط بعد.","No active updater or recovery engine yet."))
                         }
                         else -> Glass(Modifier.fillMaxWidth()) {
