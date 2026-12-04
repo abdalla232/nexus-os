@@ -87,6 +87,8 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
     var arabic by remember { mutableStateOf(prefs.getBoolean("arabic",true)) }
     var dark by remember { mutableStateOf(prefs.getBoolean("dark",false)) }
     var screen by remember { mutableStateOf("home") }
+    val bridge = remember { NexusChatState() }
+    val chatScope = rememberCoroutineScope()
     var tasks by remember { mutableStateOf(loadTasks(ctx)) }
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
     var battery by remember { mutableStateOf<Int?>(null) }
@@ -121,7 +123,9 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                     }
                     IconButton(onClick={screen="settings"}) { Icon(Icons.Outlined.Settings,tr("الإعدادات","Settings")) }
                 }
-                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+                if (screen == "ai") {
+                    NexusChat(bridge, arabic, chatScope, Modifier.weight(1f).fillMaxWidth())
+                } else Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)) {
                     when(screen) {
                         "home" -> {
                             Glass(Modifier.fillMaxWidth()) {
@@ -140,7 +144,7 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                                 Glass(Modifier.weight(1f)) {
                                     Icon(Icons.Outlined.SmartToy,null,tint=colors.primary)
                                     Text("Codex",fontWeight=FontWeight.Bold)
-                                    Text(tr("غير متصل بعد","Not connected"),style=MaterialTheme.typography.bodySmall)
+                                    Text(if(bridge.connected) tr("متصل تجريبياً","Lab connected") else tr("غير متصل بعد","Not connected"),style=MaterialTheme.typography.bodySmall)
                                     TextButton(onClick={screen="ai"}) { Text(tr("فتح الوكيل","Open agent")) }
                                 }
                                 Glass(Modifier.weight(1f)) {
@@ -208,12 +212,8 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                             if(files.isEmpty()) Text(tr("لا توجد ملفات بعد","No files yet"))
                             files.forEach { Text(it.name) }
                         }
-                        "ai" -> Glass(Modifier.fillMaxWidth()) {
-                            Text("Codex",style=MaterialTheme.typography.titleLarge)
-                            Text(tr("لم يتم دمج محرك Codex بعد. لا تُنفّذ هذه النسخة أوامر ولا تطلب بيانات تسجيل الدخول.","Codex is not integrated yet. This build cannot run commands or request credentials."))
-                        }
                         "updates" -> Glass(Modifier.fillMaxWidth()) {
-                            Text("0.1.0-preview")
+                            Text("0.2.0-lab")
                             Text(tr("لا يوجد محرك تحديث أو استرداد نشط بعد.","No active updater or recovery engine yet."))
                         }
                         else -> Glass(Modifier.fillMaxWidth()) {
