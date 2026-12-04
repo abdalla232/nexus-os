@@ -1,21 +1,38 @@
 package com.nexus.os
 
+import android.content.Context
 import android.os.SystemClock
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.Proxy
 import java.net.URL
+import java.util.UUID
 
-internal class NexusChatState {
+private fun uid() = UUID.randomUUID().toString()
+internal data class ChatTurn(val user: String, val assistant: String)
+internal data class ChatSession(val id: String = uid(), val turns: List<ChatTurn> = emptyList()) {
+    val name get() = turns.firstOrNull()?.user?.take(32) ?: ""
+}
+internal data class ChatModel(val id: String, val efforts: List<String>, val default: String, val fast: Boolean, val preferred: Boolean)
+
+internal class NexusChatState(context: Context) {
+    private val prefs = context.getSharedPreferences("nexus_chat_v3", Context.MODE_PRIVATE)
+    var sessions by mutableStateOf(load())
+    var selected by mutableStateOf(sessions.first().id)
+    val current get() = sessions.first { it.id == selected }
     var token by mutableStateOf("")
     var prompt by mutableStateOf("")
     var reply by mutableStateOf("")
@@ -25,66 +42,118 @@ internal class NexusChatState {
     var busy by mutableStateOf(false)
     var firstMs by mutableStateOf<Long?>(null)
     var totalMs by mutableStateOf<Long?>(null)
+    var models by mutableStateOf<List<ChatModel>>(emptyList())
+    var model by mutableStateOf("")
+    var effort by mutableStateOf("")
+    var fast by mutableStateOf(false)
+    var stage by mutableStateOf("")
+    var restored by mutableStateOf(false)
+    var requestId by mutableStateOf("")
+    var stopping by mutableStateOf(false)
+    private fun load(): List<ChatSession> = runCatching {
+        val a = JSONArray(prefs.getString("sessions", "[]") ?: "[]")
+        List(a.length()) { i ->
+            val s = a.getJSONObject(i)
+            val t = s.getJSONArray("turns")
+            ChatSession(s.getString("id"), List(t.length()) { j ->
+                val v = t.getJSONObject(j)
+                ChatTurn(v.getString("user"), v.getString("assistant"))
+            }.takeLast(12))
+        }.take(8).ifEmpty { listOf(ChatSession()) }
+    }.getOrDefault(listOf(ChatSession()))
+    private fun save() {
+        val a = JSONArray()
+        sessions.forEach { s ->
+            val t = JSONArray()
+            s.turns.forEach { t.put(JSONObject().put("user", it.user).put("assistant", it.assistant)) }
+            a.put(JSONObject().put("id", s.id).put("turns", t))
+        }
+        prefs.edit().putString("sessions", a.toString()).apply()
+    }
+    fun select(id: String) { selected = id; sent = ""; reply = ""; prompt = ""; error = ""; stage = ""; firstMs = null; totalMs = null; restored = false }
+    fun newChat() {
+        val s = ChatSession()
+        sessions = (listOf(s) + sessions).take(8)
+        select(s.id); save()
+    }
+    fun deleteChat() {
+        sessions = sessions.filterNot { it.id == selected }.ifEmpty { listOf(ChatSession()) }
+        select(sessions.first().id); save()
+    }
+    fun complete(user: String, answer: String) {
+        sessions = sessions.map { if (it.id == selected) it.copy(turns = (it.turns + ChatTurn(user, answer.take(8000))).takeLast(12)) else it }
+        save()
+    }
+    fun choose(m: ChatModel) { model = m.id; effort = m.default; fast = false }
 }
 
 private object LabBridge {
     private const val BASE = "http://127.0.0.1:18765"
     private fun connection(path: String, token: String): HttpURLConnection =
         (URL(BASE + path).openConnection(Proxy.NO_PROXY) as HttpURLConnection).apply {
-            instanceFollowRedirects = false
-            connectTimeout = 5000
-            readTimeout = 210000
+            instanceFollowRedirects = false; connectTimeout = 5000; readTimeout = 210000
             useCaches = false
             setRequestProperty("Authorization", "Bearer " + token)
         }
-
-    suspend fun health(token: String): Boolean = withContext(Dispatchers.IO) {
-        val c = connection("/health", token)
+    private fun post(c: HttpURLConnection, body: JSONObject) {
+        c.requestMethod = "POST"; c.doOutput = true
+        c.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+        val bytes = body.toString().toByteArray(Charsets.UTF_8)
+        c.setFixedLengthStreamingMode(bytes.size)
+        c.outputStream.use { it.write(bytes) }
+        check(c.responseCode == 200) { "Bridge HTTP " + c.responseCode }
+    }
+    suspend fun models(token: String): List<ChatModel> = withContext(Dispatchers.IO) {
+        val c = connection("/models", token)
         try {
-            c.readTimeout = 5000
-            c.responseCode == 200 && c.inputStream.bufferedReader().use {
-                JSONObject(it.readLine()).optString("service") == "nexus-lab-v1"
-            }
+            c.readTimeout = 45000
+            check(c.responseCode == 200) { "Bridge HTTP " + c.responseCode }
+            val a = JSONObject(c.inputStream.bufferedReader().use { it.readText() }).getJSONArray("models")
+            List(a.length()) { i ->
+                val m = a.getJSONObject(i); val e = m.getJSONArray("efforts")
+                ChatModel(m.getString("model"), List(e.length()) { e.getString(it) }, m.getString("default"), m.getBoolean("fast"), m.getBoolean("isDefault"))
+            }.also { check(it.isNotEmpty()) }
         } finally { c.disconnect() }
     }
-
-    suspend fun chat(token: String, prompt: String, delta: suspend (String) -> Unit) =
+    suspend fun stop(token: String, id: String): Boolean = withContext(Dispatchers.IO) {
+        val c = connection("/stop", token)
+        try {
+            c.readTimeout = 5000
+            post(c, JSONObject().put("id", id))
+            JSONObject(c.inputStream.bufferedReader().use { it.readText() }).getBoolean("accepted")
+        } finally { c.disconnect() }
+    }
+    suspend fun chat(token: String, body: JSONObject, event: suspend (JSONObject) -> Unit): Boolean =
         withContext(Dispatchers.IO) {
             val c = connection("/chat", token)
             try {
-                c.requestMethod = "POST"
-                c.doOutput = true
-                c.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                val bytes = JSONObject().put("prompt", prompt).toString().toByteArray(Charsets.UTF_8)
-                c.setFixedLengthStreamingMode(bytes.size)
-                c.outputStream.use { it.write(bytes) }
-                if (c.responseCode != 200) error("Bridge HTTP " + c.responseCode)
-                var completed = false
+                post(c, body)
                 val pending = StringBuilder()
-                var lastUpdate = 0L
+                var last = 0L
                 suspend fun flush() {
                     if (pending.isNotEmpty()) {
-                        delta(pending.toString())
-                        pending.setLength(0)
-                        lastUpdate = SystemClock.elapsedRealtime()
+                        event(JSONObject().put("type", "delta").put("text", pending.toString()))
+                        pending.setLength(0); last = SystemClock.elapsedRealtime()
                     }
                 }
                 c.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
                     while (true) {
                         currentCoroutineContext().ensureActive()
-                        val line = reader.readLine() ?: break
-                        val event = JSONObject(line)
-                        when (event.optString("type")) {
+                        val e = JSONObject(reader.readLine() ?: error("Connection ended"))
+                        when(e.optString("type")) {
                             "delta" -> {
-                                pending.append(event.getString("text"))
-                                if (SystemClock.elapsedRealtime() - lastUpdate >= 50 || pending.length >= 512) flush()
+                                pending.append(e.getString("text"))
+                                if (SystemClock.elapsedRealtime()-last >= 80 || pending.length >= 512) flush()
                             }
-                            "done" -> { flush(); completed = true; break }
-                            "error" -> { flush(); error(event.optString("message", "Bridge error")) }
+                            "done" -> { flush(); return@withContext true }
+                            "stopped" -> { flush(); return@withContext false }
+                            "error" -> { flush(); error(e.optString("message")) }
+                            "stage" -> event(e)
                         }
                     }
                 }
-                check(completed) { "Connection ended before completion" }
+                @Suppress("UNREACHABLE_CODE")
+                false
             } finally { c.disconnect() }
         }
 }
@@ -93,95 +162,156 @@ private object LabBridge {
 internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineScope, modifier: Modifier = Modifier) {
     fun tr(ar: String, en: String) = if (arabic) ar else en
     val list = rememberLazyListState()
-    LaunchedEffect(state.sent) {
-        if (state.sent.isNotEmpty()) list.scrollToItem(0)
+    val clipboard = LocalClipboardManager.current
+    var settings by remember { mutableStateOf(false) }
+    var history by remember { mutableStateOf(false) }
+    var delete by remember { mutableStateOf(false) }
+    LaunchedEffect(state.sent, state.selected, state.current.turns.size) {
+        val count = state.current.turns.size + if (state.sent.isNotBlank()) 1 else 0
+        if (count > 0) list.scrollToItem(count-1)
     }
-    Column(modifier.padding(bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Nexus AI · LAB", style = MaterialTheme.typography.titleLarge)
-        Text(tr("اتصال تجريبي محلي. كل رسالة تبدأ جلسة جديدة. لا تستخدم بيانات حساسة أو مشاريع حقيقية.",
-            "Local lab connection. Each prompt starts a new session. Do not use sensitive data or real projects."),
-            style = MaterialTheme.typography.bodySmall)
-        if (!state.connected) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(
-                value = state.token,
-                onValueChange = { state.token = it.trim().take(128); state.connected = false },
-                modifier = Modifier.weight(1f),
-                singleLine = true,
-                enabled = !state.busy,
-                visualTransformation = PasswordVisualTransformation(),
-                label = { Text(tr("رمز الربط", "Bridge token")) }
-            )
-            Button(enabled = !state.busy && state.token.length >= 32, onClick = {
-                state.busy = true
-                state.error = ""
-                scope.launch {
-                    try {
-                        state.connected = LabBridge.health(state.token)
-                        if (!state.connected) state.error = tr("فشل الاتصال أو المصادقة", "Connection or authentication failed")
-                    } catch (e: CancellationException) { throw e }
-                    catch (e: Exception) {
-                        state.connected = false
-                        state.error = e.javaClass.simpleName
-                    } finally { state.busy = false }
-                }
-            }) { Text(tr("ربط", "Connect")) }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(if (state.connected) tr("متصل محلياً — تجريبي", "Local lab connected") else tr("غير متصل", "Disconnected"), Modifier.weight(1f))
-            if (state.connected) TextButton(enabled = !state.busy, onClick = { state.connected = false; state.token = "" }) { Text(tr("فصل", "Disconnect")) }
-        }
-        state.firstMs?.let { first ->
-            Text(tr("أول رد", "First text") + ": " + first + " ms" + (state.totalMs?.let { "  ·  " + tr("الإجمالي", "Total") + ": " + it + " ms" } ?: ""), style = MaterialTheme.typography.labelSmall)
-        }
-        if (state.error.isNotBlank()) Text(state.error, color = MaterialTheme.colorScheme.error)
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list,
-            verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (state.sent.isNotBlank()) item {
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(12.dp)) {
-                        Text(tr("أنت", "You"), style = MaterialTheme.typography.labelLarge)
-                        Text(state.sent)
-                    }
-                }
-            }
-            if (state.reply.isNotBlank() || state.busy && state.sent.isNotBlank()) item {
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(12.dp)) {
-                        Text("Codex", style = MaterialTheme.typography.labelLarge)
-                        Text(state.reply.ifBlank { tr("جاري المعالجة…", "Working…") })
-                    }
-                }
-            }
-        }
-        OutlinedTextField(state.prompt, { state.prompt = it.take(4000) },
-            label = { Text(tr("رسالة جديدة", "New message")) },
-            modifier = Modifier.fillMaxWidth(), minLines = 1, maxLines = 4, enabled = !state.busy)
-        Button(modifier = Modifier.fillMaxWidth(),
-            enabled = state.connected && !state.busy && state.prompt.isNotBlank(),
-            onClick = {
-                val prompt = state.prompt.trim()
-                val token = state.token
-                state.firstMs = null
-                state.totalMs = null
-                val started = SystemClock.elapsedRealtime()
-                state.sent = prompt
-                state.prompt = ""
-                state.reply = ""
-                state.error = ""
-                state.busy = true
-                scope.launch {
-                    try {
-                        LabBridge.chat(token, prompt) { part ->
-                            withContext(Dispatchers.Main) {
-                                if (state.firstMs == null) state.firstMs = SystemClock.elapsedRealtime() - started
-                                state.reply += part
+    fun send() {
+        val prompt = state.prompt.trim()
+        if (prompt.isBlank() || state.busy || !state.connected) return
+        val past = JSONArray()
+        state.current.turns.forEach { past.put(JSONObject().put("user", it.user).put("assistant", it.assistant)) }
+        val request = uid()
+        val body = JSONObject().put("id", request).put("session", state.selected)
+            .put("prompt", prompt).put("history", past).put("model", state.model)
+            .put("effort", state.effort).put("tier", if (state.fast) "priority" else "default")
+        val token = state.token
+        state.requestId = request; state.sent = prompt; state.prompt = ""; state.reply = ""; state.error = ""
+        state.stage = "connecting"; state.restored = false; state.busy = true; state.firstMs = null; state.totalMs = null
+        val started = SystemClock.elapsedRealtime()
+        scope.launch {
+            try {
+                val completed = LabBridge.chat(token, body) { e ->
+                    withContext(Dispatchers.Main) {
+                        when(e.optString("type")) {
+                            "stage" -> { state.stage = e.optString("stage"); state.restored = e.optBoolean("restored") }
+                            "delta" -> {
+                                if (state.firstMs == null) state.firstMs = SystemClock.elapsedRealtime()-started
+                                state.stage = "receiving"; state.reply += e.getString("text")
                             }
                         }
-                        state.totalMs = SystemClock.elapsedRealtime() - started
-                    } catch (e: CancellationException) { throw e }
-                    catch (e: Exception) { state.error = e.message ?: "Bridge error"; state.connected = false }
-                    finally { state.busy = false }
+                    }
                 }
-            }) { Text(if(state.busy) tr("جاري العمل", "Working") else tr("إرسال", "Send")) }
+                state.totalMs = SystemClock.elapsedRealtime()-started
+                if (completed) { state.complete(prompt, state.reply); state.sent = ""; state.reply = ""; state.stage = "done" }
+                else { state.stage = "stopped"; state.prompt = prompt }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { state.error = e.message ?: "Bridge error"; state.prompt = prompt; state.stage = "failed" }
+            finally { state.busy = false; state.stopping = false }
+        }
+    }
+    Column(modifier.padding(bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            TextButton(enabled = !state.busy, onClick = { history = true }) { Text(tr("الجلسات", "Chats")) }
+            TextButton(enabled = !state.busy, onClick = { state.newChat() }) { Text(tr("+ جديدة", "+ New")) }
+            TextButton(enabled = !state.busy && state.connected, onClick = { settings = true }) { Text(tr("النموذج", "Model")) }
+            if (state.connected) TextButton(enabled = !state.busy, onClick = { state.connected = false; state.token = "" }) { Text(tr("فصل", "Disconnect")) }
+        }
+        Text(if (state.connected) state.model + " · " + state.effort + if (state.fast) " · Fast" else "" else tr("غير متصل — مختبر محلي", "Disconnected — local lab"), style = MaterialTheme.typography.labelMedium)
+        if (!state.connected) {
+            Text(tr("مختبر نصي فقط. لا تستخدم بيانات حساسة. المحادثات تحفظ محلياً.", "Text-only lab. No sensitive data. Chats are stored locally."), style = MaterialTheme.typography.bodySmall)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(state.token, { state.token = it.trim().take(128) }, Modifier.weight(1f),
+                    singleLine = true, enabled = !state.busy, visualTransformation = PasswordVisualTransformation(),
+                    label = { Text(tr("رمز الربط", "Pairing token")) })
+                Button(enabled = !state.busy && state.token.length >= 32, onClick = {
+                    state.busy = true; state.error = ""
+                    scope.launch {
+                        try {
+                            state.models = LabBridge.models(state.token)
+                            state.choose(state.models.firstOrNull { it.preferred } ?: state.models.first())
+                            state.connected = true
+                        } catch (e: CancellationException) { throw e }
+                        catch (e: Exception) { state.error = e.message ?: "Connection failed" }
+                        finally { state.busy = false }
+                    }
+                }) { Text(tr("ربط", "Connect")) }
+            }
+        }
+        val status = when (state.stage) {
+            "connecting" -> tr("الاتصال بالمحرك", "Connecting")
+            "starting" -> tr("تهيئة الجلسة", "Preparing session")
+            "waiting" -> tr("بانتظار النموذج", "Waiting for model")
+            "receiving" -> tr("استقبال الرد", "Receiving response")
+            "stopped" -> tr("توقف الرد — لم يحفظ", "Stopped — not saved")
+            "failed" -> tr("لم تكتمل الرسالة", "Turn failed")
+            else -> ""
+        }
+        if (status.isNotEmpty()) Text(status, style = MaterialTheme.typography.labelSmall)
+        if (state.restored) Text(tr("استعيد سياق مختصر من السجل", "Bounded transcript restored"), style = MaterialTheme.typography.labelSmall)
+        state.firstMs?.let { Text(tr("أول نص: ", "First text: ") + it + " ms" + (state.totalMs?.let { t -> " · " + t + " ms" } ?: ""), style = MaterialTheme.typography.labelSmall) }
+        if (state.error.isNotBlank()) Text(state.error, color = MaterialTheme.colorScheme.error)
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            itemsIndexed(state.current.turns) { _, turn ->
+                TurnCard(turn.user, turn.assistant, arabic) { clipboard.setText(AnnotatedString(turn.assistant)) }
+            }
+            if (state.sent.isNotBlank()) item {
+                TurnCard(state.sent, state.reply.ifBlank { if (state.busy) tr("جاري المعالجة…", "Working…") else tr("لا يوجد رد مكتمل", "No completed response") }, arabic) { clipboard.setText(AnnotatedString(state.reply)) }
+            }
+        }
+        OutlinedTextField(state.prompt, { state.prompt = it.take(4000) }, modifier = Modifier.fillMaxWidth(),
+            label = { Text(tr("رسالة", "Message")) }, minLines = 1, maxLines = 4, enabled = !state.busy)
+        if (state.busy && state.connected) {
+            OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !state.stopping && state.stage != "connecting", onClick = {
+                state.stopping = true
+                scope.launch {
+                    try {
+                        if (!LabBridge.stop(state.token, state.requestId)) state.error = tr("لم يعد الطلب نشطاً", "Request no longer active")
+                    } catch (e: CancellationException) { throw e }
+                    catch (e: Exception) { state.error = e.message ?: "Stop failed" }
+                    finally { state.stopping = false }
+                }
+            }) { Text(tr("إيقاف الرد", "Stop response")) }
+        } else Button(modifier = Modifier.fillMaxWidth(), enabled = state.connected && !state.busy && state.prompt.isNotBlank(), onClick = { send() }) {
+            Text(if (state.stage == "failed" || state.stage == "stopped") tr("إعادة المحاولة", "Retry") else tr("إرسال", "Send"))
+        }
+    }
+    if (history) AlertDialog(onDismissRequest = { history = false },
+        title = { Text(tr("المحادثات المحلية", "Local chats")) },
+        text = { LazyColumn(Modifier.heightIn(max = 320.dp)) {
+            itemsIndexed(state.sessions) { i, s ->
+                TextButton(onClick = { state.select(s.id); history = false }) { Text(s.name.ifBlank { tr("محادثة ", "Chat ") + (i+1) }) }
+            }
+        } },
+        confirmButton = { TextButton(onClick = { history = false }) { Text(tr("إغلاق", "Close")) } },
+        dismissButton = { TextButton(onClick = { history = false; delete = true }) { Text(tr("حذف الحالية", "Delete current")) } })
+    if (delete) AlertDialog(onDismissRequest = { delete = false }, title = { Text(tr("حذف المحادثة؟", "Delete chat?")) },
+        text = { Text(tr("يحذف السجل المحلي فقط.", "Removes local transcript only.")) },
+        confirmButton = { TextButton(onClick = { state.deleteChat(); delete = false }) { Text(tr("حذف", "Delete")) } },
+        dismissButton = { TextButton(onClick = { delete = false }) { Text(tr("إلغاء", "Cancel")) } })
+    if (settings) AlertDialog(onDismissRequest = { settings = false }, title = { Text(tr("إعدادات النموذج", "Model settings")) },
+        text = { LazyColumn(Modifier.heightIn(max = 420.dp)) {
+            itemsIndexed(state.models) { _, m ->
+                Row { RadioButton(state.model == m.id, { state.choose(m) }); TextButton(onClick = { state.choose(m) }) { Text(m.id) } }
+            }
+            item { HorizontalDivider(); Text(tr("مستوى التفكير", "Reasoning effort")) }
+            itemsIndexed(state.models.firstOrNull { it.id == state.model }?.efforts.orEmpty()) { _, e ->
+                Row { RadioButton(state.effort == e, { state.effort = e }); TextButton(onClick = { state.effort = e }) { Text(e) } }
+            }
+            item {
+                Row { Checkbox(state.fast, { state.fast = it }, enabled = state.models.firstOrNull { it.id == state.model }?.fast == true)
+                    Text(tr("Fast — قد يزيد استهلاك الحصة", "Fast — may increase usage")) }
+            }
+        } },
+        confirmButton = { TextButton(onClick = { settings = false }) { Text(tr("تم", "Done")) } })
+}
+
+@Composable
+private fun TurnCard(user: String, answer: String, arabic: Boolean, copy: () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
+            Column(Modifier.padding(10.dp)) { Text(if (arabic) "أنت" else "You", style = MaterialTheme.typography.labelMedium); Text(user) }
+        }
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(10.dp)) {
+                Text("Nexus AI", style = MaterialTheme.typography.labelMedium)
+                Text(answer)
+                TextButton(onClick = copy) { Text(if (arabic) "نسخ" else "Copy") }
+            }
+        }
     }
 }

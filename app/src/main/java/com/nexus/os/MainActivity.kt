@@ -87,7 +87,7 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
     var arabic by remember { mutableStateOf(prefs.getBoolean("arabic",true)) }
     var dark by remember { mutableStateOf(prefs.getBoolean("dark",false)) }
     var screen by remember { mutableStateOf("home") }
-    val bridge = remember { NexusChatState() }
+    val bridge = remember { NexusChatState(ctx.applicationContext) }
     val chatScope = rememberCoroutineScope()
     var tasks by remember { mutableStateOf(loadTasks(ctx)) }
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
@@ -214,7 +214,7 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                             files.forEach { Text(it.name) }
                         }
                         "updates" -> Glass(Modifier.fillMaxWidth()) {
-                            Text("0.2.1-lab")
+                            Text("0.3.0-lab")
                             Text(tr("لا يوجد محرك تحديث أو استرداد نشط بعد.","No active updater or recovery engine yet."))
                         }
                         else -> Glass(Modifier.fillMaxWidth()) {
@@ -224,7 +224,7 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                     }
                     Spacer(Modifier.height(8.dp))
                 }
-                Glass(Modifier.fillMaxWidth().padding(vertical=8.dp)) {
+                if (screen != "ai") Glass(Modifier.fillMaxWidth().padding(vertical=8.dp)) {
                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly) {
                         listOf("home" to Icons.Outlined.Home,"apps" to Icons.Outlined.Apps,"ai" to Icons.Outlined.SmartToy,"system" to Icons.Outlined.Memory,"settings" to Icons.Outlined.Settings).forEach { (id,icon) ->
                             IconButton(onClick={screen=id}) {
