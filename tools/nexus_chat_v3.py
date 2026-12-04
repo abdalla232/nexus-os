@@ -8,6 +8,7 @@ import time
 import uuid
 from http.server import ThreadingHTTPServer
 import nexus_chat_lab as base
+import nexus_tool_provider as tool_provider
 
 MAX_BODY = 768 * 1024
 MAX_HISTORY = 12
@@ -208,6 +209,11 @@ class Handler(base.Handler):
             return
         if self.path == "/health":
             self.fixed(200, {"service": "nexus-lab-v2"})
+        elif self.path == "/tools":
+            try:
+                self.fixed(200, tool_provider.snapshot(os.environ.get("PREFIX", "")))
+            except (OSError, ValueError):
+                self.fixed(503, {"error": "provider unavailable"})
         elif self.path == "/models":
             if not LOCK.acquire(False):
                 self.fixed(409, {"error": "busy"})
@@ -226,6 +232,24 @@ class Handler(base.Handler):
         global ACTIVE
         if not self.auth():
             self.fixed(401, {"error": "unauthorized"})
+            return
+        if self.path == "/tools/check":
+            try:
+                if self.payload() != {}:
+                    raise ValueError()
+            except (ValueError, TypeError, OSError):
+                self.fixed(400, {"error": "no arguments accepted"})
+                return
+            if not LOCK.acquire(False):
+                self.fixed(409, {"error": "busy"})
+                return
+            try:
+                result = tool_provider.snapshot(os.environ.get("PREFIX", ""), versions=True)
+                self.fixed(200, result)
+            except (OSError, ValueError):
+                self.fixed(503, {"error": "provider unavailable"})
+            finally:
+                LOCK.release()
             return
         if self.path not in ("/chat", "/stop"):
             self.fixed(404, {"error": "not found"})
