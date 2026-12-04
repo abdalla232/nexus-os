@@ -1,5 +1,6 @@
 package com.nexus.os
 
+import android.os.SystemClock
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -22,6 +23,8 @@ internal class NexusChatState {
     var error by mutableStateOf("")
     var connected by mutableStateOf(false)
     var busy by mutableStateOf(false)
+    var firstMs by mutableStateOf<Long?>(null)
+    var totalMs by mutableStateOf<Long?>(null)
 }
 
 private object LabBridge {
@@ -57,15 +60,27 @@ private object LabBridge {
                 c.outputStream.use { it.write(bytes) }
                 if (c.responseCode != 200) error("Bridge HTTP " + c.responseCode)
                 var completed = false
+                val pending = StringBuilder()
+                var lastUpdate = 0L
+                suspend fun flush() {
+                    if (pending.isNotEmpty()) {
+                        delta(pending.toString())
+                        pending.setLength(0)
+                        lastUpdate = SystemClock.elapsedRealtime()
+                    }
+                }
                 c.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
                     while (true) {
                         currentCoroutineContext().ensureActive()
                         val line = reader.readLine() ?: break
                         val event = JSONObject(line)
                         when (event.optString("type")) {
-                            "delta" -> delta(event.getString("text"))
-                            "done" -> { completed = true; break }
-                            "error" -> error(event.optString("message", "Bridge error"))
+                            "delta" -> {
+                                pending.append(event.getString("text"))
+                                if (SystemClock.elapsedRealtime() - lastUpdate >= 50 || pending.length >= 512) flush()
+                            }
+                            "done" -> { flush(); completed = true; break }
+                            "error" -> { flush(); error(event.optString("message", "Bridge error")) }
                         }
                     }
                 }
@@ -86,7 +101,7 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
         Text(tr("اتصال تجريبي محلي. كل رسالة تبدأ جلسة جديدة. لا تستخدم بيانات حساسة أو مشاريع حقيقية.",
             "Local lab connection. Each prompt starts a new session. Do not use sensitive data or real projects."),
             style = MaterialTheme.typography.bodySmall)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (!state.connected) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(
                 value = state.token,
                 onValueChange = { state.token = it.trim().take(128); state.connected = false },
@@ -111,7 +126,13 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
                 }
             }) { Text(tr("ربط", "Connect")) }
         }
-        Text(if (state.connected) tr("متصل محلياً — تجريبي", "Local lab connected") else tr("غير متصل", "Disconnected"))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(if (state.connected) tr("متصل محلياً — تجريبي", "Local lab connected") else tr("غير متصل", "Disconnected"), Modifier.weight(1f))
+            if (state.connected) TextButton(enabled = !state.busy, onClick = { state.connected = false; state.token = "" }) { Text(tr("فصل", "Disconnect")) }
+        }
+        state.firstMs?.let { first ->
+            Text(tr("أول رد", "First text") + ": " + first + " ms" + (state.totalMs?.let { "  ·  " + tr("الإجمالي", "Total") + ": " + it + " ms" } ?: ""), style = MaterialTheme.typography.labelSmall)
+        }
         if (state.error.isNotBlank()) Text(state.error, color = MaterialTheme.colorScheme.error)
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list,
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -140,6 +161,9 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
             onClick = {
                 val prompt = state.prompt.trim()
                 val token = state.token
+                state.firstMs = null
+                state.totalMs = null
+                val started = SystemClock.elapsedRealtime()
                 state.sent = prompt
                 state.prompt = ""
                 state.reply = ""
@@ -148,8 +172,12 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
                 scope.launch {
                     try {
                         LabBridge.chat(token, prompt) { part ->
-                            withContext(Dispatchers.Main) { state.reply += part }
+                            withContext(Dispatchers.Main) {
+                                if (state.firstMs == null) state.firstMs = SystemClock.elapsedRealtime() - started
+                                state.reply += part
+                            }
                         }
+                        state.totalMs = SystemClock.elapsedRealtime() - started
                     } catch (e: CancellationException) { throw e }
                     catch (e: Exception) { state.error = e.message ?: "Bridge error"; state.connected = false }
                     finally { state.busy = false }

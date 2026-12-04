@@ -95,7 +95,8 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
     var taskInput by remember { mutableStateOf("") }
     fun tr(ar:String,en:String)=if(arabic) ar else en
     fun changeTasks(next:List<Task>) { tasks=next; saveTasks(ctx,next) }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(screen) {
+        if (screen != "home" && screen != "system") return@LaunchedEffect
         while(true) {
             now=System.currentTimeMillis()
             val intent=ctx.registerReceiver(null,IntentFilter(Intent.ACTION_BATTERY_CHANGED))
@@ -213,7 +214,7 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                             files.forEach { Text(it.name) }
                         }
                         "updates" -> Glass(Modifier.fillMaxWidth()) {
-                            Text("0.2.0-lab")
+                            Text("0.2.1-lab")
                             Text(tr("لا يوجد محرك تحديث أو استرداد نشط بعد.","No active updater or recovery engine yet."))
                         }
                         else -> Glass(Modifier.fillMaxWidth()) {
