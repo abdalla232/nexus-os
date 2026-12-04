@@ -9,7 +9,8 @@ android {
         versionCode = 1
         versionName = "0.4.0-foundation"
     }
-    buildFeatures { aidl = true }
+    buildFeatures { aidl = false }
+    sourceSets.getByName("main").java.srcDir(rootProject.file("ipc/src/main/java"))
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
