@@ -1,0 +1,2 @@
+# V0.9.1 explicit diagnostic routes
+Owner reported ordinary text response rather than action. Exact cause not confirmed. Exact documented Arabic prompts and /check python, /check tools, /check workspace now generate a labelled local proposal without model inference. Other requests still use Codex. No execution before approval, same single-use tickets. Delay done until shared lock released. Bridge-only update; restart and re-pair required. Tests authored, device execution pending.

@@ -10,7 +10,7 @@ from http.server import ThreadingHTTPServer
 import nexus_chat_lab as base
 import nexus_tool_provider as tool_provider
 from nexus_jobs import Registry
-from nexus_agent import Proposals, INSTRUCTIONS
+from nexus_agent import Proposals, INSTRUCTIONS, local_answer
 
 MAX_BODY = 768 * 1024
 MAX_HISTORY = 12
@@ -317,14 +317,21 @@ class Handler(base.Handler):
         with ACTIVE_LOCK:
             ACTIVE = (d["id"], stop)
         streaming = False
+        completed = False
         def emit(event):
+            nonlocal completed
+            if event.get("type") == "done":
+                completed = True
+                return
             self.wfile.write((json.dumps(event, ensure_ascii=False)+"\n").encode("utf-8"))
             self.wfile.flush()
         try:
-            available = next((m for m in models() if m["model"] == d["model"]), None)
-            if not available or d["effort"] not in available["efforts"] or d["tier"] not in ("default", "priority") or (d["tier"] == "priority" and not (available["fast"] and TIER_FIELD)):
-                self.fixed(400, {"error": "unsupported model settings"})
-                return
+            local = local_answer(d["prompt"])
+            if local is None:
+                available = next((m for m in models() if m["model"] == d["model"]), None)
+                if not available or d["effort"] not in available["efforts"] or d["tier"] not in ("default", "priority") or (d["tier"] == "priority" and not (available["fast"] and TIER_FIELD)):
+                    self.fixed(400, {"error": "unsupported model settings"})
+                    return
             self.send_response(200)
             self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
@@ -333,9 +340,18 @@ class Handler(base.Handler):
             streaming = True
             self.close_connection = True
             emit({"type": "stage", "stage": "starting"})
-            e = engine()
-            e.cancel = stop
-            e.run_chat(d, emit)
+            if local is not None:
+                if stop.is_set():
+                    raise Stopped()
+                emit({"type": "delta", "text": local})
+                proposal = PROPOSALS.issue(local, d["session"], d["id"])
+                if proposal is not None:
+                    emit({"type": "proposal", **proposal})
+                emit({"type": "done"})
+            else:
+                e = engine()
+                e.cancel = stop
+                e.run_chat(d, emit)
         except Stopped:
             PROPOSALS.clear()
             close_engine()
@@ -360,6 +376,13 @@ class Handler(base.Handler):
             with ACTIVE_LOCK:
                 ACTIVE = None
             LOCK.release()
+        if completed:
+            try:
+                self.wfile.write((json.dumps({"type": "done"})+"\n").encode("utf-8"))
+                self.wfile.flush()
+            except OSError:
+                pass
+
 
 def main():
     expected = os.path.realpath(os.path.expanduser("~/nexus-builder/codex-lab"))
@@ -369,7 +392,7 @@ def main():
     with ThreadingHTTPServer((base.HOST, base.PORT), Handler) as server:
         JOBS.attach_ledger(os.path.expanduser("~/nexus-builder/manager-data"))
         server.timeout = 1
-        print("NEXUS V0.9 LAB BRIDGE: 127.0.0.1:18765", flush=True)
+        print("NEXUS V0.9.1 LAB BRIDGE: 127.0.0.1:18765", flush=True)
         print("Temporary pairing token:", base.TOKEN, flush=True)
         print("Trusted local test only. Ctrl+C to stop.", flush=True)
         try:

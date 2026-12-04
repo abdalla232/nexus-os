@@ -30,6 +30,23 @@ def parse_proposal(answer):
         return None
     return match.group(1)
 
+def normalize_request(text):
+    return " ".join(text.strip().casefold().rstrip(".!?؟").replace("أ","ا").replace("إ","ا").replace("آ","ا").split())
+
+ALIASES = {
+    "python_check": ("/check python", "نفذ اختبار Python وتأكد من سلامة البيئة.", "افحصلي بيئة Python وتأكد إنها شغالة.", "افحص بيئة Python", "اختبر Python", "نفذ اختبار Python"),
+    "tools_check": ("/check tools", "افحص توفر جميع أدوات Termux المثبتة.", "افحص أدوات Termux"),
+    "workspace_check": ("/check workspace", "نفذ اختبار الكتابة والقراءة في مساحة عمل مؤقتة.", "اختبر مساحة عمل مؤقتة"),
+}
+ROUTES = {normalize_request(a): k for k, aliases in ALIASES.items() for a in aliases}
+
+def local_answer(prompt):
+    script = ROUTES.get(normalize_request(prompt))
+    if script is None:
+        return None
+    return ("اقتراح محلي من Nexus: " + CATALOG[script]["ar"] +
+            ". لم يُنفذ بعد. وافق على المهمة لتشغيلها.\n" + MARKER + " " + script)
+
 class Proposals:
     def __init__(self, registry, clock=time.monotonic):
         self.registry = registry
