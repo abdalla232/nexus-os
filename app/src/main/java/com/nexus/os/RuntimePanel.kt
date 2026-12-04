@@ -24,8 +24,9 @@ import java.io.File
 private const val RUNTIME = "com.nexus.runtime"
 private const val MARKER = "nexus-ipc-probe"
 private data class ProbeResult(val shellUid: Int, val runtimeUid: Int, val runtimeToShell: String,
-    val shellToRuntime: String, val markerReady: Boolean, val elapsedMs: Long) {
-    val passed get() = shellUid != runtimeUid && markerReady && runtimeToShell == "DENIED" && shellToRuntime == "DENIED"
+    val shellToRuntime: String, val markerReady: Boolean, val shellMarkerReady: Boolean, val pathsMatch: Boolean, val elapsedMs: Long) {
+    private fun blocked(s: String) = s == "DENIED" || s == "NOT_FOUND"
+    val passed get() = shellUid != runtimeUid && markerReady && shellMarkerReady && pathsMatch && blocked(runtimeToShell) && blocked(shellToRuntime)
 }
 private fun tryOpenMarker(path: String): String = try {
     val fd = Os.open(path, OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW or OsConstants.O_CLOEXEC, 0)
@@ -59,12 +60,18 @@ private suspend fun runProbe(ctx: Context): ProbeResult = withContext(Dispatcher
         check(bound) { "Bind failed" }
         val binder = withTimeout(5000) { ready.await() }
         withContext(Dispatchers.IO) {
+            val ownBefore = tryOpenMarker(marker.absolutePath)
             val response = IRuntimeProbe.Stub.asInterface(binder).probe()
-            check(response.getInt("protocol") == 1 && response.getString("package") == RUNTIME) { "Protocol mismatch" }
+            check(response.getInt("protocol") == 2 && response.getString("package") == RUNTIME) { "Protocol mismatch" }
             check(response.getInt("uid") == peer.uid && response.getInt("callerUid") == Process.myUid()) { "UID mismatch" }
-            val reverse = tryOpenMarker(File(peer.dataDir, "files/$MARKER").path)
+            val expectedPeer = File(peer.dataDir, "files/$MARKER").absolutePath
+            val pathsMatch = response.getString("runtimePath") == expectedPeer &&
+                response.getString("shellPathProbed") == marker.absolutePath
+            val reverse = tryOpenMarker(expectedPeer)
+            val ownAfter = tryOpenMarker(marker.absolutePath)
             ProbeResult(Process.myUid(), peer.uid, response.getString("runtimeToShell") ?: "ERROR",
-                reverse, response.getBoolean("markerReady"), SystemClock.elapsedRealtime()-started)
+                reverse, response.getBoolean("markerReady"), ownBefore == "OPENED" && ownAfter == "OPENED",
+                pathsMatch, SystemClock.elapsedRealtime()-started)
         }
     } finally {
         if (bound) ctx.unbindService(connection)
@@ -103,6 +110,11 @@ internal fun RuntimePanel(arabic: Boolean) {
                 Text("Runtime → Shell: " + r.runtimeToShell)
                 Text("Shell → Runtime: " + r.shellToRuntime)
                 Text("Runtime marker: " + r.markerReady)
+                Text("Shell marker: " + r.shellMarkerReady)
+                Text("Paths match: " + r.pathsMatch)
+                if (r.passed && (r.runtimeToShell == "NOT_FOUND" || r.shellToRuntime == "NOT_FOUND")) {
+                    Text(tr("الملفات موجودة لدى مالكيها ومخفية عن التطبيق الآخر.", "Markers exist for their owners but are hidden from the peer."), style = MaterialTheme.typography.bodySmall)
+                }
                 Text("IPC: " + r.elapsedMs + " ms")
                 Text(if (r.passed) tr("نجح اختبار العزل المحدد", "Scoped isolation probe passed")
                     else tr("لم يثبت العزل في هذا الاختبار", "Isolation not demonstrated by this probe"),

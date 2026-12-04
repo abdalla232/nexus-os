@@ -51,10 +51,9 @@ public final class ProbeService extends Service {
         }
     }
 
-    private String probeShellMarker() {
+    private String probePath(String path) {
         try {
-            String data = getPackageManager().getApplicationInfo(SHELL, 0).dataDir;
-            FileDescriptor fd = Os.open(new File(data, "files/" + MARKER).getPath(),
+            FileDescriptor fd = Os.open(path,
                 OsConstants.O_RDONLY | OsConstants.O_NOFOLLOW | OsConstants.O_CLOEXEC, 0);
             Os.close(fd);
             return "OPENED";
@@ -71,12 +70,24 @@ public final class ProbeService extends Service {
         @Override public Bundle probe() {
             enforcePeer();
             Bundle result = new Bundle();
-            result.putInt("protocol", 1);
+            result.putInt("protocol", 2);
             result.putString("package", getPackageName());
             result.putInt("uid", Process.myUid());
             result.putInt("callerUid", Binder.getCallingUid());
-            result.putBoolean("markerReady", markerReady);
-            result.putString("runtimeToShell", probeShellMarker());
+            String own = new File(getFilesDir(), MARKER).getAbsolutePath();
+            String target;
+            try {
+                target = new File(getPackageManager().getApplicationInfo(SHELL, 0).dataDir, "files/" + MARKER).getAbsolutePath();
+            } catch (PackageManager.NameNotFoundException e) {
+                throw new SecurityException("Shell unavailable");
+            }
+            String before = probePath(own);
+            String cross = probePath(target);
+            String after = probePath(own);
+            result.putString("runtimePath", own);
+            result.putString("shellPathProbed", target);
+            result.putBoolean("markerReady", markerReady && "OPENED".equals(before) && "OPENED".equals(after));
+            result.putString("runtimeToShell", cross);
             return result;
         }
     };
