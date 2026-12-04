@@ -119,7 +119,7 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                     else Text("N",fontSize=32.sp,fontWeight=FontWeight.Bold,color=colors.primary)
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(if(screen=="home") "Nexus OS" else if(screen=="tasks") tr("المهام","Tasks") else tiles.firstOrNull{it.id==screen}?.let{tr(it.ar,it.en)} ?: "Nexus OS",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
+                        Text(if(screen=="home") "Nexus OS" else if(screen=="tasks") tr("المهام","Tasks") else if(screen=="scripts") tr("السكربتات","Scripts") else if(screen=="jobs") tr("سجل التنفيذ","Jobs") else tiles.firstOrNull{it.id==screen}?.let{tr(it.ar,it.en)} ?: "Nexus OS",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
                         Text(tr("نسخة تجريبية محلية","Local native preview"),style=MaterialTheme.typography.labelMedium)
                     }
                     IconButton(onClick={screen="settings"}) { Icon(Icons.Outlined.Settings,tr("الإعدادات","Settings")) }
@@ -196,6 +196,8 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                                 }
                             }
                         }
+                        "apps" -> NexusApps(arabic) { screen=it }
+                        "skills", "scripts", "jobs" -> NexusManager(bridge, arabic, screen) { screen=it }
                         "tools" -> ToolProviderPanel(bridge, arabic)
                         "terminal" -> RuntimePanel(arabic)
                         "system" -> Glass(Modifier.fillMaxWidth()) {
@@ -216,7 +218,7 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                             files.forEach { Text(it.name) }
                         }
                         "updates" -> Glass(Modifier.fillMaxWidth()) {
-                            Text("0.7.0-lab")
+                            Text("0.8.0-manager-lab")
                             Text(tr("لا يوجد محرك تحديث أو استرداد نشط بعد.","No active updater or recovery engine yet."))
                         }
                         else -> Glass(Modifier.fillMaxWidth()) {

@@ -1,0 +1,39 @@
+import os
+import threading
+import time
+import unittest
+from unittest.mock import patch
+from nexus_jobs import Registry
+from nexus_job_tasks import run
+
+class JobTests(unittest.TestCase):
+    def test_catalog_and_allowlist(self):
+        registry=Registry(threading.Lock())
+        self.assertEqual(len(registry.catalog()["scripts"]),3)
+        self.assertEqual(len(registry.catalog()["skills"]),5)
+        with self.assertRaises(ValueError): registry.start("sh")
+        with self.assertRaises(ValueError): registry.start(["python_check"])
+    def test_busy(self):
+        lock=threading.Lock()
+        registry=Registry(lock)
+        with lock: self.assertIsNone(registry.start("python_check"))
+    def test_python_job(self):
+        lock=threading.Lock()
+        registry=Registry(lock)
+        with patch.dict(os.environ, {"PREFIX": "/system"}):
+            row=registry.start("python_check")
+            self.assertIsNotNone(row)
+            deadline=time.monotonic()+12
+            while time.monotonic()<deadline:
+                result=registry.list()["jobs"][0]
+                if result["status"] not in {"QUEUED","RUNNING","STOPPING"}: break
+                time.sleep(.05)
+            self.assertEqual(result["status"],"COMPLETED",result)
+            self.assertIn("json_roundtrip", result["log"])
+            self.assertFalse(registry.stop(row["id"]))
+        self.assertTrue(lock.acquire(False));lock.release()
+    def test_fixed_task(self):
+        self.assertTrue(run("python_check")["json_roundtrip"])
+        with self.assertRaises(ValueError): run("arbitrary")
+if __name__=="__main__":
+    unittest.main()

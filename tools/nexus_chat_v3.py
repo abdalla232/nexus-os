@@ -9,10 +9,12 @@ import uuid
 from http.server import ThreadingHTTPServer
 import nexus_chat_lab as base
 import nexus_tool_provider as tool_provider
+from nexus_jobs import Registry
 
 MAX_BODY = 768 * 1024
 MAX_HISTORY = 12
 LOCK = threading.Lock()
+JOBS = Registry(LOCK)
 ACTIVE_LOCK = threading.Lock()
 ACTIVE = None
 ENGINE = None
@@ -209,6 +211,10 @@ class Handler(base.Handler):
             return
         if self.path == "/health":
             self.fixed(200, {"service": "nexus-lab-v2"})
+        elif self.path == "/catalog":
+            self.fixed(200, JOBS.catalog())
+        elif self.path == "/jobs":
+            self.fixed(200, JOBS.list())
         elif self.path == "/tools":
             try:
                 self.fixed(200, tool_provider.snapshot(os.environ.get("PREFIX", "")))
@@ -232,6 +238,23 @@ class Handler(base.Handler):
         global ACTIVE
         if not self.auth():
             self.fixed(401, {"error": "unauthorized"})
+            return
+        if self.path in ("/jobs/start", "/jobs/stop"):
+            try:
+                d = self.payload()
+                if not isinstance(d, dict):
+                    raise ValueError()
+                if self.path == "/jobs/start":
+                    if set(d) != {"script", "approved"} or d["approved"] is not True:
+                        raise ValueError()
+                    row = JOBS.start(d["script"])
+                    self.fixed(200 if row else 409, row or {"error": "busy"})
+                else:
+                    if set(d) != {"id"} or not identifier(d["id"]):
+                        raise ValueError()
+                    self.fixed(200, {"accepted": JOBS.stop(d["id"])})
+            except (ValueError, TypeError, KeyError, OSError):
+                self.fixed(400, {"error": "invalid job request"})
             return
         if self.path == "/tools/check":
             try:
@@ -342,6 +365,7 @@ def main():
                 if ACTIVE is not None:
                     ACTIVE[1].set()
         finally:
+            JOBS.shutdown()
             with LOCK:
                 close_engine()
 
