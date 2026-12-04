@@ -50,6 +50,9 @@ internal class NexusChatState(context: Context) {
     var restored by mutableStateOf(false)
     var requestId by mutableStateOf("")
     var stopping by mutableStateOf(false)
+    var proposal by mutableStateOf<AgentProposal?>(null)
+    var agentJob by mutableStateOf<String?>(null)
+    var agentBusy by mutableStateOf(false)
     private fun load(): List<ChatSession> = runCatching {
         val a = JSONArray(prefs.getString("sessions", "[]") ?: "[]")
         List(a.length()) { i ->
@@ -70,7 +73,7 @@ internal class NexusChatState(context: Context) {
         }
         prefs.edit().putString("sessions", a.toString()).apply()
     }
-    fun select(id: String) { selected = id; sent = ""; reply = ""; prompt = ""; error = ""; stage = ""; firstMs = null; totalMs = null; restored = false }
+    fun select(id: String) { proposal = null; selected = id; sent = ""; reply = ""; prompt = ""; error = ""; stage = ""; firstMs = null; totalMs = null; restored = false }
     fun newChat() {
         val s = ChatSession()
         sessions = (listOf(s) + sessions).take(8)
@@ -148,7 +151,7 @@ private object LabBridge {
                             "done" -> { flush(); return@withContext true }
                             "stopped" -> { flush(); return@withContext false }
                             "error" -> { flush(); error(e.optString("message")) }
-                            "stage" -> event(e)
+                            "stage", "proposal" -> event(e)
                         }
                     }
                 }
@@ -172,7 +175,7 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
     }
     fun send() {
         val prompt = state.prompt.trim()
-        if (prompt.isBlank() || state.busy || !state.connected) return
+        if (prompt.isBlank() || state.busy || state.agentBusy || !state.connected) return
         val past = JSONArray()
         state.current.turns.forEach { past.put(JSONObject().put("user", it.user).put("assistant", it.assistant)) }
         val request = uid()
@@ -180,15 +183,18 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
             .put("prompt", prompt).put("history", past).put("model", state.model)
             .put("effort", state.effort).put("tier", if (state.fast) "priority" else "default")
         val token = state.token
+        state.proposal = null
         state.requestId = request; state.sent = prompt; state.prompt = ""; state.reply = ""; state.error = ""
         state.stage = "connecting"; state.restored = false; state.busy = true; state.firstMs = null; state.totalMs = null
         val started = SystemClock.elapsedRealtime()
         scope.launch {
             try {
+                var candidate: AgentProposal? = null
                 val completed = LabBridge.chat(token, body) { e ->
                     withContext(Dispatchers.Main) {
                         when(e.optString("type")) {
                             "stage" -> { state.stage = e.optString("stage"); state.restored = e.optBoolean("restored") }
+                            "proposal" -> { candidate = AgentProposal.parse(e, state.selected, request) }
                             "delta" -> {
                                 if (state.firstMs == null) state.firstMs = SystemClock.elapsedRealtime()-started
                                 state.stage = "receiving"; state.reply += e.getString("text")
@@ -197,7 +203,7 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
                     }
                 }
                 state.totalMs = SystemClock.elapsedRealtime()-started
-                if (completed) { state.complete(prompt, state.reply); state.sent = ""; state.reply = ""; state.stage = "done" }
+                if (completed) { state.complete(prompt, state.reply); state.proposal = candidate; state.sent = ""; state.reply = ""; state.stage = "done" }
                 else { state.stage = "stopped"; state.prompt = prompt }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { state.error = e.message ?: "Bridge error"; state.prompt = prompt; state.stage = "failed" }
@@ -206,10 +212,10 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
     }
     Column(modifier.padding(bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            TextButton(enabled = !state.busy, onClick = { history = true }) { Text(tr("الجلسات", "Chats")) }
-            TextButton(enabled = !state.busy && state.sessions.size < 8, onClick = { state.newChat() }) { Text(tr("+ جديدة", "+ New")) }
-            TextButton(enabled = !state.busy && state.connected, onClick = { settings = true }) { Text(tr("النموذج", "Model")) }
-            if (state.connected) TextButton(enabled = !state.busy, onClick = { state.connected = false; state.token = "" }) { Text(tr("فصل", "Disconnect")) }
+            TextButton(enabled = !state.busy && !state.agentBusy, onClick = { history = true }) { Text(tr("الجلسات", "Chats")) }
+            TextButton(enabled = !state.busy && !state.agentBusy && state.sessions.size < 8, onClick = { state.newChat() }) { Text(tr("+ جديدة", "+ New")) }
+            TextButton(enabled = !state.busy && !state.agentBusy && state.connected, onClick = { settings = true }) { Text(tr("النموذج", "Model")) }
+            if (state.connected) TextButton(enabled = !state.busy && !state.agentBusy, onClick = { state.connected = false; state.token = ""; state.proposal = null; state.agentJob = null }) { Text(tr("فصل", "Disconnect")) }
         }
         Text(if (state.connected) state.model + " · " + state.effort + if (state.fast) " · Fast" else "" else tr("غير متصل — مختبر محلي", "Disconnected — local lab"), style = MaterialTheme.typography.labelMedium)
         if (!state.connected) {
@@ -253,8 +259,9 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
                 TurnCard(state.sent, state.reply.ifBlank { if (state.busy) tr("جاري المعالجة…", "Working…") else tr("لا يوجد رد مكتمل", "No completed response") }, arabic) { clipboard.setText(AnnotatedString(state.reply)) }
             }
         }
+        if (state.connected) AgentActionPanel(state, arabic, scope)
         OutlinedTextField(state.prompt, { state.prompt = it.take(4000) }, modifier = Modifier.fillMaxWidth(),
-            label = { Text(tr("رسالة", "Message")) }, minLines = 1, maxLines = 4, enabled = !state.busy)
+            label = { Text(tr("رسالة", "Message")) }, minLines = 1, maxLines = 4, enabled = !state.busy && !state.agentBusy)
         if (state.busy && state.connected) {
             OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !state.stopping && state.stage != "connecting", onClick = {
                 state.stopping = true
@@ -266,7 +273,7 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
                     finally { state.stopping = false }
                 }
             }) { Text(tr("إيقاف الرد", "Stop response")) }
-        } else Button(modifier = Modifier.fillMaxWidth(), enabled = state.connected && !state.busy && state.prompt.isNotBlank(), onClick = { send() }) {
+        } else Button(modifier = Modifier.fillMaxWidth(), enabled = state.connected && !state.busy && !state.agentBusy && state.prompt.isNotBlank(), onClick = { send() }) {
             Text(if (state.stage == "failed" || state.stage == "stopped") tr("إعادة المحاولة", "Retry") else tr("إرسال", "Send"))
         }
     }
