@@ -1,10 +1,12 @@
-# Milestones
-- V0.1 native shell + CI debug APK candidate; verify no browser or network permission is required.
-- V0.2 physical Android installation, touch/RTL/lifecycle and state persistence.
-- V0.3 independent runtime feasibility: ARM64, package prefix, bootstrap, signing, licensing.
-- V0.4 scoped Codex adapter and authenticated IPC; test approvals and cancellation.
-- V0.5 application/skill/script registry.
-- V0.6 external Forge and independently enforced Guardian/Recovery.
+# Milestones — revised hybrid roadmap
+- V0.1 native UI; V0.2 Codex chat integration; V0.3 persistent chat and model selection: owner tested.
+- V0.4.1 independent Runtime UID and scoped Binder/file isolation: device evidence recorded.
+- V0.5.1 fixed local shell execution and two IPC negative checks: device evidence recorded.
+- V0.6 local terminal, foreground service, extra controls: owner reports V0.6.1 works and accepted V0.6.2 direction; detailed key QA not independently recorded.
+- V0.7 hybrid Termux provider: offline inventory, scoped workspace, narrow operation contract, explicit approvals and tests. No general command execution from AI.
+- V0.8 application/script/skill registry and job supervision.
+- V0.9 structured Codex task integration, with limited permissions and user-approved actions.
+- V0.10 independent Guardian and Recovery; verified policy, rollback and release gates. Production signing required.
+- V0.11 Nexus Forge candidate workflow, tests and controlled deployment.
 - V1.0 only after integration, security, performance and recovery evidence.
-
-Do not install anything into or update original Termux.
+Native PTY/ANSI and multiple terminal sessions are optional Runtime improvements; rebuilding the Termux package ecosystem is not required for these milestones.

@@ -1,6 +1,6 @@
 # Nexus OS engineering policy
 - Native Android UI, Kotlin and Compose, portrait-first lavender glass design, Arabic/English and RTL.
-- Preserve original Termux, its packages and projects. Use independent package identities and work only in this repository.
+- Preserve original Termux, its packages and projects. Owner approved hybrid architecture: use existing Termux as developer tools provider via a Nexus-specific workspace and explicit, bounded operations. Keep Nexus Runtime independent for isolated local tasks. Do not fork or rebuild Termux packages by default; no global installs, automatic permission changes, or access to unrelated projects. A workspace inside Termux is organizational separation, not an Android UID sandbox.
 - The Python HTTP prototype is a lab fixture, not production architecture.
 - No credential sharing, live trading, root, unrestricted shell endpoint or global installs.
 - Separate Forge and stable runtime; protect Guardian and Recovery with independently enforced isolation. Directory separation and PRoot are not security boundaries.
