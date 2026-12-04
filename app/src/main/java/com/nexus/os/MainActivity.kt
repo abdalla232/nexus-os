@@ -63,7 +63,8 @@ private val tiles = listOf(
     Tile("system","المراقبة","Monitor",Icons.Outlined.Memory),
     Tile("network","الشبكة","Network",Icons.Outlined.Wifi),
     Tile("tools","الأدوات","Tools",Icons.Outlined.Build),
-    Tile("guardian","الحماية","Guardian",Icons.Outlined.Shield)
+    Tile("guardian","الحماية","Guardian",Icons.Outlined.Shield),
+    Tile("forge","التطوير","Forge",Icons.Outlined.Build)
 )
 private data class Task(val title:String,val done:Boolean)
 private fun loadTasks(ctx:Context): List<Task> = runCatching {
@@ -172,8 +173,8 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                             }
                             Glass(Modifier.fillMaxWidth()) {
                                 Text("Nexus Forge",fontWeight=FontWeight.Bold)
-                                Text(tr("محرك التطوير المستقل — غير مفعّل","Independent development engine — not active"))
-                                TextButton(onClick={screen="updates"}) { Text(tr("حالة التحديثات","Release status")) }
+                                Text(tr("مساحة تطوير مرشحة — تشغيل يدوي","Candidate development workspace — manual"))
+                                TextButton(onClick={screen="forge"}) { Text(tr("فتح Forge","Open Forge")) }
                             }
                         }
                         "settings" -> Glass(Modifier.fillMaxWidth()) {
@@ -201,6 +202,7 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                         "apps" -> NexusApps(arabic) { screen=it }
                         "library" -> NexusLibrary(arabic)
                         "skills", "scripts", "jobs" -> NexusManager(bridge, arabic, screen) { screen=it }
+                        "forge" -> ForgePanel(bridge, arabic) { screen=it }
                         "guardian" -> GuardianPanel(bridge, arabic) { screen=it }
                         "tools" -> ToolProviderPanel(bridge, arabic)
                         "terminal" -> RuntimePanel(arabic)
@@ -212,7 +214,7 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                             files.forEach { Text(it.name) }
                         }
                         "updates" -> Glass(Modifier.fillMaxWidth()) {
-                            Text("0.11.0-supervisor-lab")
+                            Text("0.12.0-forge-lab")
                             Text(tr("لا يوجد محرك تحديث أو استرداد نشط بعد.","No active updater or recovery engine yet."))
                         }
                         else -> Glass(Modifier.fillMaxWidth()) {
