@@ -1,3 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <application android:label="Nexus Audit (no permission)"/>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <application android:label="Nexus Audit (no permission)" tools:replace="android:label"/>
 </manifest>
