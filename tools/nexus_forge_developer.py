@@ -13,6 +13,7 @@ from pathlib import Path
 from nexus_forge import BASE, ID, git, inspect_candidate, save
 from nexus_forge_plan import validate_profile
 from nexus_chat_lab import WarmCodex
+from nexus_forge_reviewer import review, contract_prompt, verify_backend, reference_source
 
 TARGET="app/src/main/java/com/nexus/os/ChatPresentation.kt"
 LIMIT=16384
@@ -73,7 +74,7 @@ def prompt_for(data,source):
             "add dependencies, networking, persistence or action dispatch. "
             "Return ONLY a JSON object with exactly one key replacement containing the entire Kotlin file. "
             "No markdown fences, no explanations. If impossible, return an empty replacement.\n"
-            +json.dumps({"task":data["task"],"base":data["base"],"file":TARGET,"source":source},ensure_ascii=False))
+            +contract_prompt()+json.dumps({"task":data["task"],"base":data["base"],"file":TARGET,"source":source},ensure_ascii=False))
 
 def parse_replacement(raw,old):
     def unique(pairs):
@@ -159,21 +160,34 @@ def apply(cid,expected,old,new,base=BASE):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("id")
+    parser.add_argument("--reference",action="store_true",help="Use reviewed reference without model call")
     args=parser.parse_args()
     try:
         if not sys.stdin.isatty() or not sys.stdout.isatty():
             raise ValueError("Interactive terminal required")
-        validate_profile()
         data,source=clean_candidate(args.id)
-        print(prompt_for(data,source))
-        print("This sends the displayed task and one source file to Codex. No shell access intended.")
-        if input("Type PROPOSE to request a replacement: ")!="PROPOSE":
-            print("Cancelled");return 1
-        new=propose(data,source)
+        if args.reference:
+            new=reference_source()
+        else:
+            validate_profile()
+            print(prompt_for(data,source))
+            print("This sends the displayed task and one source file to Codex. No shell access intended.")
+            if input("Type PROPOSE to request a replacement: ")!="PROPOSE":
+                print("Cancelled");return 1
+            new=propose(data,source)
+        passed,reason=review(source,new)
+        backend_ok,count=verify_backend()
+        print("BACKEND_CONTRACT:", "PASS" if backend_ok else "FAIL", count, "cases")
+        if not passed or not backend_ok:
+            print("REVIEW_REJECTED:",reason if not passed else "BACKEND_CONTRACT_CHANGED")
+            print("No candidate source written. APPLY unavailable.")
+            return 1
+        print("REVIEW_PASSED:",reason)
+        print("Kotlin compilation and runtime tests not performed.")
         print("".join(difflib.unified_diff(source.splitlines(keepends=True),new.splitlines(keepends=True),
                                         fromfile="a/"+TARGET,tofile="b/"+TARGET)))
         print("SHA256:",hashlib.sha256(new.encode("utf-8")).hexdigest())
-        print("Scope and format checked only. Code is untrusted and untested.")
+        print("Matches the reviewed static source contract. Kotlin remains uncompiled and untested.")
         if input("Type APPLY to write only this candidate file: ")!="APPLY":
             print("Cancelled");return 1
         result=apply(args.id,data,source,new)
