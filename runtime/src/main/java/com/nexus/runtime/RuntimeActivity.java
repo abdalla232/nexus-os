@@ -11,6 +11,9 @@ import android.widget.ScrollView;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import java.io.File;
+import android.system.Os;
+import android.system.StructStat;
+import android.system.OsConstants;
 import java.io.InputStream;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
@@ -84,9 +87,25 @@ public final class RuntimeActivity extends Activity {
                 }
             }
             String text = new String(bytes.toByteArray(), StandardCharsets.UTF_8);
+            String actualPwd = null;
+            for (String line : text.split("\\r?\\n")) {
+                if (line.startsWith("PWD=")) {
+                    if (actualPwd != null) throw new IllegalStateException("Duplicate PWD");
+                    actualPwd = line.substring(4);
+                }
+            }
+            boolean sameDirectory = false;
+            if (actualPwd != null && new File(actualPwd).isAbsolute()) {
+                StructStat expected = Os.stat(home.getAbsolutePath());
+                StructStat actual = Os.stat(actualPwd);
+                sameDirectory = OsConstants.S_ISDIR(expected.st_mode) &&
+                    OsConstants.S_ISDIR(actual.st_mode) &&
+                    expected.st_dev == actual.st_dev && expected.st_ino == actual.st_ino;
+            }
+            text += "\nWorkspace identity (device + inode): " + sameDirectory + "\n";
             boolean ok = p.exitValue()==0 && text.contains("NEXUS_SHELL_OK\n") &&
                 text.contains("UID="+Process.myUid()+"\n") &&
-                text.contains("PWD="+home.getAbsolutePath()+"\n");
+                text.contains("HOME="+home.getAbsolutePath()+"\n") && sameDirectory;
             result = text + "\nExit: " + p.exitValue() + "\nTime: " + (SystemClock.elapsedRealtime()-started) + " ms\n" +
                 (ok ? "LOCAL SHELL PASS" : "LOCAL SHELL INCONCLUSIVE");
         } catch (Exception e) {

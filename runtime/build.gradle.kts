@@ -6,8 +6,8 @@ android {
         applicationId = "com.nexus.runtime"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.5.0-core-lab"
+        versionCode = 4
+        versionName = "0.5.1-core-lab"
     }
     buildFeatures { aidl = false }
     sourceSets.getByName("main").java.srcDir(rootProject.file("ipc/src/main/java"))
