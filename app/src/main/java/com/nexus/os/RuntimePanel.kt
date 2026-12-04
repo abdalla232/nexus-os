@@ -102,6 +102,10 @@ internal fun RuntimePanel(arabic: Boolean) {
                     finally { busy = false }
                 }
             }) { Text(tr("اختبار Runtime", "Test Runtime")) }
+            OutlinedButton(enabled = !busy, onClick = {
+                try { context.startActivity(Intent().setComponent(ComponentName(RUNTIME, "$RUNTIME.RuntimeActivity")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                catch (_: Exception) { error = tr("ثبت Nexus Runtime أولاً", "Install Nexus Runtime first") }
+            }) { Text(tr("فتح محرك التشغيل", "Open Runtime Core")) }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
             result?.let { r ->

@@ -4,4 +4,4 @@ dependencyResolutionManagement {
     repositories { google(); mavenCentral() }
 }
 rootProject.name = "NexusOS"
-include(":app", ":runtime")
+include(":app", ":runtime", ":audit")
