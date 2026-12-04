@@ -71,11 +71,14 @@ def stream_codex(prompt, emit):
         try:
             rpc(1, "initialize", {"clientInfo": {"name": "nexus_lab", "title": "Nexus AI Lab", "version": "0.2.0"}})
             send({"method": "initialized"})
-            thread = rpc(2, "thread/start", {
+            thread_info = rpc(2, "thread/start", {
                 "cwd": work, "sandbox": "read-only", "approvalPolicy": "never",
                 "ephemeral": True,
                 "developerInstructions": "This is a chat-only lab. Answer in text. Do not use tools, execute commands, access files, or modify anything."
-            })["thread"]["id"]
+            })["thread"]
+            if thread_info.get("ephemeral") is not True:
+                raise RuntimeError("Ephemeral session not confirmed")
+            thread = thread_info["id"]
             send({"id": 3, "method": "turn/start", "params": {"threadId": thread,
                 "input": [{"type": "text", "text": prompt}]}})
             size = 0
@@ -177,6 +180,10 @@ class Handler(BaseHTTPRequestHandler):
                 pass
 
 if __name__ == "__main__":
+    expected = os.path.realpath(os.path.expanduser("~/nexus-builder/codex-lab"))
+    actual = os.environ.get("CODEX_HOME")
+    if not actual or os.path.realpath(actual) != expected or not os.path.isdir(expected):
+        raise SystemExit("Set CODEX_HOME to the dedicated Nexus lab profile before starting.")
     with HTTPServer((HOST, PORT), Handler) as server:
         print("NEXUS LAB BRIDGE: 127.0.0.1:18765", flush=True)
         print("Temporary pairing token:", TOKEN, flush=True)

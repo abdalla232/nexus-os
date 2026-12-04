@@ -112,7 +112,7 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
         CompositionLocalProvider(LocalLayoutDirection provides if(arabic) LayoutDirection.Rtl else LayoutDirection.Ltr) {
             val background=if(dark) listOf(Color(0xff17182b),Color(0xff302348))
             else listOf(Color(0xffc6cbe8),Color(0xffe2d7f6),Color(0xffb2bce0))
-            Column(Modifier.fillMaxSize().background(Brush.verticalGradient(background)).safeDrawingPadding().padding(horizontal=16.dp)) {
+            Column(Modifier.fillMaxSize().background(Brush.verticalGradient(background)).safeDrawingPadding().imePadding().padding(horizontal=16.dp)) {
                 Row(Modifier.fillMaxWidth().padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically) {
                     if(screen!="home") TextButton(onClick={screen="home"}) { Text(tr("رجوع","Back")) }
                     else Text("N",fontSize=32.sp,fontWeight=FontWeight.Bold,color=colors.primary)
