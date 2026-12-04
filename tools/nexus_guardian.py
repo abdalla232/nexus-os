@@ -8,8 +8,9 @@ from pathlib import Path
 from nexus_jobs import CATALOG
 
 class Guardian:
-    def __init__(self, registry):
+    def __init__(self, registry, admission=None):
         self.registry = registry
+        self.admission = admission
         self.lock = threading.RLock()
         self.path = None
         self.paused = True
@@ -93,6 +94,9 @@ class Guardian:
             try:
                 if self.paused or not self.allowed[name]:
                     self._event("DENIED",name,source)
+                    return None
+                if self.admission is not None and not self.admission():
+                    self._event("RESOURCE_DENIED",name,source)
                     return None
                 self._event("APPROVED",name,source)
                 row = self.registry.start(name)

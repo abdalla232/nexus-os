@@ -204,17 +204,7 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                         "guardian" -> GuardianPanel(bridge, arabic) { screen=it }
                         "tools" -> ToolProviderPanel(bridge, arabic)
                         "terminal" -> RuntimePanel(arabic)
-                        "system" -> Glass(Modifier.fillMaxWidth()) {
-                            val am=ctx.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-                            val mem=ActivityManager.MemoryInfo().also{am.getMemoryInfo(it)}
-                            val fs=StatFs(ctx.filesDir.absolutePath)
-                            fun gb(bytes:Long)=String.format(Locale.US,"%.1f GB",bytes/1073741824.0)
-                            Text("Android ${Build.VERSION.RELEASE}")
-                            Text(tr("الذاكرة المتاحة","Available RAM")+": "+gb(mem.availMem))
-                            Text(tr("مساحة التخزين المتاحة","Available storage")+": "+gb(fs.availableBytes))
-                            Text(tr("معمارية الجهاز","Device ABI")+": "+Build.SUPPORTED_ABIS.joinToString())
-                            Text(tr("البطارية","Battery")+": "+(battery?.let{"${it}%"} ?: "—"))
-                        }
+                        "system" -> SupervisorPanel(bridge, arabic, battery) { screen=it }
                         "files" -> Glass(Modifier.fillMaxWidth()) {
                             Text(tr("ملفات التطبيق الخاصة فقط","App-private files only"))
                             val files=ctx.filesDir.listFiles()?.sortedBy{it.name}.orEmpty()
@@ -222,7 +212,7 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                             files.forEach { Text(it.name) }
                         }
                         "updates" -> Glass(Modifier.fillMaxWidth()) {
-                            Text("0.10.0-guardian-lab")
+                            Text("0.11.0-supervisor-lab")
                             Text(tr("لا يوجد محرك تحديث أو استرداد نشط بعد.","No active updater or recovery engine yet."))
                         }
                         else -> Glass(Modifier.fillMaxWidth()) {

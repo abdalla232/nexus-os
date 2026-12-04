@@ -11,13 +11,15 @@ import nexus_chat_lab as base
 import nexus_tool_provider as tool_provider
 from nexus_jobs import Registry
 from nexus_guardian import Guardian
+from nexus_supervisor import Supervisor, job_gate
 from nexus_agent import Proposals, INSTRUCTIONS, local_answer
 
 MAX_BODY = 768 * 1024
 MAX_HISTORY = 12
 LOCK = threading.Lock()
 JOBS = Registry(LOCK)
-GUARDIAN = Guardian(JOBS)
+GUARDIAN = Guardian(JOBS, admission=job_gate)
+SUPERVISOR = Supervisor()
 PROPOSALS = Proposals(GUARDIAN)
 ACTIVE_LOCK = threading.Lock()
 ACTIVE = None
@@ -218,6 +220,10 @@ class Handler(base.Handler):
             return
         if self.path == "/health":
             self.fixed(200, {"service": "nexus-lab-v2"})
+        elif self.path == "/supervisor":
+            with ACTIVE_LOCK:
+                chat_active = ACTIVE is not None
+            self.fixed(200, SUPERVISOR.snapshot(JOBS, GUARDIAN, ENGINE, chat_active))
         elif self.path == "/guardian":
             self.fixed(200, GUARDIAN.snapshot())
         elif self.path == "/catalog":
@@ -418,7 +424,7 @@ def main():
         JOBS.attach_ledger(directory)
         GUARDIAN.attach(directory)
         server.timeout = 1
-        print("NEXUS V0.10 LAB BRIDGE: 127.0.0.1:18765", flush=True)
+        print("NEXUS V0.11 LAB BRIDGE: 127.0.0.1:18765", flush=True)
         print("Temporary pairing token:", base.TOKEN, flush=True)
         print("Trusted local test only. Ctrl+C to stop.", flush=True)
         try:
