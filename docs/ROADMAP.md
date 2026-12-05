@@ -10,3 +10,6 @@
 - V0.11 Nexus Forge candidate workflow, tests and controlled deployment.
 - V1.0 only after integration, security, performance and recovery evidence.
 Native PTY/ANSI and multiple terminal sessions are optional Runtime improvements; rebuilding the Termux package ecosystem is not required for these milestones.
+
+## Owner priority update (2026-12-05)
+Finish V0.16 bounded Forge Builder lab; then freeze internal development expansion except necessary fixes. Focus on daily-use modules: V0.17 Home, V0.18 Files/editor, V0.19 Terminal, V0.20 AI, V0.21 App Center, V0.22 Automation, V0.23 App Studio (isolated independent projects). These are proposed milestones, not delivered features. V1.0 requires real integration, performance, security and recovery evidence.

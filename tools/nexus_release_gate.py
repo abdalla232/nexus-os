@@ -86,7 +86,7 @@ def run_logged(args,cwd,env,log,timeout):
                 p.wait()
             raise
 
-def verify_apk(apk,work,env,java,sdk,aapt):
+def verify_apk(apk,work,env,java,sdk,aapt,version_code=16):
     result=subprocess.run([str(aapt),"dump","badging",str(apk)],cwd=work,env=env,
                           stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,timeout=30)
     if result.returncode!=0:
@@ -94,7 +94,7 @@ def verify_apk(apk,work,env,java,sdk,aapt):
     first=next((x for x in result.stdout.splitlines() if x.startswith("package: ")), "")
     if not re.search(r"\bname='com\.nexus\.os\.preview'(?:\s|$)",first):
         raise RuntimeError("Unexpected APK package")
-    if not re.search(r"\bversionCode='16'(?:\s|$)",first):
+    if not re.search(rf"\bversionCode='{int(version_code)}'(?:\s|$)",first):
         raise RuntimeError("Unexpected APK version")
     jars=sorted((sdk/"build-tools").glob("*/lib/apksigner.jar"))
     if not jars:

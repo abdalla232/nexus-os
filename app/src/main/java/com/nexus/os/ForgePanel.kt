@@ -208,7 +208,7 @@ internal fun ForgePanel(state:NexusChatState,arabic:Boolean,open:(String)->Unit)
         Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
                 Text("Nexus Forge",style=MaterialTheme.typography.titleLarge)
-                Text("V0.15.6",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("V0.16",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if(!state.connected)Button(onClick={open("ai")}){Text(tr("ربط الوكيل","Pair agent"))}
             else Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){
@@ -283,6 +283,7 @@ internal fun ForgePanel(state:NexusChatState,arabic:Boolean,open:(String)->Unit)
                             ForgeStage(tr("الاختبار","Test"),row.getString("test"),arabic)
                         }
                         if(row.getString("developer")=="CODE_APPLIED_UNTESTED" && row.getString("status")=="REVIEW_REQUIRED") ForgeTesterPanel(state,arabic,id) { refresh++ }
+                        if(row.getString("scope")=="chat-ui" && row.getString("test")=="KOTLIN_TESTED" && row.getString("base")=="605c290a5d7f" && row.getString("status")=="REVIEW_REQUIRED") ForgeBuilderPanel(state,arabic,id) { refresh++ }
                         if(!row.isNull("test_ms"))Text(tr("مدة الاختبار: ","Test duration: ")+String.format(java.util.Locale.US,"%.1f s",row.getLong("test_ms")/1000.0),style=MaterialTheme.typography.labelMedium)
                         TextButton(onClick={showTechnical=!showTechnical}){Text(if(showTechnical)tr("إخفاء المعلومات التقنية","Hide technical details") else tr("المعلومات التقنية","Technical details"))}
                         if(showTechnical){

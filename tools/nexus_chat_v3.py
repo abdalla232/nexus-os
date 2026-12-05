@@ -17,6 +17,7 @@ from nexus_forge_dashboard import dashboard
 from nexus_forge_control import ForgeControl
 from nexus_forge_ui_developer import Developer, preview as developer_preview
 from nexus_forge_ui_tester import Tester, preview as tester_preview
+from nexus_forge_ui_builder import Builder, preview as builder_preview
 from nexus_forge_planner import Planner, metadata as forge_metadata, read_plan as forge_read_plan
 from nexus_agent import Proposals, INSTRUCTIONS, local_answer
 
@@ -29,6 +30,7 @@ FORGE_CONTROL = ForgeControl(LOCK, GUARDIAN)
 FORGE_PLANNER = Planner(LOCK, GUARDIAN)
 FORGE_DEVELOPER = Developer(LOCK, GUARDIAN)
 FORGE_TESTER = Tester(LOCK, GUARDIAN)
+FORGE_BUILDER = Builder(LOCK, GUARDIAN, lambda:close_engine())
 SUPERVISOR = Supervisor()
 PROPOSALS = Proposals(GUARDIAN)
 ACTIVE_LOCK = threading.Lock()
@@ -274,6 +276,18 @@ class Handler(base.Handler):
         if not self.auth():
             self.fixed(401, {"error": "unauthorized"})
             return
+        if self.path in ("/forge/build/preview","/forge/build/run","/forge/build/status"):
+            try:
+                data=self.payload()
+                action=self.path.rsplit("/",1)[-1]
+                if action=="run":code,result=FORGE_BUILDER.run(data)
+                else:
+                    if not isinstance(data,dict) or set(data)!={"id"}:raise ValueError()
+                    code,result=200,(builder_preview(data["id"]) if action=="preview" else FORGE_BUILDER.status(data["id"]))
+                self.fixed(code,result)
+            except (ValueError,TypeError,KeyError,OSError,RuntimeError):
+                self.fixed(400,{"error":"build request unavailable or invalid"})
+            return
         if self.path in ("/forge/test/preview","/forge/test/run"):
             try:
                 data=self.payload()
@@ -489,7 +503,7 @@ def main():
         JOBS.attach_ledger(directory)
         GUARDIAN.attach(directory)
         server.timeout = 1
-        print("NEXUS V0.15.6 LAB BRIDGE: 127.0.0.1:18765", flush=True)
+        print("NEXUS V0.16 LAB BRIDGE: 127.0.0.1:18765", flush=True)
         print("Temporary pairing token:", base.TOKEN, flush=True)
         print("Trusted local test only. Ctrl+C to stop.", flush=True)
         try:
@@ -506,6 +520,7 @@ def main():
                 if ACTIVE is not None:
                     ACTIVE[1].set()
         finally:
+            FORGE_BUILDER.stop.set()
             JOBS.shutdown()
             with LOCK:
                 close_engine()
