@@ -133,9 +133,9 @@ internal fun ForgePanel(state:NexusChatState,arabic:Boolean,open:(String)->Unit)
     Card(Modifier.fillMaxWidth()){
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
             Text("Nexus Forge",style=MaterialTheme.typography.headlineSmall)
-            Text(tr("مركز التطوير · V0.15.3","Development dashboard · V0.15.3"))
-            Text(tr("يعرض الأدلة المسجّلة ويتيح إنشاء مرشح بعد الموافقة. التخطيط والتعديل المحدود بعد الموافقة؛ البناء يدوي.",
-                "Displays recorded evidence and permits approved candidate preparation. Approved planning and scoped edits; build remains manual."),style=MaterialTheme.typography.bodySmall)
+            Text(tr("مركز التطوير · V0.15.4","Development dashboard · V0.15.4"))
+            Text(tr("يعرض الأدلة المسجّلة ويتيح إنشاء مرشح بعد الموافقة. التخطيط والتعديل والاختبار المحدود بعد الموافقة؛ البناء يدوي.",
+                "Displays recorded evidence and permits approved candidate preparation. Approved planning, scoped edits and tests; build remains manual."),style=MaterialTheme.typography.bodySmall)
             if(!state.connected)Button(onClick={open("ai")}){Text(tr("ربط الوكيل","Pair agent"))}
             else OutlinedButton(onClick={refresh++},modifier=Modifier.fillMaxWidth()){Text(tr("تحديث السجل","Refresh dashboard"))}
             if(state.connected)Button(onClick={create=true},enabled=!sending&&!state.busy&&!state.agentBusy&&result!=null,modifier=Modifier.fillMaxWidth()){
@@ -184,6 +184,7 @@ internal fun ForgePanel(state:NexusChatState,arabic:Boolean,open:(String)->Unit)
                         if(row.getString("developer")=="NOT_RECORDED") ForgeDeveloperPanel(state,arabic,id,row.getString("scope"),row.getString("status"),row.getString("plan")) { refresh++ }
                         ForgeStage(tr("تطبيق الكود","Code applied"),row.getString("developer"),arabic)
                         ForgeStage(tr("الاختبار","Test"),row.getString("test"),arabic)
+                        if(row.getString("developer")=="CODE_APPLIED_UNTESTED" && row.getString("status")=="REVIEW_REQUIRED") ForgeTesterPanel(state,arabic,id) { refresh++ }
                         if(!row.isNull("test_ms"))TechnicalText("Test: "+row.getLong("test_ms")+" ms")
                         if(!row.isNull("source_digest"))TechnicalText("Source SHA256: "+row.getString("source_digest")+"…")
                         for(j in 0 until releases.length()){

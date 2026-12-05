@@ -62,8 +62,8 @@ internal fun GuardianPanel(state:NexusChatState,arabic:Boolean,open: (String)->U
     Card(Modifier.fillMaxWidth()){
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
             Text("Nexus Guardian",style=MaterialTheme.typography.headlineSmall)
-            Text(tr("سياسات التشخيص وإنشاء مرشحات Forge والتخطيط. لا يعزل Termux أو يتحكم بالتطبيقات الأخرى.",
-                "Policy gate for diagnostics, Forge preparation and planning. Not Termux isolation or control of other apps."))
+            Text(tr("سياسات التشخيص ومرشحات Forge والتخطيط والتعديل والاختبار. لا يعزل Termux أو يتحكم بالتطبيقات الأخرى.",
+                "Policy gate for diagnostics, Forge preparation, planning, edits and tests. Not Termux isolation or control of other apps."))
             if(!state.connected)Button(onClick={open("ai")}){Text(tr("اربط الوكيل","Pair agent"))}
             if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
             if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)

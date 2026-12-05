@@ -10,8 +10,8 @@ android {
         applicationId = "com.nexus.os.preview"
         minSdk = 26
         targetSdk = 35
-        versionCode = 21
-        versionName = "0.15.3-forge-developer-lab"
+        versionCode = 22
+        versionName = "0.15.4-forge-tester-lab"
     }
     buildFeatures { compose = true; aidl = false }
     sourceSets.getByName("main").java.srcDir(rootProject.file("ipc/src/main/java"))

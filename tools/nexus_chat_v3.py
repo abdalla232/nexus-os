@@ -16,6 +16,7 @@ from nexus_forge import list_candidates
 from nexus_forge_dashboard import dashboard
 from nexus_forge_control import ForgeControl
 from nexus_forge_ui_developer import Developer, preview as developer_preview
+from nexus_forge_ui_tester import Tester, preview as tester_preview
 from nexus_forge_planner import Planner, metadata as forge_metadata, read_plan as forge_read_plan
 from nexus_agent import Proposals, INSTRUCTIONS, local_answer
 
@@ -27,6 +28,7 @@ GUARDIAN = Guardian(JOBS, admission=job_gate)
 FORGE_CONTROL = ForgeControl(LOCK, GUARDIAN)
 FORGE_PLANNER = Planner(LOCK, GUARDIAN)
 FORGE_DEVELOPER = Developer(LOCK, GUARDIAN)
+FORGE_TESTER = Tester(LOCK, GUARDIAN)
 SUPERVISOR = Supervisor()
 PROPOSALS = Proposals(GUARDIAN)
 ACTIVE_LOCK = threading.Lock()
@@ -272,6 +274,17 @@ class Handler(base.Handler):
         if not self.auth():
             self.fixed(401, {"error": "unauthorized"})
             return
+        if self.path in ("/forge/test/preview","/forge/test/run"):
+            try:
+                data=self.payload()
+                if self.path.endswith("/preview"):
+                    if not isinstance(data,dict) or set(data)!={"id"}:raise ValueError()
+                    code,result=200,tester_preview(data["id"])
+                else:code,result=FORGE_TESTER.run(data)
+                self.fixed(code,result)
+            except (ValueError,TypeError,KeyError,OSError,RuntimeError):
+                self.fixed(400,{"error":"test request unavailable or invalid"})
+            return
         if self.path in ("/forge/developer/preview","/forge/developer/propose","/forge/developer/apply"):
             try:
                 data=self.payload()
@@ -476,7 +489,7 @@ def main():
         JOBS.attach_ledger(directory)
         GUARDIAN.attach(directory)
         server.timeout = 1
-        print("NEXUS V0.15.3 LAB BRIDGE: 127.0.0.1:18765", flush=True)
+        print("NEXUS V0.15.4 LAB BRIDGE: 127.0.0.1:18765", flush=True)
         print("Temporary pairing token:", base.TOKEN, flush=True)
         print("Trusted local test only. Ctrl+C to stop.", flush=True)
         try:

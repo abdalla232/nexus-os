@@ -8,6 +8,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -22,8 +24,8 @@ import androidx.compose.ui.window.DialogProperties
 
 @Composable
 internal fun ForgeReviewDialog(title:String,close:()->Unit,footer:@Composable ()->Unit={},content:@Composable ColumnScope.()->Unit){
-    Dialog(onDismissRequest=close,properties=DialogProperties(usePlatformDefaultWidth=false)){
-        Surface(Modifier.fillMaxSize().padding(12.dp),shape=MaterialTheme.shapes.extraLarge){
+    Dialog(onDismissRequest=close,properties=DialogProperties(usePlatformDefaultWidth=false,decorFitsSystemWindows=false)){
+        Surface(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(8.dp),shape=MaterialTheme.shapes.extraLarge){
             Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
                 Row(Modifier.fillMaxWidth()){
                     Text(title,Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
@@ -68,13 +70,15 @@ internal fun ForgeMarkdown(value:String){
 internal fun ForgeDiff(diff:String){
     val green=if(MaterialTheme.colorScheme.background.red<0.5f)Color(0xff8fe0aa) else Color(0xff176638)
     val red=MaterialTheme.colorScheme.error
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr){
     Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant,MaterialTheme.shapes.medium).padding(8.dp).horizontalScroll(rememberScrollState())){
-        diff.lineSequence().take(2000).forEach{line->
+        diff.lineSequence().forEach{line->
             val color=when{line.startsWith("+++")||line.startsWith("---")->MaterialTheme.colorScheme.primary
                 line.startsWith("+")->green
                 line.startsWith("-")->red
                 else->MaterialTheme.colorScheme.onSurface}
-            Text(line,color=color,style=MaterialTheme.typography.bodySmall.copy(fontFamily=FontFamily.Monospace,textDirection=TextDirection.Ltr,textAlign=TextAlign.Left))
+            Text(line,color=color,softWrap=false,style=MaterialTheme.typography.bodySmall.copy(fontFamily=FontFamily.Monospace,textDirection=TextDirection.Ltr,textAlign=TextAlign.Left))
         }
     }
+}
 }
