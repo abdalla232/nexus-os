@@ -51,7 +51,7 @@ internal val NexusTypography=Typography().let{base->base.copy(
     labelMedium=base.labelMedium.copy(fontWeight=FontWeight.Medium))}
 internal fun moduleTint(id:String):Color=when(id){
     "ai"->Color(0xff7863bf);"terminal","tools"->Color(0xff4c667d);"files","library"->Color(0xff99652e)
-    "gmgn","trading","paper"->Color(0xff287c68);"forge","scripts","skills"->Color(0xff526fb3)
+    "gmgn","trading","paper","auto"->Color(0xff287c68);"forge","scripts","skills"->Color(0xff526fb3)
     "guardian","recovery"->Color(0xff8065a1);"tasks","activity","jobs"->Color(0xffa65e79)
     else->Color(0xff667488)
 }
@@ -93,7 +93,7 @@ internal fun moduleTint(id:String):Color=when(id){
         border=androidx.compose.foundation.BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant),tonalElevation=2.dp){
         Row(Modifier.fillMaxWidth().padding(4.dp),horizontalArrangement=Arrangement.spacedBy(2.dp)){
             entries.forEach{(id,title,icon)->
-                val active=screen==id||(id=="gmgn"&&screen in listOf("trading","paper"))
+                val active=screen==id||(id=="gmgn"&&screen in listOf("trading","paper","auto"))
                 Column(Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).clickable{open(id)}.heightIn(min=58.dp).padding(vertical=5.dp),horizontalAlignment=Alignment.CenterHorizontally){
                     Box(Modifier.width(42.dp).height(28.dp).clip(RoundedCornerShape(14.dp)).background(if(active)MaterialTheme.colorScheme.primaryContainer else Color.Transparent),contentAlignment=Alignment.Center){
                         Icon(icon,title,Modifier.size(22.dp),tint=if(active)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)

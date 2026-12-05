@@ -61,7 +61,7 @@ internal fun gmgnMessage(e:Exception,arabic:Boolean):String{
     return message+if(e.retry>0)tr(" انتظر "+e.retry+" ثانية"+if(e.restriction=="route")" لهذا الطلب فقط." else "."," Wait "+e.retry+" s"+if(e.restriction=="route")" for this request only." else ".") else ""
 }
 
-private suspend fun gmgnRequest(token:String,path:String,data:JSONObject):JSONObject=withContext(Dispatchers.IO){
+internal suspend fun gmgnRequest(token:String,path:String,data:JSONObject):JSONObject=withContext(Dispatchers.IO){
     check(path in listOf("status","read"))
     val c=URL("http://127.0.0.1:18765/gmgn/"+path).openConnection(Proxy.NO_PROXY) as HttpURLConnection
     try{
@@ -101,7 +101,7 @@ private fun mintShort(s:String)=if(s.length>14)s.take(6)+"…"+s.takeLast(4) els
         Text(value,style=MaterialTheme.typography.titleSmall,fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis)
     }
 }
-@Composable internal fun GmgnPanel(state:NexusChatState,arabic:Boolean,openAi:(String)->Boolean,openDex:(String)->Unit,openPaper:(String)->Unit){
+@Composable internal fun GmgnPanel(state:NexusChatState,arabic:Boolean,openAi:(String)->Boolean,openDex:(String)->Unit,openPaper:(String)->Unit,openAuto:(String)->Unit){
     fun tr(a:String,e:String)=if(arabic)a else e
     val scope=rememberCoroutineScope()
     val clipboard=LocalClipboardManager.current
@@ -341,6 +341,7 @@ private fun mintShort(s:String)=if(s.length>14)s.take(6)+"…"+s.takeLast(4) els
                 }}
             }
             Button(onClick={openPaper(mint)},enabled=validSolanaMint(mint)&&!busy,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text(tr("التداول الورقي","Paper trading"))}
+            OutlinedButton(onClick={openAuto(mint)},enabled=validSolanaMint(mint)&&!busy,modifier=Modifier.fillMaxWidth()){Text(tr("مراقبة AutoTrade","AutoTrade research"))}
             OutlinedButton(onClick={openDex(mint)},enabled=validSolanaMint(mint)&&!busy,modifier=Modifier.fillMaxWidth()){Text(tr("تحقق مستقل · DEX Screener","Cross-check · DEX Screener"))}
         }
         else->Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){

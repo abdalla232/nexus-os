@@ -58,6 +58,7 @@ internal val tiles = listOf(
     Tile("trading","ميم كوين","Meme Desk",Icons.Outlined.ShowChart),
     Tile("gmgn","GMGN","GMGN",Icons.Outlined.Analytics),
     Tile("paper","التداول الورقي","Paper",Icons.Outlined.AccountBalanceWallet),
+    Tile("auto","التداول التلقائي","AutoTrade",Icons.Outlined.SmartToy),
     Tile("apps","التطبيقات","Apps",Icons.Outlined.Apps),
     Tile("settings","الإعدادات","Settings",Icons.Outlined.Settings),
     Tile("activity","النشاط","Activity",Icons.Outlined.Notifications),
@@ -100,6 +101,7 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
     var homeSearch by remember { mutableStateOf("") }
     var dexMint by remember { mutableStateOf("") }
     var paperMint by remember { mutableStateOf("") }
+    var autoMint by remember { mutableStateOf("") }
     var pinned by remember { mutableStateOf(prefs.getStringSet("experience_pins",setOf("ai","files","trading","terminal","apps")).orEmpty().toSet()) }
     var customizePins by remember { mutableStateOf(false) }
     var taskFilter by remember { mutableIntStateOf(0) }
@@ -259,7 +261,8 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                         }
                         "gmgn" -> GmgnPanel(bridge,arabic,{brief->
                             if(!bridge.busy&&!bridge.agentBusy&&bridge.prompt.isBlank()){bridge.prompt=brief;screen="ai";true}else false
-                        },{mint->dexMint=mint;screen="trading"},{mint->paperMint=mint;screen="paper"})
+                        },{mint->dexMint=mint;screen="trading"},{mint->paperMint=mint;screen="paper"},{mint->autoMint=mint;screen="auto"})
+                        "auto" -> AutoTradePanel(bridge,arabic,autoMint){screen="gmgn"}
                         "paper" -> PaperPanel(bridge,arabic,paperMint){screen="gmgn"}
                         "trading" -> NexusMemeDesk(arabic,dexMint){brief->
                             if(!bridge.busy&&!bridge.agentBusy&&bridge.prompt.isBlank()){

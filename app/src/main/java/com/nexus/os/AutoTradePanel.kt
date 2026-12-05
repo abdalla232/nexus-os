@@ -1,0 +1,196 @@
+package com.nexus.os
+
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.*
+import org.json.JSONObject
+import java.math.BigDecimal
+import java.util.UUID
+import java.util.Locale
+
+private const val START_CENTS=10000L
+private const val MAX_CENTS=100000000L
+private data class AutoWallet(val cash:Long,val funding:Long,val count:Int,val journal:List<AutoRow>)
+private data class AutoRow(val mint:String,val action:String,val reason:String,val time:Long)
+private class AutoStore(context:Context):SQLiteOpenHelper(context,"nexus-auto-research-v1.db",null,1){
+    override fun onCreate(db:SQLiteDatabase){
+        db.execSQL("CREATE TABLE treasury(id INTEGER PRIMARY KEY CHECK(id=1),cash INTEGER NOT NULL CHECK(cash>=0),funding INTEGER NOT NULL CHECK(funding>=0))")
+        db.execSQL("INSERT INTO treasury VALUES(1,10000,10000)")
+        db.execSQL("CREATE TABLE funding(id TEXT PRIMARY KEY,amount INTEGER NOT NULL CHECK(amount>0),time INTEGER NOT NULL)")
+        db.execSQL("CREATE TABLE journal(id INTEGER PRIMARY KEY AUTOINCREMENT,session TEXT NOT NULL,mint TEXT NOT NULL,time INTEGER NOT NULL,action TEXT NOT NULL,reason TEXT NOT NULL,version TEXT NOT NULL,evidence TEXT NOT NULL)")
+    }
+    override fun onUpgrade(db:SQLiteDatabase,oldVersion:Int,newVersion:Int){error("Unsupported auto ledger upgrade")}
+    fun read():AutoWallet{
+        val db=readableDatabase
+        val (cash,funding)=db.rawQuery("SELECT cash,funding FROM treasury WHERE id=1",null).use{check(it.moveToFirst());it.getLong(0) to it.getLong(1)}
+        val count=db.rawQuery("SELECT COUNT(*) FROM journal",null).use{check(it.moveToFirst());it.getInt(0)}
+        val rows=mutableListOf<AutoRow>()
+        db.rawQuery("SELECT mint,action,reason,time FROM journal ORDER BY id DESC LIMIT 20",null).use{
+            while(it.moveToNext())rows.add(AutoRow(it.getString(0),it.getString(1),it.getString(2),it.getLong(3)))
+        }
+        return AutoWallet(cash,funding,count,rows)
+    }
+    fun topup(id:String,amount:Long){
+        require(amount in 1..MAX_CENTS)
+        val db=writableDatabase
+        db.beginTransaction()
+        try{
+            val existing=db.rawQuery("SELECT amount FROM funding WHERE id=?",arrayOf(id)).use{if(it.moveToFirst())it.getLong(0) else null}
+            if(existing!=null){check(existing==amount)}
+            else{
+                val current=db.rawQuery("SELECT funding FROM treasury WHERE id=1",null).use{check(it.moveToFirst());it.getLong(0)}
+                check(current+amount<=MAX_CENTS)
+                db.execSQL("INSERT INTO funding VALUES(?,?,?)",arrayOf<Any>(id,amount,System.currentTimeMillis()))
+                db.execSQL("UPDATE treasury SET cash=cash+?,funding=funding+? WHERE id=1",arrayOf<Any>(amount,amount))
+            }
+            db.setTransactionSuccessful()
+        }finally{db.endTransaction()}
+    }
+    fun append(session:String,mint:String,time:Long,decision:AutoDecision,evidence:JSONObject){
+        require(validSolanaMint(mint))
+        val db=writableDatabase
+        db.beginTransaction()
+        try{
+            val count=db.rawQuery("SELECT COUNT(*) FROM journal",null).use{check(it.moveToFirst());it.getInt(0)}
+            check(count<20000){"Journal capacity reached"}
+            db.execSQL("INSERT INTO journal(session,mint,time,action,reason,version,evidence) VALUES(?,?,?,?,?,?,?)",
+                arrayOf<Any>(session,mint,time,decision.action,decision.reason,AutoPolicy.VERSION,evidence.toString().take(16384)))
+            db.setTransactionSuccessful()
+        }finally{db.endTransaction()}
+    }
+}
+private fun autoMoney(cents:Long)=String.format(Locale.US,"$%,.2f",cents/100.0)
+private fun autoValue(m:JSONObject,key:String)=m.optDouble(key,Double.NaN).takeIf{it.isFinite()&&it>=0}
+private fun autoEvidence(j:JSONObject,mint:String):AutoEvidence?{
+    if(j.optString("source")!="GMGN"||j.optString("action")!="info"||j.optString("address")!=mint||!j.optBoolean("identity_verified"))return null
+    val m=j.optJSONObject("metrics")?:return null
+    return AutoEvidence(mint,j.optLong("retrieved_ms"),autoValue(m,"price"),autoValue(m,"liquidity"),
+        autoValue(m,"market_cap"),autoValue(m,"volume_5m"),autoValue(m,"buys_5m"),autoValue(m,"sells_5m"),
+        autoValue(m,"buy_volume_5m"),autoValue(m,"sell_volume_5m"),j.optBoolean("cached"))
+}
+private fun autoReason(reason:String,ar:Boolean):String=if(!ar)reason else when(reason){
+    "BASELINE"->"جمع أول لقطة مرجعية"
+    "STALE_OR_CACHED"->"لقطة قديمة أو مخزنة"
+    "GAP"->"فجوة بين الملاحظات"
+    "INCOMPLETE"->"معطيات ناقصة"
+    "INVALID"->"معطيات غير صالحة"
+    "LOW_ACTIVITY"->"نشاط غير كافٍ"
+    "LIQUIDITY_RISK"->"خطر تراجع السيولة"
+    "DEMAND_WEAKENING"->"ضعف الطلب"
+    "MOMENTUM_CANDIDATE"->"زخم مرشح للدراسة"
+    "NO_ALIGNMENT"->"المؤشرات غير متوافقة"
+    "IDENTITY"->"هوية العملة غير مؤكدة"
+    else->reason
+}
+@Composable internal fun AutoTradePanel(state:NexusChatState,arabic:Boolean,initialMint:String,openMarket:()->Unit){
+    fun tr(a:String,b:String)=if(arabic)a else b
+    val context=LocalContext.current.applicationContext
+    val store=remember(context){AutoStore(context)}
+    val scope=rememberCoroutineScope()
+    var wallet by remember{mutableStateOf<AutoWallet?>(null)}
+    var first by remember{mutableStateOf(initialMint.takeIf{validSolanaMint(it)}.orEmpty())}
+    var second by remember{mutableStateOf("")}
+    var amount by remember{mutableStateOf("")}
+    var running by remember{mutableStateOf(false)}
+    var fundingBusy by remember{mutableStateOf(false)}
+    var error by remember{mutableStateOf("")}
+    var latest by remember{mutableStateOf<Map<String,AutoRow>>(emptyMap())}
+    val prefs=remember(context){context.getSharedPreferences("auto_selection_v1",Context.MODE_PRIVATE)}
+    LaunchedEffect(Unit){
+        first=if(validSolanaMint(initialMint))initialMint else prefs.getString("first","").orEmpty()
+        second=prefs.getString("second","").orEmpty().takeIf{it!=first}.orEmpty()
+        try{wallet=withContext(Dispatchers.IO){store.read()}}catch(e:Exception){if(e is CancellationException)throw e;error=tr("تعذر قراءة المحفظة","Ledger unavailable")}
+    }
+    val valid=validSolanaMint(first)&&(second.isBlank()||validSolanaMint(second)&&second!=first)
+    // Runs only while this panel is composed and the connection is authorized.
+    LaunchedEffect(running,state.connected,state.token){
+        if(!running)return@LaunchedEffect
+        if(!state.connected){running=false;return@LaunchedEffect}
+        val mints=listOf(first,second).filter{it.isNotBlank()}
+        val token=state.token
+        val session=UUID.randomUUID().toString()
+        val previous=mutableMapOf<String,AutoEvidence>()
+        while(isActive&&running){
+            for(mint in mints){
+                if(!isActive||!running)break
+                try{
+                    val j=gmgnRequest(token,"read",JSONObject().put("action","info").put("address",mint).put("approved",true))
+                    ensureActive()
+                    if(!running)break
+                    val e=autoEvidence(j,mint)
+                    val now=System.currentTimeMillis()
+                    val decision=if(e==null)AutoDecision("WAIT","IDENTITY")else AutoPolicy.evaluate(previous[mint],e,now)
+                    if(e!=null&&!e.cached&&now-e.time in 0L..30_000L&&e.time>(previous[mint]?.time?:0L))previous[mint]=e
+                    wallet=withContext(Dispatchers.IO){store.append(session,mint,now,decision,j);store.read()}
+                    latest=latest+(mint to AutoRow(mint,decision.action,decision.reason,now))
+                    error=""
+                }catch(e:CancellationException){throw e}
+                catch(e:GmgnFailure){
+                    error=gmgnMessage(e,arabic)
+                    previous.remove(mint)
+                    if(e.code in listOf("GUARDIAN_PAUSED","GMGN_DISABLED","GMGN_AUTH","GMGN_RATE_LIMIT","unauthorized")){running=false;break}
+                }catch(e:Exception){error=tr("توقفت المراقبة: خطأ في البيانات أو السجل","Monitoring stopped: data or ledger error");running=false;break}
+                delay(3500)
+            }
+            if(running)delay(31000)
+        }
+    }
+    ModuleHeading("auto", "Nexus AutoTrade",tr("مختبر مراقبة · لا تنفيذ صفقات","Research monitor · no trade execution"),Icons.Outlined.SmartToy)
+    ElevatedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+        Text(tr("محفظة التلقائي المستقلة","Independent auto wallet"),style=MaterialTheme.typography.titleMedium)
+        Text(wallet?.let{autoMoney(it.cash)}?:"—",style=MaterialTheme.typography.headlineLarge)
+        Text(tr("إجمالي التمويل: ","Total funding: ")+(wallet?.let{autoMoney(it.funding)}?:"—"))
+        Text(tr("النسخة البحثية لا تفتح مراكز؛ الأرباح والخسائر صفر.","Research build does not open positions; P&L is zero."),style=MaterialTheme.typography.bodySmall)
+        OutlinedTextField(amount,{amount=it.take(20)},label={Text(tr("تجديد الرصيد الافتراضي USD","Virtual top-up USD"))},singleLine=true,modifier=Modifier.fillMaxWidth(),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),enabled=!fundingBusy)
+        val cents=try{BigDecimal(amount).movePointRight(2).longValueExact()}catch(_:Exception){0L}
+        Button(onClick={
+            fundingBusy=true;val id=UUID.randomUUID().toString()
+            scope.launch{
+                try{wallet=withContext(Dispatchers.IO){store.topup(id,cents);store.read()};amount=""}
+                catch(e:CancellationException){throw e}catch(_:Exception){error=tr("تعذر تجديد الرصيد","Top-up failed")}
+                finally{fundingBusy=false}
+            }
+        },enabled=wallet!=null&&!fundingBusy&&cents in 1..MAX_CENTS,modifier=Modifier.fillMaxWidth()){Text(tr("إضافة رصيد افتراضي","Add virtual funds"))}
+    }}
+    Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+        Text(tr("العملات المختارة (حد أقصى 2)","Selected mints (max 2)"),style=MaterialTheme.typography.titleMedium)
+        OutlinedTextField(first,{first=it.trim().take(44)},singleLine=true,label={Text(tr("عقد العملة الأولى","First mint"))},enabled=!running,modifier=Modifier.fillMaxWidth())
+        OutlinedTextField(second,{second=it.trim().take(44)},singleLine=true,label={Text(tr("عقد العملة الثانية (اختياري)","Second mint (optional)"))},enabled=!running,modifier=Modifier.fillMaxWidth())
+        OutlinedButton(onClick=openMarket,enabled=!running,modifier=Modifier.fillMaxWidth()){Text(tr("اختيار من GMGN","Choose from GMGN"))}
+        if(running)LinearProgressIndicator(Modifier.fillMaxWidth())
+        Button(onClick={
+            if(running)running=false else{
+                prefs.edit().putString("first",first).putString("second",second).apply()
+                latest=emptyMap();error="";running=true
+            }
+        },enabled=running||valid&&state.connected&&wallet!=null,modifier=Modifier.fillMaxWidth()){
+            Text(if(running)tr("إيقاف المراقبة","Stop monitoring")else tr("بدء المراقبة التجريبية","Start research monitor"))
+        }
+        Text(tr("المراقبة تعمل داخل هذه الشاشة فقط، وتستخدم جسر GMGN الحالي. لا تشغيل خلفي أو صفقات بعد.","Monitoring runs in this screen only, using the existing GMGN bridge. No background operation or trades yet."),style=MaterialTheme.typography.labelSmall)
+        if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
+        latest.values.forEach{r->
+            HorizontalDivider()
+            Text(r.mint.take(8)+"…"+r.mint.takeLast(4),style=MaterialTheme.typography.labelMedium)
+            Text(r.action+" · "+autoReason(r.reason,arabic),style=MaterialTheme.typography.bodyMedium)
+        }
+    }}
+    NexusSection(tr("سجل القرارات","Decision journal"),(wallet?.count?:0).toString())
+    wallet?.journal?.forEach{r->
+        Card(Modifier.fillMaxWidth()){Column(Modifier.padding(10.dp)){
+            Text(r.action+" · "+autoReason(r.reason,arabic))
+            Text(r.mint.take(8)+"…"+r.mint.takeLast(4)+" · "+java.text.SimpleDateFormat("HH:mm:ss",Locale.US).format(java.util.Date(r.time)),style=MaterialTheme.typography.labelSmall)
+        }}
+    }
+    Text(tr("الإشارات للدراسة فقط، لا تعلّم ذاتي أو استراتيجية مثبتة. لا تُستخدم البيانات الناقصة لتنفيذ صفقات.","Research signals only; no self-training or proven strategy. Missing evidence never executes a trade."),style=MaterialTheme.typography.labelSmall)
+}
