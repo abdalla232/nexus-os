@@ -83,7 +83,9 @@ def candidate(cid,d):
     return {"id":cid,"title":display_title(d),"scope":d["scope"],"base":d["base"][:12],"status":one(d.get("status"),CANDIDATE),
             "plan":one(d.get("plan_status"),PLAN),"developer":one(d.get("developer_status"),DEVELOPER),
             "test":test,"test_ms":integer(d.get("test_duration_ms")),"source_digest":short_digest(source),
-            "created":integer(d.get("created"))}
+            "created":integer(d.get("created")),
+            "_base":d["base"],"_source":source if matches(source,DIGEST) else None,
+            "_document":matches(d.get("document_sha256"),DIGEST)}
 
 def release(rid,d):
     if d.get("candidate")!=rid[:12]:raise ValueError("Release identity mismatch")
@@ -93,7 +95,10 @@ def release(rid,d):
         status="EVIDENCE_MISMATCH"
     return {"id":rid,"candidate":rid[:12],"status":status,"build_ms":integer(d.get("build_duration_ms")),
             "apk_digest":short_digest(d.get("apk_sha256")),"source_digest":short_digest(d.get("source_sha256")),
-            "created":integer(d.get("created"))}
+            "created":integer(d.get("created")),
+            "_base":d.get("base") if matches(d.get("base"),SHA) else None,
+            "_source":d.get("source_sha256") if matches(d.get("source_sha256"),DIGEST) else None,
+            "_apk":matches(d.get("apk_sha256"),DIGEST)}
 
 def recovery(sid,d):
     if d.get("release")!=sid[:21]:raise ValueError("Snapshot identity mismatch")
@@ -103,6 +108,24 @@ def recovery(sid,d):
         status="EVIDENCE_MISMATCH"
     return {"id":sid,"release":sid[:21],"status":status,"signer_match":status=="APK_SNAPSHOT_VERIFIED",
             "app_data_backed_up":False,"rollback_tested":False,"created":integer(d.get("created"))}
+
+def recorded_progress(row,releases):
+    """Count recorded milestones, not elapsed time or release authorization."""
+    prepared=row["status"] in {"PREPARED","NO_CHANGES","REVIEW_REQUIRED","OUT_OF_SCOPE"}
+    planned=row["plan"] in {"PLAN_READY","DOCUMENT_APPLIED"}
+    if row["scope"]=="docs":
+        drafted=(row["plan"]=="DOCUMENT_APPLIED" and row["status"]=="REVIEW_REQUIRED" and row["_document"])
+        steps=[prepared,planned,drafted]
+    else:
+        applied=(row["developer"]=="CODE_APPLIED_UNTESTED" and row["status"]=="REVIEW_REQUIRED" and bool(row["_source"]))
+        tested=applied and row["test"]=="KOTLIN_TESTED"
+        matching=[r for r in releases if r["candidate"]==row["id"] and row["_source"]
+                  and r["_source"]==row["_source"] and r["_base"]==row["_base"]]
+        built=tested and any(r["_apk"] and r["status"] in {"APK_BUILT_VERIFICATION_PENDING","APK_BUILT_SIGNATURE_VERIFIED"} for r in matching)
+        verified=built and any(r["_apk"] and r["status"]=="APK_BUILT_SIGNATURE_VERIFIED" for r in matching)
+        steps=[prepared,planned,applied,tested,built,verified]
+    return {"done":sum(bool(s) for s in steps),"total":len(steps),
+            "steps":[bool(s) for s in steps],"basis":"recorded"}
 
 def dashboard(builder=BUILDER):
     builder=Path(builder)
@@ -115,5 +138,10 @@ def dashboard(builder=BUILDER):
     for key,path,pattern,project in groups:
         rows,limited,bad=read_rows(builder/path,pattern,project)
         result[key]=rows;truncated|=limited;invalid+=bad
+    for row in result["candidates"]:
+        row["progress"]=recorded_progress(row,result["releases"])
+    for key in ("candidates","releases"):
+        for row in result[key]:
+            for private in [k for k in row if k.startswith("_")]:del row[private]
     result.update(truncated=truncated,invalid_records=invalid)
     return result

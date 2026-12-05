@@ -42,6 +42,29 @@ class DashboardTests(unittest.TestCase):
     def test_title_bound(self):
         self.put("forge-workspaces",CID,{"id":CID,"scope":"docs","base":"a"*40,"task":"x"*150})
         self.assertEqual(len(dashboard(self.root)["candidates"][0]["title"]),80)
+    def test_document_progress(self):
+        self.put("forge-workspaces",CID,{"id":CID,"scope":"docs","base":"a"*40,"status":"NO_CHANGES","plan_status":"PLAN_READY"})
+        row=dashboard(self.root)["candidates"][0]
+        self.assertEqual(row["progress"]["steps"],[True,True,False])
+        self.assertEqual(row["progress"]["done"],2)
+        self.put("forge-workspaces",CID,{"id":CID,"scope":"docs","base":"a"*40,"status":"REVIEW_REQUIRED",
+            "plan_status":"DOCUMENT_APPLIED","document_sha256":D})
+        self.assertEqual(dashboard(self.root)["candidates"][0]["progress"]["done"],3)
+    def test_code_progress_checks_full_digest_and_base(self):
+        self.put("forge-workspaces",CID,{"id":CID,"scope":"chat-ui","base":"a"*40,"status":"REVIEW_REQUIRED",
+            "plan_status":"PLAN_READY","developer_status":"CODE_APPLIED_UNTESTED","source_sha256":D,
+            "test_source_sha256":D,"test_status":"KOTLIN_TESTED","test_log":"KOTLIN_CONTRACT_PASS 23"})
+        rel={"candidate":CID,"base":"a"*40,"status":"APK_BUILT_SIGNATURE_VERIFIED","package":"com.nexus.os.preview",
+            "apk_sha256":D,"signer_sha256":D,"source_sha256":D[:12]+"e"*52}
+        self.put("release-candidates",RID,rel)
+        self.assertEqual(dashboard(self.root)["candidates"][0]["progress"]["done"],4)
+        self.put("release-candidates",RID,{**rel,"source_sha256":D})
+        result=dashboard(self.root)
+        self.assertEqual(result["candidates"][0]["progress"]["done"],6)
+        self.assertNotIn("_source",result["candidates"][0])
+        self.assertNotIn("_base",result["releases"][0])
+        self.put("release-candidates",RID,{**rel,"source_sha256":D,"base":"b"*40})
+        self.assertEqual(dashboard(self.root)["candidates"][0]["progress"]["done"],4)
     def test_mismatched_evidence(self):
         self.put("forge-workspaces",CID,{"id":CID,"scope":"chat-ui","base":"a"*40,
             "status":"REVIEW_REQUIRED","source_sha256":D,"test_source_sha256":"e"*64,

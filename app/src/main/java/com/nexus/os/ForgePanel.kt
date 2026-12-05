@@ -1,6 +1,7 @@
 package com.nexus.os
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.clickable
 import androidx.compose.material3.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
@@ -115,6 +116,35 @@ private fun taskTitle(row:JSONObject,arabic:Boolean):String =
     if(row.isNull("title")||row.optString("title").isBlank())if(arabic)"مهمة تطوير بدون عنوان" else "Untitled development task"
     else row.optString("title").take(160)
 @Composable
+private fun TaskProgress(row:JSONObject,arabic:Boolean,expanded:Boolean){
+    val p=row.optJSONObject("progress")
+    if(p==null){
+        Text(if(arabic)"حدّث محرك الربط لعرض التقدم" else "Update bridge for progress",style=MaterialTheme.typography.labelSmall)
+        return
+    }
+    val total=p.optInt("total",0)
+    val steps=p.optJSONArray("steps")
+    if(total !in listOf(3,6)||steps==null||steps.length()!=total)return
+    val done=(0 until total).count{steps.optBoolean(it)}
+    val labels=if(total==3) {
+        if(arabic) listOf("التجهيز","التخطيط","حفظ المسودة") else listOf("Prepare","Plan","Draft")
+    } else {
+        if(arabic) listOf("التجهيز","التخطيط","التعديل","الاختبار","البناء","التوقيع") else listOf("Prepare","Plan","Edit","Test","Build","Verify")
+    }
+    val next=(0 until total).firstOrNull{!steps.optBoolean(it)}
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
+        Text(if(next!=null) (if(arabic)"التالي: " else "Next: ")+labels[next] else (if(arabic)"المراحل المسجّلة مكتملة" else "Recorded milestones complete"),style=MaterialTheme.typography.labelSmall,modifier=Modifier.weight(1f))
+        TechnicalText("$done / $total",modifier=Modifier.width(58.dp),style=MaterialTheme.typography.labelSmall)
+    }
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(3.dp)){
+        for(i in 0 until total){
+            Surface(Modifier.weight(1f).height(5.dp),shape=MaterialTheme.shapes.small,
+                color=if(steps.optBoolean(i))MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant){}
+        }
+    }
+    if(expanded)Text(if(arabic)"التقدم حسب السجل، وليس جاهزية التثبيت." else "Recorded milestones, not installation readiness.",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+}
+@Composable
 internal fun ForgePanel(state:NexusChatState,arabic:Boolean,open:(String)->Unit){
     fun tr(ar:String,en:String)=if(arabic)ar else en
     var result by remember{mutableStateOf<JSONObject?>(null)}
@@ -157,7 +187,8 @@ internal fun ForgePanel(state:NexusChatState,arabic:Boolean,open:(String)->Unit)
             scope.launch{
                 try{
                     val response=forgePrepare(token,request,text,selectedScope,name)
-                    selected=response.getString("id")
+                    check(response.getString("id").isNotBlank())
+                    selected=null;showTechnical=false;history=false
                     notice=tr("تم إنشاء المهمة: ","Task created: ")+name
                     task="";taskName="";refresh++
                 }catch(e:CancellationException){throw e}
@@ -174,10 +205,11 @@ internal fun ForgePanel(state:NexusChatState,arabic:Boolean,open:(String)->Unit)
         catch(e:Exception){error=e.message?:"Forge unavailable"}
     }
     Card(Modifier.fillMaxWidth()){
-        Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
-            Text("Nexus Forge",style=MaterialTheme.typography.headlineSmall)
-            Text(tr("مركز التطوير · V0.15.4.1","Development dashboard · V0.15.4.1"))
-            Text(tr("مهام التطوير · التخطيط · التعديل · الاختبار","Tasks · Plan · Edit · Test"),style=MaterialTheme.typography.bodySmall)
+        Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
+                Text("Nexus Forge",style=MaterialTheme.typography.titleLarge)
+                Text("V0.15.6",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             if(!state.connected)Button(onClick={open("ai")}){Text(tr("ربط الوكيل","Pair agent"))}
             else Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){
                 Button(onClick={create=true},enabled=!sending&&!state.busy&&!state.agentBusy&&result!=null,modifier=Modifier.weight(1f).heightIn(min=48.dp)){
@@ -196,8 +228,8 @@ internal fun ForgePanel(state:NexusChatState,arabic:Boolean,open:(String)->Unit)
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
                     for((key,label) in listOf("candidates" to tr("مرشحات","Candidates"),"releases" to tr("بناء","Builds"),"snapshots" to tr("استعادة","Recovery"))){
                         Surface(Modifier.weight(1f),shape=MaterialTheme.shapes.medium,color=MaterialTheme.colorScheme.surfaceVariant){
-                            Column(Modifier.padding(8.dp),verticalArrangement=Arrangement.spacedBy(2.dp)){
-                                Text(r.getJSONArray(key).length().toString(),style=MaterialTheme.typography.headlineSmall,color=MaterialTheme.colorScheme.primary)
+                            Column(Modifier.padding(6.dp),verticalArrangement=Arrangement.spacedBy(1.dp),horizontalAlignment=Alignment.CenterHorizontally){
+                                Text(r.getJSONArray(key).length().toString(),style=MaterialTheme.typography.titleLarge,color=MaterialTheme.colorScheme.primary)
                                 Text(label,style=MaterialTheme.typography.labelSmall)
                             }
                         }
@@ -221,8 +253,9 @@ internal fun ForgePanel(state:NexusChatState,arabic:Boolean,open:(String)->Unit)
         if(candidates.length()==0)Text(tr("لا يوجد مرشح مسجّل","No recorded candidates"))
         for(i in 0 until candidates.length()){
             val row=candidates.getJSONObject(i);val id=row.getString("id")
+            key(id){
             Card(Modifier.fillMaxWidth()){
-                Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
                     val mainStatus=when{
                         row.getString("status") in badStages->row.getString("status")
                         row.getString("test")!="NOT_RECORDED"->row.getString("test")
@@ -230,27 +263,25 @@ internal fun ForgePanel(state:NexusChatState,arabic:Boolean,open:(String)->Unit)
                         row.getString("plan")!="NOT_RECORDED"->row.getString("plan")
                         else->row.getString("status")
                     }
-                    Row(verticalAlignment=Alignment.CenterVertically){
+                    Row(Modifier.fillMaxWidth().heightIn(min=48.dp).clickable{selected=if(selected==id)null else id;showTechnical=false},verticalAlignment=Alignment.CenterVertically){
                         Column(Modifier.weight(1f)){
-                            ConversationText(taskTitle(row,arabic),style=MaterialTheme.typography.titleMedium)
+                            Text(taskTitle(row,arabic),style=MaterialTheme.typography.titleMedium.copy(textDirection=androidx.compose.ui.text.style.TextDirection.ContentOrLtr),maxLines=if(selected==id)Int.MAX_VALUE else 2,overflow=TextOverflow.Ellipsis)
                             Text(if(row.getString("scope")=="docs")tr("وثائق التطوير","Documentation") else tr("واجهة المحادثة","Chat UI"),style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        IconButton(onClick={selected=if(selected==id)null else id;showTechnical=false},modifier=Modifier.size(48.dp)){
-                            Icon(if(selected==id)Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,tr("تفاصيل المهمة","Task details"))
-                        }
+                        Icon(if(selected==id)Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,tr("تفاصيل المهمة","Task details"),modifier=Modifier.size(24.dp))
                     }
-                    ForgeStage(tr("آخر حالة","Latest state"),mainStatus,arabic)
-                    if(selected!=id)FilledTonalButton(onClick={selected=id;showTechnical=false},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){
-                        Text(tr("فتح المهمة","Open task"))
-                    }
+                    ForgeStage(tr("الحالة","State"),mainStatus,arabic)
+                    TaskProgress(row,arabic,selected==id)
                     if(selected==id){
                         HorizontalDivider()
                         ForgeStage(tr("المراجعة","Review"),row.getString("status"),arabic)
                         ForgeStage(tr("التخطيط","Planning"),row.getString("plan"),arabic)
                         ForgePlannerPanel(state,arabic,id,row.getString("status"),row.getString("plan")) { refresh++ }
                         if(row.getString("developer")=="NOT_RECORDED") ForgeDeveloperPanel(state,arabic,id,row.getString("scope"),row.getString("status"),row.getString("plan")) { refresh++ }
-                        ForgeStage(tr("تطبيق الكود","Code applied"),row.getString("developer"),arabic)
-                        ForgeStage(tr("الاختبار","Test"),row.getString("test"),arabic)
+                        if(row.getString("scope")=="chat-ui"){
+                            ForgeStage(tr("تطبيق الكود","Code applied"),row.getString("developer"),arabic)
+                            ForgeStage(tr("الاختبار","Test"),row.getString("test"),arabic)
+                        }
                         if(row.getString("developer")=="CODE_APPLIED_UNTESTED" && row.getString("status")=="REVIEW_REQUIRED") ForgeTesterPanel(state,arabic,id) { refresh++ }
                         if(!row.isNull("test_ms"))Text(tr("مدة الاختبار: ","Test duration: ")+String.format(java.util.Locale.US,"%.1f s",row.getLong("test_ms")/1000.0),style=MaterialTheme.typography.labelMedium)
                         TextButton(onClick={showTechnical=!showTechnical}){Text(if(showTechnical)tr("إخفاء المعلومات التقنية","Hide technical details") else tr("المعلومات التقنية","Technical details"))}
@@ -277,6 +308,7 @@ internal fun ForgePanel(state:NexusChatState,arabic:Boolean,open:(String)->Unit)
                         }
                     }
                 }
+            }
             }
         }
         } else {
