@@ -10,10 +10,10 @@ class PaperTests(unittest.TestCase):
         self.temp=tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.g=Mock();self.g.lock=threading.RLock();self.g.paused=False;self.g.failed=False;self.g.path="ready"
-        self.now=1785974400000;self.price=1.0;self.identity=True;self.cached=False;self.latency=350
+        self.now=1785974400000;self.tick=10.0;self.price=1.0;self.identity=True;self.cached=False;self.latency=350
         self.api=Mock();self.api.query.side_effect=self.quote
         self.path=Path(self.temp.name)/"paper.sqlite3"
-        self.e=PaperEngine(self.api,self.g,self.path,lambda:self.now)
+        self.e=PaperEngine(self.api,self.g,self.path,lambda:self.now,lambda:self.tick)
         self.req={"id":str(uuid.uuid4()),"mint":MINT,"budget":"20","fee":"1","slippage":"0","approved":True}
     def quote(self,req,*,fresh=False):
         return 200,{"source":"GMGN","action":"info","address":req["address"],"identity_verified":self.identity,
@@ -91,6 +91,49 @@ class PaperTests(unittest.TestCase):
         self.assertEqual(self.e.handle("open",self.req)[0],200)
         self.cached=True
         self.assertEqual(self.e.handle("close",{"id":self.req["id"],"approved":True})[1]["error"],"PAPER_CACHED_QUOTE")
+        self.assertEqual(len(self.e.handle("status",{})[1]["positions"]),1)
+    def test_effective_entry_and_execution_diagnostics(self):
+        original=self.api.query.side_effect
+        def delayed(req,**kwargs):
+            self.tick+=.4
+            result=original(req,**kwargs)
+            self.now+=120
+            self.tick+=.2
+            return result
+        self.api.query.side_effect=delayed
+        code,s=self.e.handle("open",self.req)
+        self.assertEqual(code,200)
+        p=s["positions"][0]
+        self.assertAlmostEqual(float(p["effective_entry"]),20/19.8)
+        self.assertEqual(p["entry_retrieval_age_ms"],120)
+        self.assertTrue(599<=p["entry_total_ms"]<=601)
+        self.assertIsNone(s["source_price_age_ms"])
+        self.assertEqual(s["fill_model"],"REFERENCE_FIXED_SLIPPAGE_ESTIMATE")
+        code,s=self.e.handle("close",{"id":self.req["id"],"approved":True})
+        self.assertEqual(code,200)
+        self.assertEqual(s["recent_closed"][0]["exit_retrieval_age_ms"],120)
+        self.assertTrue(599<=s["recent_closed"][0]["exit_total_ms"]<=601)
+    def test_uncached_but_pre_request_quote_refused(self):
+        original=self.api.query.side_effect
+        def old(req,**kwargs):
+            code,body=original(req,**kwargs)
+            body["retrieved_ms"]-=1
+            return code,body
+        self.api.query.side_effect=old
+        self.assertEqual(self.e.handle("open",self.req)[1]["error"],"PAPER_STALE")
+        self.assertEqual(self.e.handle("status",{})[1]["cash"],INITIAL)
+    def test_total_execution_ceiling_preserves_ledger(self):
+        original=self.api.query.side_effect
+        def slow(req,**kwargs):
+            self.tick+=5.1
+            return original(req,**kwargs)
+        self.api.query.side_effect=slow
+        self.assertEqual(self.e.handle("open",self.req)[1]["error"],"PAPER_EXECUTION_SLOW")
+        self.assertEqual(self.e.handle("status",{})[1]["cash"],INITIAL)
+        self.api.query.side_effect=original
+        self.assertEqual(self.e.handle("open",self.req)[0],200)
+        self.api.query.side_effect=slow
+        self.assertEqual(self.e.handle("close",{"id":self.req["id"],"approved":True})[1]["error"],"PAPER_EXECUTION_SLOW")
         self.assertEqual(len(self.e.handle("status",{})[1]["positions"]),1)
     def test_no_execution_routes(self):
         from nexus_paper import PaperError
