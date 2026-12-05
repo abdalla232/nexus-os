@@ -1,6 +1,6 @@
 import unittest,threading
 from unittest.mock import Mock
-from nexus_gmgn import valid_mint,command,project,Engine,ReadFailure,classify_failure,token_logo
+from nexus_gmgn import valid_mint,command,project,Engine,ReadFailure,classify_failure,token_logo,lifecycle
 MINT="So11111111111111111111111111111111111111112"
 
 class GmgnTests(unittest.TestCase):
@@ -30,6 +30,21 @@ class GmgnTests(unittest.TestCase):
         self.assertEqual(projected["name"],"Sample")
         self.assertEqual(project("info",{"address":MINT,"logo":good},address=MINT)["token"]["logo"],good)
         self.assertIsNone(project("info",{"logo":good},address=MINT)["token"])
+    def test_lifecycle(self):
+        now=1785974400
+        row={"address":MINT,"launchpad_platform":"Pump.fun","created_timestamp":now-3600,
+             "complete_timestamp":now-1800,"open_timestamp":now-1700}
+        d=project("completed",{"completed":[row]},now=now)["rows"][0]["lifecycle"]
+        self.assertEqual(d,{"created_s":now-3600,"completed_s":now-1800,"listed_s":now-1700,"stage":"graduated"})
+        self.assertIsNone(lifecycle(row,"near",now)["listed_s"])
+        self.assertEqual(lifecycle(row,"near",now)["stage"],"bonding")
+        self.assertIsNone(lifecycle({**row,"open_timestamp":now+1},"completed",now)["listed_s"])
+        self.assertIsNone(lifecycle({**row,"open_timestamp":now-4000},"completed",now)["listed_s"])
+        self.assertIsNone(lifecycle({**row,"open_timestamp":now-2000},"completed",now)["listed_s"])
+        self.assertIsNone(lifecycle({"creation_timestamp":now*1000},"info",now)["created_s"])
+        self.assertEqual(lifecycle({"launchpad_platform":"Pump.fun","launchpad_status":2,
+                                  "creation_timestamp":now-60,"open_timestamp":now-30},"info",now)["listed_s"],now-30)
+        self.assertIsNone(lifecycle({"creation_timestamp":now-60,"open_timestamp":now-30},"info",now)["listed_s"])
     def test_volume_windows(self):
         row={"address":MINT,"launchpad_platform":"Pump.fun","volume":"123"}
         raw={"rank":[row]}

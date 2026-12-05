@@ -119,6 +119,8 @@ private fun mintShort(s:String)=if(s.length>14)s.take(6)+"…"+s.takeLast(4) els
     var busy by remember{mutableStateOf(false)}
     var error by remember{mutableStateOf("")}
     var technical by remember{mutableStateOf(false)}
+    var clockSeconds by remember{mutableLongStateOf(System.currentTimeMillis()/1000)}
+    LaunchedEffect(Unit){while(true){clockSeconds=System.currentTimeMillis()/1000;delay(15000)}}
     val labels=linkedMapOf("trending" to tr("رائج 5د","Trending 5m"),"trending24" to tr("رائج 24س","Trending 24h"),"new" to tr("جديدة","New"),"near" to tr("قرب الانتقال","Near migration"),"completed" to tr("منتقلة","Migrated"),
         "info" to tr("نظرة عامة","Overview"),"candles" to tr("الشارت","Chart"),"security" to tr("الأمان","Security"),"pool" to tr("السيولة","Liquidity"),"holders" to tr("الملاك","Holders"),"traders" to tr("المتداولون","Traders"))
     val enabled=state.connected&&!busy&&status?.optBoolean("enabled")==true&&status?.optBoolean("cli_present")==true
@@ -223,6 +225,7 @@ private fun mintShort(s:String)=if(s.length>14)s.take(6)+"…"+s.takeLast(4) els
                                     Delta(row.metric("price_change_percent"))
                                 }
                             }
+                            TokenLifecycle(row,clockSeconds,arabic)
                             Row(Modifier.fillMaxWidth()){
                                 MarketStat("MCAP",compactUsd(row.metric("market_cap")),Modifier.weight(1f))
                                 MarketStat("LIQ",compactUsd(row.metric("liquidity")),Modifier.weight(1f))
@@ -257,6 +260,22 @@ private fun mintShort(s:String)=if(s.length>14)s.take(6)+"…"+s.takeLast(4) els
                     IconButton(onClick={clipboard.setText(AnnotatedString(mint))},enabled=validSolanaMint(mint)){Icon(Icons.Outlined.ContentCopy,tr("نسخ العقد","Copy mint"))}
                 }
                 OutlinedTextField(mint,{mint=it.trim().take(44);selected=null;result=null},enabled=!busy,singleLine=true,modifier=Modifier.fillMaxWidth(),label={Text(tr("عنوان العقد","Mint address"))})
+                val lifecycleMeta=result?.takeIf{it.optString("action")=="info"&&it.optString("address")==mint&&it.optBoolean("identity_verified")}?.optJSONObject("token")
+                // Prefer current info for creation, preserve completed-trenches evidence when info omits it.
+                val lifecycleData=remember(lifecycleMeta,selected){
+                    val older=selected?.optJSONObject("lifecycle")
+                    val newer=lifecycleMeta?.optJSONObject("lifecycle")
+                    if(older==null&&newer==null)null else JSONObject().put("lifecycle",JSONObject().apply{
+                        for(k in listOf("created_s","completed_s","listed_s")){
+                            val n=newer?.optLong(k,0)?:0L
+                            val o=older?.optLong(k,0)?:0L
+                            put(k,if(n>0&&o>0&&n!=o)JSONObject.NULL else if(n>0)n else if(o>0)o else JSONObject.NULL)
+                        }
+                        val n=newer?.optString("stage").orEmpty();val o=older?.optString("stage").orEmpty()
+                        put("stage",if(n=="graduated"||o=="graduated")"graduated" else if(n=="bonding"||o=="bonding")"bonding" else "unknown")
+                    })
+                }
+                TokenLifecycle(lifecycleData,clockSeconds,arabic,true)
                 selected?.let{row->
                     Text(compactUsd(row.metric("price")),style=MaterialTheme.typography.headlineMedium)
                     Delta(row.metric("price_change_percent"))
@@ -347,6 +366,34 @@ private fun mintShort(s:String)=if(s.length>14)s.take(6)+"…"+s.takeLast(4) els
             TextButton(onClick={technical=!technical}){Text(tr("تفاصيل التشغيل","Operation details"))}
             if(technical)Text(tr("قراءة يدوية، تخزين 30 ثانية، فاصل 3 ثوانٍ على الأقل؛ لا تستخدمه بالتزامن مع بوت يستنفد الحصة.","Manual reads, 30s cache, at least 3s between calls. Avoid simultaneous quota-heavy bot usage."),style=MaterialTheme.typography.bodySmall)
         }}
+    }
+}
+private fun ageLabel(stamp:Long,now:Long):String{
+    if(stamp<=0||stamp>now)return "—"
+    val n=now-stamp
+    return when{
+        n<60->"${n}s"
+        n<3600->"${n/60}m"
+        n<86400->"${n/3600}h ${n%3600/60}m"
+        else->"${n/86400}d ${n%86400/3600}h"
+    }
+}
+@Composable private fun TokenLifecycle(data:JSONObject?,now:Long,arabic:Boolean,detail:Boolean=false){
+    val d=data?.optJSONObject("lifecycle")?:return
+    val created=ageLabel(d.optLong("created_s",0),now)
+    val listed=ageLabel(d.optLong("listed_s",0),now)
+    val completed=ageLabel(d.optLong("completed_s",0),now)
+    val stage=d.optString("stage")
+    val title=if(arabic)"العمر" else "Age"
+    val after=if(arabic)"منذ التخرج/الإدراج" else "Since graduation/listing"
+    val second=when{
+        stage=="bonding"->if(arabic)"لم تُدرج بعد" else "Not listed yet"
+        else->"$after: $listed"
+    }
+    Text("$title: $created  ·  $second",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+    if(detail){
+        Text((if(arabic)"منذ اكتمال منحنى البيع: " else "Since curve completion: ")+completed,style=MaterialTheme.typography.labelSmall)
+        Text(if(arabic)"التوقيت من GMGN؛ الإدراج ليس بالضرورة لحظة اكتمال المنحنى." else "GMGN timestamps; listing and curve completion can differ.",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 @Composable private fun SnapshotStamp(r:JSONObject,arabic:Boolean){
