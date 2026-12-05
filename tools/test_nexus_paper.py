@@ -10,14 +10,14 @@ class PaperTests(unittest.TestCase):
         self.temp=tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.g=Mock();self.g.lock=threading.RLock();self.g.paused=False;self.g.failed=False;self.g.path="ready"
-        self.now=1785974400000;self.price=1.0;self.identity=True
+        self.now=1785974400000;self.price=1.0;self.identity=True;self.cached=False;self.latency=350
         self.api=Mock();self.api.query.side_effect=self.quote
         self.path=Path(self.temp.name)/"paper.sqlite3"
         self.e=PaperEngine(self.api,self.g,self.path,lambda:self.now)
         self.req={"id":str(uuid.uuid4()),"mint":MINT,"budget":"20","fee":"1","slippage":"0","approved":True}
-    def quote(self,req):
+    def quote(self,req,*,fresh=False):
         return 200,{"source":"GMGN","action":"info","address":req["address"],"identity_verified":self.identity,
-            "retrieved_ms":self.now,"metrics":{"price":self.price},"cached":False}
+            "retrieved_ms":self.now,"metrics":{"price":self.price},"cached":self.cached,"elapsed_ms":self.latency}
     def test_roundtrip(self):
         code,s=self.e.handle("open",self.req)
         self.assertEqual(code,200);self.assertEqual(s["cash"],80_000_000)
@@ -59,8 +59,8 @@ class PaperTests(unittest.TestCase):
         self.assertEqual(self.e.handle("open",self.req)[0],200)
         close={"id":self.req["id"],"approved":True}
         original=self.api.query.side_effect
-        def paused(req):
-            value=original(req);self.g.paused=True;return value
+        def paused(req,**kwargs):
+            value=original(req,**kwargs);self.g.paused=True;return value
         self.api.query.side_effect=paused
         self.assertEqual(self.e.handle("close",close)[1]["error"],"GUARDIAN_PAUSED")
         self.assertEqual(self.e.handle("status",{})[1]["cash"],80_000_000)
@@ -70,6 +70,28 @@ class PaperTests(unittest.TestCase):
         self.assertEqual(self.e.handle("close",close)[0],200)
         self.assertEqual(self.api.query.call_count,calls)
         self.assertEqual(self.e.handle("status",{})[1]["closed_count"],1)
+    def test_fresh_entry_exit_and_latency(self):
+        code,s=self.e.handle("open",self.req)
+        self.assertEqual(code,200)
+        self.assertTrue(self.api.query.call_args.kwargs["fresh"])
+        self.assertEqual(s["positions"][0]["entry_latency_ms"],350)
+        self.latency=420
+        close={"id":self.req["id"],"approved":True}
+        code,s=self.e.handle("close",close)
+        self.assertEqual(code,200)
+        self.assertTrue(self.api.query.call_args.kwargs["fresh"])
+        self.assertEqual(s["recent_closed"][0]["exit_latency_ms"],420)
+    def test_cached_or_slow_quote_rejected_without_debit(self):
+        self.cached=True
+        self.assertEqual(self.e.handle("open",self.req)[1]["error"],"PAPER_CACHED_QUOTE")
+        self.cached=False;self.latency=5001
+        self.assertEqual(self.e.handle("open",self.req)[1]["error"],"PAPER_QUOTE_SLOW")
+        self.assertEqual(self.e.handle("status",{})[1]["cash"],INITIAL)
+    def test_cached_exit_does_not_close(self):
+        self.assertEqual(self.e.handle("open",self.req)[0],200)
+        self.cached=True
+        self.assertEqual(self.e.handle("close",{"id":self.req["id"],"approved":True})[1]["error"],"PAPER_CACHED_QUOTE")
+        self.assertEqual(len(self.e.handle("status",{})[1]["positions"]),1)
     def test_no_execution_routes(self):
         from nexus_paper import PaperError
         with self.assertRaises(PaperError):self.e.handle("swap",self.req)

@@ -98,6 +98,27 @@ class GmgnTests(unittest.TestCase):
     def engine(self,runner):
         guard=Mock();guard.lock=threading.RLock();guard.paused=False;guard.failed=False;guard.path="ready"
         return Engine(threading.Lock(),guard,runner,True)
+    def test_price_cache_and_fresh_bypass(self):
+        e=self.engine(Mock(return_value={"address":MINT,"price":{"price":"1"}}))
+        req={"action":"info","address":MINT,"approved":True}
+        self.assertFalse(e.query(req)[1]["cached"])
+        self.assertTrue(e.query(req)[1]["cached"])
+        self.assertEqual(e.query(req,fresh=True)[1]["error"],"GMGN_LOCAL_INTERVAL")
+        e.next=0
+        self.assertFalse(e.query(req,fresh=True)[1]["cached"])
+        self.assertEqual(e.runner.call_count,2)
+        key=next(iter(e.cache));stamp,body=e.cache[key]
+        e.cache[key]=(stamp-3,body);e.next=0
+        self.assertFalse(e.query(req)[1]["cached"])
+        self.assertEqual(e.runner.call_count,3)
+    def test_fresh_respects_account_cooldown(self):
+        import time
+        e=self.engine(Mock(return_value={"address":MINT}))
+        req={"action":"info","address":MINT,"approved":True}
+        self.assertEqual(e.query(req)[0],200)
+        e.cooldown=time.monotonic()+15
+        self.assertEqual(e.query(req,fresh=True)[1]["error"],"GMGN_RATE_LIMIT")
+        self.assertEqual(e.runner.call_count,1)
     def test_classification(self):
         for text,code in [
             ("error: unknown option '--limit'","GMGN_COMMAND"),

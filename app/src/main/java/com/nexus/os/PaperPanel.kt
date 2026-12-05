@@ -54,6 +54,8 @@ private fun paperMessage(e:Exception,arabic:Boolean):String{
         "PAPER_POSITION_LIMIT"->tr("الحد 5 صفقات مفتوحة.","Maximum 5 open positions.")
         "PAPER_HISTORY_LIMIT"->tr("امتلأ سجل الصفقات؛ الإغلاق ما زال متاحاً.","Trade history limit; closing remains available.")
         "PAPER_QUOTE_IDENTITY"->tr("لم يؤكد مصدر السعر هوية العملة؛ لم تتغير الصفقة.","Quote did not confirm the mint identity; no trade change.")
+        "PAPER_CACHED_QUOTE"->tr("رفض التنفيذ لأن السعر مخزن مؤقتاً.","Cached quote refused for execution.")
+        "PAPER_QUOTE_SLOW"->tr("جلب السعر استغرق أكثر من الحد الآمن أو زمنه غير معروف؛ لم تُنفذ الصفقة.","Quote too slow or latency unknown; no trade executed.")
         "PAPER_STALE"->tr("لقطة السعر قديمة أو غير مرتبة زمنياً؛ لم تتغير الصفقة.","Stale or unordered quote; no trade change.")
         "PAPER_PRICE"->tr("السعر غير متوفر أو غير صالح.","Price missing or invalid.")
         "PAPER_NOT_FOUND"->tr("المركز غير موجود أو مغلق.","Position missing or closed.")
@@ -63,6 +65,7 @@ private fun paperMessage(e:Exception,arabic:Boolean):String{
     return gmgnMessage(e,arabic)
 }
 private fun paperUsd(micro:Long):String=String.format(Locale.US,"$%,.2f",micro/1000000.0)
+private fun paperLatency(p:JSONObject,key:String)=if(p.isNull(key)||!p.has(key))"—" else p.optLong(key).toString()+" ms"
 private fun paperTime(ms:Long)=SimpleDateFormat("MM-dd HH:mm:ss",Locale.US).format(Date(ms))
 @Composable private fun PaperMetric(label:String,value:String,modifier:Modifier=Modifier,color:Color=MaterialTheme.colorScheme.onSurface){
     Column(modifier.padding(3.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
@@ -162,7 +165,12 @@ private fun paperTime(ms:Long)=SimpleDateFormat("MM-dd HH:mm:ss",Locale.US).form
                     }
                     Row(Modifier.fillMaxWidth()){
                         PaperMetric(tr("دخول محاكى","Sim. entry"),marketNumber(p.optString("entry").toDoubleOrNull()),Modifier.weight(1f))
-                        PaperMetric(tr("السعر المرجعي","Ref. price"),marketNumber(p.optString("mark").toDoubleOrNull()),Modifier.weight(1f))
+                        PaperMetric(tr("مرجع الدخول","Entry reference"),marketNumber(p.optString("entry_quote").toDoubleOrNull()),Modifier.weight(1f))
+                    }
+                    Text(tr("زمن جلب الدخول: ","Entry fetch: ")+paperLatency(p,"entry_latency_ms")+tr(" · الانزلاق: "," · Slippage: ")+p.optString("slip")+"%"+if(p.optInt("entry_cached")==1)tr(" · سعر مخزن (قديم)"," · Cached (legacy)")else "",style=MaterialTheme.typography.labelSmall)
+                    Row(Modifier.fillMaxWidth()){
+                        PaperMetric(tr("آخر سعر مرجعي","Last reference"),marketNumber(p.optString("mark").toDoubleOrNull()),Modifier.weight(1f))
+                        PaperMetric(tr("زمن جلب السعر","Quote fetch"),paperLatency(p,"mark_latency_ms"),Modifier.weight(1f))
                     }
                     PaperMetric(tr("ربح/خسارة تقديرية","Est. P&L"),paperUsd(p.optLong("unrealized")),color=pnlColor(p.optLong("unrealized")))
                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
@@ -181,7 +189,7 @@ private fun paperTime(ms:Long)=SimpleDateFormat("MM-dd HH:mm:ss",Locale.US).form
                 PaperNumber(fee,{fee=it},tr("رسوم لكل جهة %","Fee per side %"),Modifier.weight(1f),!busy)
                 PaperNumber(slip,{slip=it},tr("انزلاق لكل جهة %","Slippage per side %"),Modifier.weight(1f),!busy)
             }
-            Text(tr("قيم التكلفة افتراضية وقابلة للتعديل. سيجلب المحرك سعر GMGN عند التنفيذ؛ قد يستخدم لقطة مخزنة حديثة. لا يوجد تنفيذ على الشبكة.","Editable hypothetical costs. Execution fetches a GMGN reference quote; a recent cached quote may be used. No on-chain execution."),style=MaterialTheme.typography.bodySmall)
+            Text(tr("قيم التكلفة افتراضية وقابلة للتعديل. الشراء والبيع يتطلبان طلب سعر جديد، ولا يستخدمان الكاش. سعر المصدر قد لا يكون لحظياً.","Editable hypothetical costs. Buy and sell require a new uncached request. Provider price may not be live."),style=MaterialTheme.typography.bodySmall)
             val b=budget.toDoubleOrNull();val f=fee.toDoubleOrNull();val s=slip.toDoubleOrNull()
             val valid=b!=null&&b.isFinite()&&b>=.01&&b<=((wallet?.optLong("cash")?:0L)/1000000.0)&&f!=null&&f.isFinite()&&f in 0.0..10.0&&s!=null&&s.isFinite()&&s in 0.0..20.0&&validSolanaMint(mint)
             Button(onClick={
@@ -209,6 +217,9 @@ private fun paperTime(ms:Long)=SimpleDateFormat("MM-dd HH:mm:ss",Locale.US).form
                                 PaperMetric(tr("الخروج","Proceeds"),paperUsd(p.optLong("proceeds")),Modifier.weight(1f))
                                 PaperMetric("P&L",paperUsd(pnl),Modifier.weight(1f),pnlColor(pnl))
                             }
+                            Text(tr("مرجع / تنفيذ الدخول: ","Entry reference / fill: ")+marketNumber(p.optString("entry_quote").toDoubleOrNull())+" / "+marketNumber(p.optString("entry").toDoubleOrNull()),style=MaterialTheme.typography.labelSmall)
+                            Text(tr("مرجع / تنفيذ الخروج: ","Exit reference / fill: ")+marketNumber(p.optString("exit_quote").toDoubleOrNull())+" / "+marketNumber(p.optString("exit").toDoubleOrNull()),style=MaterialTheme.typography.labelSmall)
+                            Text(tr("زمن الجلب دخول / خروج: ","Fetch latency entry / exit: ")+paperLatency(p,"entry_latency_ms")+" / "+paperLatency(p,"exit_latency_ms"),style=MaterialTheme.typography.labelSmall)
                             Text(tr("رسوم/انزلاق لكل جهة: ","Fee/slippage per side: ")+p.optString("fee")+"% / "+p.optString("slip")+"%",style=MaterialTheme.typography.labelSmall)
                         }}
                     }

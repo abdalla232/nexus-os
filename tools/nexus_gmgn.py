@@ -241,17 +241,18 @@ class Engine:
         return {"enabled":self.enabled,"cli_present":shutil.which("gmgn-cli") is not None,
                 "calls":self.calls,"cache_hits":self.hits,"errors":self.errors,"estimated_weight":self.weight,
                 "last_ms":self.last_ms,"cooldown_s":max(0,int(self.cooldown-time.monotonic()+.999)),
-                "account_quota_verified":False,"last_error":self.last_error,
+                "account_quota_verified":False,"price_cache_seconds":2,"last_error":self.last_error,
                 "route_cooldowns":[{"action":k[0],"frame":k[2] if k[0]=="candles" else None,
                     "retry_seconds":max(0,math.ceil(v[0]-time.monotonic())),"error":v[1]}
                     for k,v in list(self.route_cooldowns.items()) if v[0]>time.monotonic()]}
-    def query(self,request):
+    def query(self,request,*,fresh=False):
         if not isinstance(request,dict) or set(request) not in ({"action","address","approved"},{"action","address","approved","frame"}) or request["approved"] is not True:raise ValueError("Explicit read approval required")
         action=request["action"];address=request["address"]
         if not isinstance(action,str) or not isinstance(address,str):raise ValueError("Invalid fields")
         frame=request.get("frame","1m")
         if "frame" in request and action!="candles":raise ValueError("Unexpected timeframe")
         if not isinstance(frame,str) or frame not in FRAMES:raise ValueError("Unsupported timeframe")
+        if type(fresh) is not bool or (fresh and action!="info"):raise ValueError("Invalid fresh quote request")
         args=command(action,address,frame=frame)
         if not self.enabled:return 409,{"error":"GMGN_DISABLED"}
         if not self.lock.acquire(False):return 409,{"error":"GMGN_BUSY"}
@@ -260,7 +261,8 @@ class Engine:
             with self.guardian.lock:
                 if self.guardian.paused or self.guardian.failed or self.guardian.path is None:return 409,{"error":"GUARDIAN_PAUSED"}
             hit=self.cache.get(key)
-            if hit and now-hit[0]<30:
+            ttl=2 if action in ("info","trending","trending24","new","near","completed") else 30
+            if not fresh and hit and now-hit[0]<ttl:
                 self.hits+=1
                 return 200,{**hit[1],"cached":True}
             if now<self.cooldown:return 429,{"error":"GMGN_RATE_LIMIT","retry_seconds":math.ceil(self.cooldown-now),"scope":"account"}

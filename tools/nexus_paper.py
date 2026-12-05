@@ -14,7 +14,9 @@ SCALE=Decimal(1_000_000)
 MAX_BALANCE=10**15
 MAX_OPEN=5
 MAX_TRADES=1000
-MAX_AGE=30_000
+MAX_AGE=30_000  # stale-mark warning, not fill permission
+MAX_FILL_AGE=2_000
+MAX_QUOTE_LATENCY=5_000  # conservative lab threshold; not measured provider SLA
 DEFAULT_DB=Path.home()/"nexus-builder"/"paper-data"/"paper-v1.sqlite3"
 
 class PaperError(ValueError):
@@ -77,6 +79,10 @@ class PaperEngine:
             db.execute("BEGIN IMMEDIATE")
             db.execute("CREATE TABLE IF NOT EXISTS wallet (id INTEGER PRIMARY KEY CHECK(id=1), cash INTEGER NOT NULL CHECK(cash>=0))")
             db.execute("CREATE TABLE IF NOT EXISTS trades (id TEXT PRIMARY KEY, mint TEXT NOT NULL, budget INTEGER NOT NULL, fee TEXT NOT NULL, slip TEXT NOT NULL, qty TEXT NOT NULL, entry TEXT NOT NULL, entry_quote TEXT NOT NULL, opened INTEGER NOT NULL, entry_at INTEGER NOT NULL, entry_cached INTEGER NOT NULL, mark TEXT NOT NULL, mark_at INTEGER NOT NULL, mark_cached INTEGER NOT NULL, exit TEXT, exit_quote TEXT, closed INTEGER, exit_at INTEGER, exit_cached INTEGER, proceeds INTEGER)")
+            # Add nullable provenance to existing ledgers without rewriting historical fills.
+            columns={r[1] for r in db.execute("PRAGMA table_info(trades)")}
+            for column in ("entry_latency_ms","mark_latency_ms","exit_latency_ms"):
+                if column not in columns:db.execute("ALTER TABLE trades ADD COLUMN "+column+" INTEGER")
             db.execute("CREATE UNIQUE INDEX IF NOT EXISTS one_open_mint ON trades(mint) WHERE closed IS NULL")
             db.execute("INSERT OR IGNORE INTO wallet(id,cash) VALUES(1,?)",(INITIAL,))
             yield db
@@ -105,19 +111,24 @@ class PaperEngine:
                     closed_count=count,wins=wins,positions=open_rows,recent_closed=closed,max_open=MAX_OPEN,
                     now_ms=now,unit="USD_MICRO",source="GMGN_RETRIEVAL_TIME_ONLY")
 
-    def quote(self,mint):
-        code,r=self.gmgn.query({"action":"info","address":mint,"approved":True})
+    def quote(self,mint,*,fresh):
+        code,r=self.gmgn.query({"action":"info","address":mint,"approved":True},fresh=fresh)
         if code!=200:return code,r
         if r.get("source")!="GMGN" or r.get("action")!="info" or r.get("address")!=mint:
             raise PaperError("PAPER_QUOTE_IDENTITY")
         m=r.get("metrics")
         if not isinstance(m,dict) or r.get("identity_verified") is not True:raise PaperError("PAPER_QUOTE_IDENTITY")
         stamp=r.get("retrieved_ms")
-        if type(stamp) is not int or not 0<=self.clock()-stamp<=MAX_AGE:raise PaperError("PAPER_STALE")
+        limit=MAX_FILL_AGE if fresh else MAX_AGE
+        if type(stamp) is not int or not 0<=self.clock()-stamp<=limit:raise PaperError("PAPER_STALE")
+        if fresh and r.get("cached") is not False:raise PaperError("PAPER_CACHED_QUOTE")
+        latency=r.get("elapsed_ms")
+        if type(latency) is not int or latency<0:latency=None
+        if fresh and (latency is None or latency>MAX_QUOTE_LATENCY):raise PaperError("PAPER_QUOTE_SLOW")
         if type(m.get("price")) not in (int,float):raise PaperError("PAPER_PRICE")
         try:price=dec(str(m["price"]),"1e-18","1e12")
         except PaperError:raise PaperError("PAPER_PRICE") from None
-        return 200,(price,stamp,int(r.get("cached") is True))
+        return 200,(price,stamp,int(r.get("cached") is True),latency)
 
     def handle(self,action,request):
         if not isinstance(request,dict):raise PaperError("PAPER_INVALID")
@@ -152,14 +163,15 @@ class PaperEngine:
                         raise PaperError("PAPER_NOT_FOUND")
                     mint=row["mint"]
             # No SQLite transaction or Guardian lock across provider I/O.
-            code,q=self.quote(mint)
+            fresh=action in ("open","close")
+            code,q=self.quote(mint,fresh=fresh)
             if code!=200:return code,q
-            price,stamp,cached=q
+            price,stamp,cached,latency=q
             with self.guardian.lock:
                 self.permitted()
                 with self.connection() as db:
                     now=self.clock()
-                    if not 0<=now-stamp<=MAX_AGE:raise PaperError("PAPER_STALE")
+                    if not 0<=now-stamp<=(MAX_FILL_AGE if fresh else MAX_AGE):raise PaperError("PAPER_STALE")
                     row=db.execute("SELECT * FROM trades WHERE id=?",(request["id"],)).fetchone()
                     if action=="open":
                         if row is not None:
@@ -168,8 +180,8 @@ class PaperEngine:
                         self.check_entry(db,mint,budget)
                         entry,qty=buy_fill(budget,price,fee,slip)
                         db.execute("UPDATE wallet SET cash=cash-? WHERE id=1",(budget,))
-                        db.execute("INSERT INTO trades(id,mint,budget,fee,slip,qty,entry,entry_quote,opened,entry_at,entry_cached,mark,mark_at,mark_cached) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                            (request["id"],mint,budget,str(fee),str(slip),qty,entry,str(price),now,stamp,cached,str(price),stamp,cached))
+                        db.execute("INSERT INTO trades(id,mint,budget,fee,slip,qty,entry,entry_quote,opened,entry_at,entry_cached,mark,mark_at,mark_cached,entry_latency_ms,mark_latency_ms) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                            (request["id"],mint,budget,str(fee),str(slip),qty,entry,str(price),now,stamp,cached,str(price),stamp,cached,latency,latency))
                     else:
                         if row is None:raise PaperError("PAPER_NOT_FOUND")
                         if row["closed"] is not None:
@@ -177,13 +189,13 @@ class PaperEngine:
                             raise PaperError("PAPER_NOT_FOUND")
                         if row["mint"]!=mint or stamp<row["mark_at"]:raise PaperError("PAPER_STALE")
                         if action=="mark":
-                            db.execute("UPDATE trades SET mark=?,mark_at=?,mark_cached=? WHERE id=?",(str(price),stamp,cached,row["id"]))
+                            db.execute("UPDATE trades SET mark=?,mark_at=?,mark_cached=?,mark_latency_ms=? WHERE id=?",(str(price),stamp,cached,latency,row["id"]))
                         else:
                             fill,proceeds=sell_fill(row["qty"],price,Decimal(row["fee"]),Decimal(row["slip"]))
                             cash=db.execute("SELECT cash FROM wallet WHERE id=1").fetchone()[0]
                             if cash+proceeds>MAX_BALANCE:raise PaperError("PAPER_VALUE_LIMIT")
-                            db.execute("UPDATE trades SET exit=?,exit_quote=?,closed=?,exit_at=?,exit_cached=?,proceeds=?,mark=?,mark_at=?,mark_cached=? WHERE id=?",
-                                (fill,str(price),now,stamp,cached,proceeds,str(price),stamp,cached,row["id"]))
+                            db.execute("UPDATE trades SET exit=?,exit_quote=?,closed=?,exit_at=?,exit_cached=?,proceeds=?,mark=?,mark_at=?,mark_cached=?,exit_latency_ms=?,mark_latency_ms=? WHERE id=?",
+                                (fill,str(price),now,stamp,cached,proceeds,str(price),stamp,cached,latency,latency,row["id"]))
                             db.execute("UPDATE wallet SET cash=cash+? WHERE id=1",(proceeds,))
                     return 200,self.snapshot(db)
         except PaperError as e:return 409,{"error":e.code}

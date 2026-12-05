@@ -399,7 +399,9 @@ private fun ageLabel(stamp:Long,now:Long):String{
 }
 @Composable private fun SnapshotStamp(r:JSONObject,arabic:Boolean){
     val time=java.text.SimpleDateFormat("HH:mm:ss",Locale.US).format(java.util.Date(r.optLong("retrieved_ms")))
-    Text("GMGN · "+time+" · "+if(r.optBoolean("cached")){if(arabic)"مخزّن مؤقتاً" else "Cached"}else{if(arabic)"وقت الجلب" else "Retrieved"},style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+    val latency=if(r.has("elapsed_ms")&&!r.isNull("elapsed_ms"))" · "+r.optLong("elapsed_ms")+" ms" else ""
+    val source=if(r.optBoolean("cached")){if(arabic)"مخزّن مؤقتاً" else "Cached"}else{if(arabic)"وقت الجلب" else "Retrieved"}
+    Text("GMGN · "+time+" · "+source+latency,style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
 }
 @Composable private fun MarketChart(r:JSONObject,arabic:Boolean){
     val a=r.optJSONArray("candles")?:return
