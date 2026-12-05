@@ -1,7 +1,9 @@
 """Fixed read-only GMGN CLI adapter; local quota, not account-wide coordination."""
 import json, math, os, re, shutil, signal, subprocess, tempfile, time, threading
 from collections import OrderedDict
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlencode
+import http.client, ssl, uuid, stat
+from pathlib import Path
 
 ALPHABET="123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 WEIGHT={"trending":1,"trending24":1,"new":3,"near":3,"completed":3,"info":1,"security":1,"pool":1,"candles":2,"holders":5,"traders":5}
@@ -230,9 +232,87 @@ def run_cli(args):
                 except ProcessLookupError:pass
                 p.wait()
 
+def direct_key():
+    # Only the read API key; never import the private signing key or execute .env.
+    value=os.environ.get("GMGN_API_KEY")
+    if not value:
+        path=Path.home()/".config"/"gmgn"/".env"
+        try:
+            fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW)
+            with os.fdopen(fd,"r",encoding="utf-8") as f:
+                st=os.fstat(f.fileno())
+                if not stat.S_ISREG(st.st_mode) or st.st_uid!=os.getuid() or st.st_mode&0o077 or st.st_size>65536:
+                    raise ReadFailure("GMGN_AUTH",15,"route",403)
+                for line in f:
+                    if line.startswith("GMGN_API_KEY="):
+                        value=line.split("=",1)[1].strip()
+                        if len(value)>=2 and value[0]==value[-1] and value[0] in ('"',"'"):value=value[1:-1]
+                        break
+        except (OSError,UnicodeError):
+            raise ReadFailure("GMGN_AUTH",15,"route",403) from None
+    if not isinstance(value,str) or not re.fullmatch(r"[!-~]{1,512}",value):
+        raise ReadFailure("GMGN_AUTH",15,"route",403)
+    return value
+
+
+class DirectInfo:
+    """Fixed HTTPS GET route, certificate validation, no redirect, no automatic retry."""
+    def __init__(self,key_loader=direct_key,connection_factory=None):
+        self.key_loader=key_loader
+        self.factory=connection_factory or (lambda:http.client.HTTPSConnection("openapi.gmgn.ai",443,timeout=4,context=ssl.create_default_context()))
+        self.conn=None
+
+    def close(self):
+        if self.conn is not None:
+            try:self.conn.close()
+            except OSError:pass
+            self.conn=None
+
+    def __call__(self,address):
+        if not valid_mint(address):raise ValueError("Invalid address")
+        try:
+            key=self.key_loader()
+            if self.conn is None:self.conn=self.factory()
+            path="/v1/token/info?"+urlencode({"chain":"sol","address":address,"timestamp":int(time.time()),"client_id":str(uuid.uuid4())})
+            self.conn.request("GET",path,headers={"X-APIKEY":key,"Accept":"application/json","User-Agent":"NexusOS/0.20","Cache-Control":"no-cache"})
+            response=self.conn.getresponse()
+            status=response.status
+            reset=response.getheader("X-RateLimit-Reset") or ""
+            # Fail closed on HTTP errors, including redirects. Do not retry.
+            if status==429:
+                wait=max(1,math.ceil(int(reset)-time.time())+1) if re.fullmatch(r"[0-9]{10}",reset) else 300
+                raise ReadFailure("GMGN_RATE_LIMIT",wait,"account",429)
+            if status in (401,403):raise ReadFailure("GMGN_AUTH",15,"route",403)
+            if not 200<=status<300:
+                raise ReadFailure("GMGN_UPSTREAM" if status>=500 else "GMGN_PROVIDER_REQUEST",15,"route",503)
+            raw=response.read(524289)
+            if len(raw)>524288:raise ReadFailure("GMGN_OUTPUT_LIMIT",0,"route",502)
+            try:data=json.loads(raw)
+            except (ValueError,UnicodeError):raise ReadFailure("GMGN_INVALID_JSON",0,"route",502) from None
+            if not isinstance(data,dict) or "code" not in data:raise ReadFailure("GMGN_SCHEMA",0,"route",502)
+            if data["code"] not in (0,"0"):
+                evidence=json.dumps({k:data[k] for k in ("code","error","message","reset_at") if k in data})
+                # Provider business-level limit codes can arrive with HTTP 200.
+                if data.get("error") in ("RATE_LIMIT_BANNED_MAX","ERROR_RATE_LIMIT_BLOCKED"):
+                    wait=max(1,math.ceil(int(reset)-time.time())+1) if re.fullmatch(r"[0-9]{10}",reset) else 300
+                    raise ReadFailure("GMGN_RATE_LIMIT",wait,"account",429)
+                if re.fullmatch(r"[0-9]{10}",reset):evidence+=" X-RateLimit-Reset: "+reset
+                raise classify_failure(evidence)
+            if not isinstance(data.get("data"),dict):raise ReadFailure("GMGN_SCHEMA",0,"route",502)
+            return data
+        except ReadFailure:
+            self.close()
+            raise
+        except (OSError,http.client.HTTPException,ValueError):
+            self.close()
+            raise ReadFailure("GMGN_NETWORK",10,"route",503) from None
+
+
 class Engine:
     def __init__(self,shared,guardian,runner=run_cli,enabled=None):
         self.shared=shared;self.guardian=guardian;self.runner=runner
+        # Explicit opt-in; fixture runners remain deterministic.
+        self.direct=DirectInfo() if runner is run_cli and os.environ.get("NEXUS_GMGN_DIRECT")=="1" else None
         self.enabled=(os.environ.get("NEXUS_GMGN_ENABLED")=="1") if enabled is None else enabled
         self.lock=threading.Lock();self.cache=OrderedDict();self.next=0;self.cooldown=0
         self.calls=0;self.hits=0;self.errors=0;self.weight=0;self.last_ms=None
@@ -242,6 +322,7 @@ class Engine:
                 "calls":self.calls,"cache_hits":self.hits,"errors":self.errors,"estimated_weight":self.weight,
                 "last_ms":self.last_ms,"cooldown_s":max(0,int(self.cooldown-time.monotonic()+.999)),
                 "account_quota_verified":False,"price_cache_seconds":2,"last_error":self.last_error,
+                "info_transport":"DIRECT_HTTPS" if self.direct is not None else "CLI",
                 "route_cooldowns":[{"action":k[0],"frame":k[2] if k[0]=="candles" else None,
                     "retry_seconds":max(0,math.ceil(v[0]-time.monotonic())),"error":v[1]}
                     for k,v in list(self.route_cooldowns.items()) if v[0]>time.monotonic()]}
@@ -276,7 +357,8 @@ class Engine:
                 try:
                     request_time=int(time.time())
                     args=command(action,address,now=request_time,frame=frame)
-                    raw=self.runner(args)
+                    direct=action=="info" and self.direct is not None
+                    raw=self.direct(address) if direct else self.runner(args)
                     try:result=project(action,raw,address,now=request_time,frame=frame)
                     except (ValueError,TypeError,KeyError,OverflowError):
                         raise ReadFailure("GMGN_SCHEMA",0,"route",502) from None
@@ -284,7 +366,8 @@ class Engine:
                         if self.guardian.paused or self.guardian.failed or self.guardian.path is None:return 409,{"error":"GUARDIAN_PAUSED"}
                     self.last_ms=int((time.monotonic()-now)*1000)
                     body={"source":"GMGN","action":action,"address":address,"retrieved_ms":int(time.time()*1000),
-                          "cached":False,"elapsed_ms":self.last_ms,"estimated_weight":WEIGHT[action],**result}
+                          "cached":False,"elapsed_ms":self.last_ms,"estimated_weight":WEIGHT[action],
+                          "transport":"DIRECT_HTTPS" if direct else "CLI",**result}
                     self.route_cooldowns.pop(key,None)
                     self.cache[key]=(time.monotonic(),body);self.cache.move_to_end(key)
                     while len(self.cache)>32:self.cache.popitem(last=False)
