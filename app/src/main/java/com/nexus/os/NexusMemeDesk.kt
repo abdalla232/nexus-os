@@ -57,7 +57,7 @@ private fun pct(v:Double?)=if(v==null)"—" else marketNumber(v)+"%"
         TechnicalText(value,style=MaterialTheme.typography.titleSmall)
     }
 }
-@Composable internal fun NexusMemeDesk(arabic:Boolean,openAi:(String)->Boolean){
+@Composable internal fun NexusMemeDesk(arabic:Boolean,initialMint:String="",openAi:(String)->Boolean){
     fun tr(a:String,e:String)=if(arabic)a else e
     val context=LocalContext.current
     val clipboard=LocalClipboardManager.current
@@ -71,7 +71,7 @@ private fun pct(v:Double?)=if(v==null)"—" else marketNumber(v)+"%"
     var watch by remember{mutableStateOf<List<WatchMint>>(emptyList())}
     var notes by remember{mutableStateOf<List<PaperNote>>(emptyList())}
     var tab by remember{mutableIntStateOf(0)}
-    var mint by remember{mutableStateOf("")}
+    var mint by remember{mutableStateOf(initialMint.takeIf{validSolanaMint(it)}.orEmpty())}
     var snapshot by remember{mutableStateOf<MemeSnapshot?>(null)}
     var pair by remember{mutableStateOf("")}
     var lastRequest by remember{mutableStateOf(0L)}
@@ -193,13 +193,10 @@ private fun pct(v:Double?)=if(v==null)"—" else marketNumber(v)+"%"
             Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
                 Text(tr("حاسبة صفقة افتراضية","Paper scenario calculator"),style=MaterialTheme.typography.titleMedium)
                 OutlinedTextField(label,{label=it.take(80)},singleLine=true,label={Text(tr("اسم السيناريو","Scenario name"))},modifier=Modifier.fillMaxWidth())
-                @Composable fun num(value:String,change:(String)->Unit,title:String){
-                    OutlinedTextField(value,{change(it.take(32))},singleLine=true,label={Text(title)},modifier=Modifier.fillMaxWidth(),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal))
-                }
-                num(budget,{budget=it},tr("رأس المال USD","Budget USD"))
-                num(entry,{entry=it},tr("سعر الدخول USD","Entry USD"))
-                num(exit,{exit=it},tr("سعر الخروج الافتراضي USD","Hypothetical exit USD"))
-                num(fee,{fee=it},tr("تكلفة تقديرية لكل جهة %","Estimated cost per side %"))
+                MemeNumberInput(budget,{budget=it},tr("رأس المال USD","Budget USD"))
+                MemeNumberInput(entry,{entry=it},tr("سعر الدخول USD","Entry USD"))
+                MemeNumberInput(exit,{exit=it},tr("سعر الخروج الافتراضي USD","Hypothetical exit USD"))
+                MemeNumberInput(fee,{fee=it},tr("تكلفة تقديرية لكل جهة %","Estimated cost per side %"))
                 Text(tr("التكلفة نسبة يحددها المستخدم لكل من الشراء والبيع، تشمل احتكاكات تقديرية فقط. لا تحاكي التنفيذ أو الانزلاق الفعلي.","User-entered cost fraction applied to both entry and exit. Does not model actual execution or slippage."),style=MaterialTheme.typography.labelSmall)
                 val result=runCatching{calculatePaper(budget.toDouble(),entry.toDouble(),exit.toDouble(),fee.toDouble())}.getOrNull()
                 result?.let{r->
@@ -219,4 +216,9 @@ private fun pct(v:Double?)=if(v==null)"—" else marketNumber(v)+"%"
     }
     removeWatch?.let{w->AlertDialog(onDismissRequest={removeWatch=null},title={Text(tr("إزالة من المتابعة؟","Remove from watchlist?"))},text={Text(w.symbol.ifBlank{shortMint(w.mint)})},confirmButton={TextButton(onClick={removeWatch=null;saveWatch(watch.filter{it.mint!=w.mint})}){Text(tr("إزالة","Remove"))}},dismissButton={TextButton(onClick={removeWatch=null}){Text(tr("إلغاء","Cancel"))}})}
     removeNote?.let{i->AlertDialog(onDismissRequest={removeNote=null},title={Text(tr("حذف السيناريو؟","Delete scenario?"))},confirmButton={TextButton(onClick={removeNote=null;saveNotes(notes.filterIndexed{j,_->j!=i})}){Text(tr("حذف","Delete"))}},dismissButton={TextButton(onClick={removeNote=null}){Text(tr("إلغاء","Cancel"))}})}
+}
+
+@Composable
+private fun MemeNumberInput(value:String,change:(String)->Unit,title:String){
+    OutlinedTextField(value,{change(it.take(32))},singleLine=true,label={Text(title)},modifier=Modifier.fillMaxWidth(),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal))
 }

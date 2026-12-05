@@ -44,6 +44,7 @@ internal fun NexusApps(arabic:Boolean, open:(String)->Unit) {
             Text("Nexus App Center",style=MaterialTheme.typography.titleLarge)
             OutlinedTextField(query,{query=it.take(80)},singleLine=true,label={Text(tr("بحث عن وحدة","Find module"))},modifier=Modifier.fillMaxWidth())
             listOf(
+                "gmgn" to tr("GMGN Engine — بيانات الاشتراك","GMGN Engine — subscription data"),
                 "trading" to tr("Nexus Meme Desk — الميم كوين","Nexus Meme Desk — memecoins"),
                 "files" to tr("Nexus Files — الملفات والمحرر","Nexus Files — files and editor"),
                 "tasks" to tr("Nexus Tasks — المهام","Nexus Tasks — tasks"),

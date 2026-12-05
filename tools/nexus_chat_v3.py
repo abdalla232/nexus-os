@@ -18,6 +18,7 @@ from nexus_forge_control import ForgeControl
 from nexus_forge_ui_developer import Developer, preview as developer_preview
 from nexus_forge_ui_tester import Tester, preview as tester_preview
 from nexus_forge_ui_builder import Builder, preview as builder_preview
+from nexus_gmgn import Engine as GmgnEngine
 from nexus_forge_planner import Planner, metadata as forge_metadata, read_plan as forge_read_plan
 from nexus_agent import Proposals, INSTRUCTIONS, local_answer
 
@@ -31,6 +32,7 @@ FORGE_PLANNER = Planner(LOCK, GUARDIAN)
 FORGE_DEVELOPER = Developer(LOCK, GUARDIAN)
 FORGE_TESTER = Tester(LOCK, GUARDIAN)
 FORGE_BUILDER = Builder(LOCK, GUARDIAN, lambda:close_engine())
+GMGN = GmgnEngine(LOCK, GUARDIAN)
 SUPERVISOR = Supervisor()
 PROPOSALS = Proposals(GUARDIAN)
 ACTIVE_LOCK = threading.Lock()
@@ -276,6 +278,17 @@ class Handler(base.Handler):
         if not self.auth():
             self.fixed(401, {"error": "unauthorized"})
             return
+        if self.path in ("/gmgn/status","/gmgn/read"):
+            try:
+                data=self.payload()
+                if self.path=="/gmgn/status":
+                    if data!={}:raise ValueError()
+                    code,result=200,GMGN.status()
+                else:code,result=GMGN.query(data)
+                self.fixed(code,result)
+            except (ValueError,TypeError,KeyError,OSError,RuntimeError):
+                self.fixed(400,{"error":"Invalid GMGN request"})
+            return
         if self.path in ("/forge/build/preview","/forge/build/run","/forge/build/status"):
             try:
                 data=self.payload()
@@ -503,7 +516,7 @@ def main():
         JOBS.attach_ledger(directory)
         GUARDIAN.attach(directory)
         server.timeout = 1
-        print("NEXUS V0.16 LAB BRIDGE: 127.0.0.1:18765", flush=True)
+        print("NEXUS V0.20 LAB BRIDGE: 127.0.0.1:18765", flush=True)
         print("Temporary pairing token:", base.TOKEN, flush=True)
         print("Trusted local test only. Ctrl+C to stop.", flush=True)
         try:

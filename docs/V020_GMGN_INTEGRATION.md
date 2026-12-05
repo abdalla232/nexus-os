@@ -26,3 +26,6 @@ References (official upstream):
 - https://github.com/GMGNAI/gmgn-skills/blob/main/docs/cli-usage.md
 - https://github.com/GMGNAI/gmgn-skills/blob/main/skills/gmgn-token/SKILL.md
 - https://github.com/GMGNAI/gmgn-skills/blob/main/skills/gmgn-market/SKILL.md
+
+## Initial implementation in combined candidate
+Fixed CLI read routes implemented for trending, new/near/completed, info/security/pool, 1m candles, holders/traders. Explicit read approval, local enable env flag, CLI timeout/output cap, 30s cache, at least 3s between calls, 300s conservative cooldown on error, shared bridge lock, local counters, no secrets exposed. Source schema projections deliberately fail closed or show unknown; actual installed CLI schemas and account quota remain unverified. Chart shows closed OHLC bars; no indicators or automated trading. Wallet monitoring, account-wide budget coordination, continuous scanning, smart-money tracking and execution simulation engine remain pending. DEX cross-check manual. Tests authored, device/API tests pending. Launch with NEXUS_GMGN_ENABLED=1 only after stopping any bot using same quota; no external bot mutation.
