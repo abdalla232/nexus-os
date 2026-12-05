@@ -38,11 +38,15 @@ private suspend fun managerRequest(token:String, path:String, body:JSONObject?=n
 @Composable
 internal fun NexusApps(arabic:Boolean, open:(String)->Unit) {
     fun tr(ar:String,en:String)=if(arabic) ar else en
+    var query by remember{mutableStateOf("")}
     Card(Modifier.fillMaxWidth()){
-        Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
-            Text("Nexus App Manager",style=MaterialTheme.typography.headlineSmall)
-            Text(tr("وحدات النظام المتاحة","Available system modules"))
+        Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+            Text("Nexus App Center",style=MaterialTheme.typography.titleLarge)
+            OutlinedTextField(query,{query=it.take(80)},singleLine=true,label={Text(tr("بحث عن وحدة","Find module"))},modifier=Modifier.fillMaxWidth())
             listOf(
+                "files" to tr("Nexus Files — الملفات والمحرر","Nexus Files — files and editor"),
+                "tasks" to tr("Nexus Tasks — المهام","Nexus Tasks — tasks"),
+                "activity" to tr("Nexus Activity — النشاط","Nexus Activity — activity"),
                 "ai" to tr("Nexus AI — الوكيل","Nexus AI — agent"),
                 "terminal" to tr("Nexus Terminal — الطرفية","Nexus Terminal — console"),
                 "tools" to tr("Termux — الأدوات","Termux — tools"),
@@ -53,8 +57,8 @@ internal fun NexusApps(arabic:Boolean, open:(String)->Unit) {
                 "guardian" to tr("Guardian — الحماية","Guardian — policy"),
                 "forge" to tr("Forge — التطوير","Forge — development"),
                 "recovery" to tr("Recovery — الاستعادة","Recovery — backup")
-            ).forEach{(id,title)->
-                OutlinedButton(onClick={open(id)},modifier=Modifier.fillMaxWidth()){Text(title)}
+            ).filter{it.second.contains(query,true)}.forEach{(id,title)->
+                FilledTonalButton(onClick={open(id)},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text(title)}
             }
         }
     }
