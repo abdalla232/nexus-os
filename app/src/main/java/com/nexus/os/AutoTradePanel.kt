@@ -1,6 +1,9 @@
 package com.nexus.os
 
 import android.content.Context
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import androidx.compose.foundation.layout.*
@@ -74,6 +77,7 @@ private fun autoMoney(cents:Long)=String.format(Locale.US,"$%,.2f",cents/100.0)
 private fun autoValue(m:JSONObject,key:String)=m.optDouble(key,Double.NaN).takeIf{it.isFinite()&&it>=0}
 private fun autoEvidence(j:JSONObject,mint:String):AutoEvidence?{
     if(j.optString("source")!="GMGN"||j.optString("action")!="info"||j.optString("address")!=mint||!j.optBoolean("identity_verified"))return null
+    if(j.optJSONObject("token")?.optString("platform") !in setOf("Pump.fun","pool_pump_amm"))return null
     val m=j.optJSONObject("metrics")?:return null
     return AutoEvidence(mint,j.optLong("retrieved_ms"),autoValue(m,"price"),autoValue(m,"liquidity"),
         autoValue(m,"market_cap"),autoValue(m,"volume_5m"),autoValue(m,"buys_5m"),autoValue(m,"sells_5m"),
@@ -95,7 +99,8 @@ private fun autoReason(reason:String,ar:Boolean):String=if(!ar)reason else when(
 }
 @Composable internal fun AutoTradePanel(state:NexusChatState,arabic:Boolean,initialMint:String,openMarket:()->Unit){
     fun tr(a:String,b:String)=if(arabic)a else b
-    val context=LocalContext.current.applicationContext
+    val host=LocalContext.current
+    val context=host.applicationContext
     val store=remember(context){AutoStore(context)}
     val scope=rememberCoroutineScope()
     var wallet by remember{mutableStateOf<AutoWallet?>(null)}
@@ -111,6 +116,12 @@ private fun autoReason(reason:String,ar:Boolean):String=if(!ar)reason else when(
         first=if(validSolanaMint(initialMint))initialMint else prefs.getString("first","").orEmpty()
         second=prefs.getString("second","").orEmpty().takeIf{it!=first}.orEmpty()
         try{wallet=withContext(Dispatchers.IO){store.read()}}catch(e:Exception){if(e is CancellationException)throw e;error=tr("تعذر قراءة المحفظة","Ledger unavailable")}
+    }
+    DisposableEffect(host){
+        val lifecycle=(host as? LifecycleOwner)?.lifecycle
+        val observer=LifecycleEventObserver{_,event->if(event==Lifecycle.Event.ON_STOP)running=false}
+        lifecycle?.addObserver(observer)
+        onDispose{lifecycle?.removeObserver(observer)}
     }
     val valid=validSolanaMint(first)&&(second.isBlank()||validSolanaMint(second)&&second!=first)
     // Runs only while this panel is composed and the connection is authorized.
@@ -161,7 +172,7 @@ private fun autoReason(reason:String,ar:Boolean):String=if(!ar)reason else when(
                 catch(e:CancellationException){throw e}catch(_:Exception){error=tr("تعذر تجديد الرصيد","Top-up failed")}
                 finally{fundingBusy=false}
             }
-        },enabled=wallet!=null&&!fundingBusy&&cents in 1..MAX_CENTS,modifier=Modifier.fillMaxWidth()){Text(tr("إضافة رصيد افتراضي","Add virtual funds"))}
+        },enabled=wallet!=null&&!fundingBusy&&!running&&cents in 1..MAX_CENTS,modifier=Modifier.fillMaxWidth()){Text(tr("إضافة رصيد افتراضي","Add virtual funds"))}
     }}
     Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
         Text(tr("العملات المختارة (حد أقصى 2)","Selected mints (max 2)"),style=MaterialTheme.typography.titleMedium)
@@ -174,7 +185,7 @@ private fun autoReason(reason:String,ar:Boolean):String=if(!ar)reason else when(
                 prefs.edit().putString("first",first).putString("second",second).apply()
                 latest=emptyMap();error="";running=true
             }
-        },enabled=running||valid&&state.connected&&wallet!=null,modifier=Modifier.fillMaxWidth()){
+        },enabled=running||valid&&state.connected&&wallet!=null&&!fundingBusy,modifier=Modifier.fillMaxWidth()){
             Text(if(running)tr("إيقاف المراقبة","Stop monitoring")else tr("بدء المراقبة التجريبية","Start research monitor"))
         }
         Text(tr("المراقبة تعمل داخل هذه الشاشة فقط، وتستخدم جسر GMGN الحالي. لا تشغيل خلفي أو صفقات بعد.","Monitoring runs in this screen only, using the existing GMGN bridge. No background operation or trades yet."),style=MaterialTheme.typography.labelSmall)
