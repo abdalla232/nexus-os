@@ -90,6 +90,12 @@ internal class NexusChatState(context: Context) {
         sessions = sessions.map { if (it.id == selected) it.copy(turns = (it.turns + ChatTurn(user, answer.take(8000))).takeLast(12)) else it }
         save()
     }
+    fun reloadRecoveredChats() {
+        check(!busy && !agentBusy)
+        sessions=load()
+        select(sessions.first().id)
+        connected=false;token="";models=emptyList();model="";effort="";fast=false
+    }
     fun choose(m: ChatModel) { model = m.id; effort = m.default; fast = false }
 }
 

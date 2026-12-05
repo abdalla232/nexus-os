@@ -64,7 +64,8 @@ private val tiles = listOf(
     Tile("network","الشبكة","Network",Icons.Outlined.Wifi),
     Tile("tools","الأدوات","Tools",Icons.Outlined.Build),
     Tile("guardian","الحماية","Guardian",Icons.Outlined.Shield),
-    Tile("forge","التطوير","Forge",Icons.Outlined.Build)
+    Tile("forge","التطوير","Forge",Icons.Outlined.Build),
+    Tile("recovery","الاستعادة","Recovery",Icons.Outlined.Restore)
 )
 private data class Task(val title:String,val done:Boolean)
 private fun loadTasks(ctx:Context): List<Task> = runCatching {
@@ -202,6 +203,12 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                         "apps" -> NexusApps(arabic) { screen=it }
                         "library" -> NexusLibrary(arabic)
                         "skills", "scripts", "jobs" -> NexusManager(bridge, arabic, screen) { screen=it }
+                        "recovery" -> RecoveryPanel(bridge, arabic) {
+                            arabic=prefs.getBoolean("arabic",true)
+                            dark=prefs.getBoolean("dark",false)
+                            tasks=loadTasks(ctx)
+                            bridge.reloadRecoveredChats()
+                        }
                         "forge" -> ForgePanel(bridge, arabic) { screen=it }
                         "guardian" -> GuardianPanel(bridge, arabic) { screen=it }
                         "tools" -> ToolProviderPanel(bridge, arabic)
