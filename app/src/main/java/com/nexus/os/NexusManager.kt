@@ -51,7 +51,8 @@ internal fun NexusApps(arabic:Boolean, open:(String)->Unit) {
                 "jobs" to tr("Jobs — سجل التنفيذ","Jobs — execution log"),
                 "library" to tr("Library — مكتبتي","Library — imported content"),
                 "guardian" to tr("Guardian — الحماية","Guardian — policy"),
-                "forge" to tr("Forge — التطوير","Forge — development")
+                "forge" to tr("Forge — التطوير","Forge — development"),
+                "recovery" to tr("Recovery — الاستعادة","Recovery — backup")
             ).forEach{(id,title)->
                 OutlinedButton(onClick={open(id)},modifier=Modifier.fillMaxWidth()){Text(title)}
             }

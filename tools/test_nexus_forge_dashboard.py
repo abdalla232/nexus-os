@@ -1,0 +1,51 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from nexus_forge_dashboard import dashboard
+
+CID="a"*12
+RID=CID+"-"+"b"*8
+SID=RID+"-"+"c"*8
+D="d"*64
+
+class DashboardTests(unittest.TestCase):
+    def setUp(self):
+        temp=tempfile.TemporaryDirectory();self.addCleanup(temp.cleanup)
+        self.root=Path(temp.name)
+    def put(self,group,name,data):
+        p=self.root/group/name;p.mkdir(parents=True,exist_ok=True)
+        (p/"manifest.json").write_text(json.dumps(data))
+    def test_empty(self):
+        self.assertEqual(dashboard(self.root)["candidates"],[])
+    def test_metadata_only(self):
+        self.put("forge-workspaces",CID,{"id":CID,"scope":"chat-ui","base":"a"*40,
+            "status":"REVIEW_REQUIRED","source_sha256":D,"test_source_sha256":D,
+            "test_status":"KOTLIN_TESTED","test_log":"KOTLIN_CONTRACT_PASS 23",
+            "task":"private task","token":"secret","test_duration_ms":15457})
+        self.put("release-candidates",RID,{"candidate":CID,"status":"APK_BUILT_SIGNATURE_VERIFIED",
+            "package":"com.nexus.os.preview","apk_sha256":D,"signer_sha256":D,"source_sha256":D})
+        self.put("recovery-snapshots",SID,{"release":RID,"status":"APK_SNAPSHOT_VERIFIED",
+            "signer_match":True,"previous_sha256":D,"candidate_sha256":D,"signer_sha256":D})
+        result=dashboard(self.root)
+        self.assertEqual(result["candidates"][0]["test"],"KOTLIN_TESTED")
+        self.assertEqual(result["releases"][0]["status"],"APK_BUILT_SIGNATURE_VERIFIED")
+        self.assertTrue(result["snapshots"][0]["signer_match"])
+        self.assertNotIn("secret",str(result));self.assertNotIn("private task",str(result))
+        self.assertFalse(result["live_validation"])
+    def test_mismatched_evidence(self):
+        self.put("forge-workspaces",CID,{"id":CID,"scope":"chat-ui","base":"a"*40,
+            "status":"REVIEW_REQUIRED","source_sha256":D,"test_source_sha256":"e"*64,
+            "test_status":"KOTLIN_TESTED"})
+        self.assertEqual(dashboard(self.root)["candidates"][0]["test"],"EVIDENCE_MISMATCH")
+    def test_invalid(self):
+        self.put("release-candidates",RID,{"candidate":"wrong"})
+        result=dashboard(self.root)
+        self.assertEqual(result["invalid_records"],1);self.assertEqual(result["releases"],[])
+    def test_symlink(self):
+        p=self.root/"forge-workspaces"/CID;p.mkdir(parents=True)
+        target=self.root/"secret";target.write_text("{}")
+        (p/"manifest.json").symlink_to(target)
+        self.assertEqual(dashboard(self.root)["invalid_records"],1)
+
+if __name__=="__main__":unittest.main()

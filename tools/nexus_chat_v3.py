@@ -13,6 +13,7 @@ from nexus_jobs import Registry
 from nexus_guardian import Guardian
 from nexus_supervisor import Supervisor, job_gate
 from nexus_forge import list_candidates
+from nexus_forge_dashboard import dashboard
 from nexus_agent import Proposals, INSTRUCTIONS, local_answer
 
 MAX_BODY = 768 * 1024
@@ -221,6 +222,11 @@ class Handler(base.Handler):
             return
         if self.path == "/health":
             self.fixed(200, {"service": "nexus-lab-v2"})
+        elif self.path == "/forge/dashboard":
+            try:
+                self.fixed(200, dashboard())
+            except (OSError, ValueError, RuntimeError):
+                self.fixed(503, {"error": "forge dashboard unavailable"})
         elif self.path == "/forge":
             try:
                 self.fixed(200, {"candidates": list_candidates(), "mode": "manual-candidate"})
