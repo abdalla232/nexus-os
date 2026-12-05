@@ -133,9 +133,9 @@ internal fun ForgePanel(state:NexusChatState,arabic:Boolean,open:(String)->Unit)
     Card(Modifier.fillMaxWidth()){
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
             Text("Nexus Forge",style=MaterialTheme.typography.headlineSmall)
-            Text(tr("مركز التطوير · V0.15.1","Development dashboard · V0.15.1"))
-            Text(tr("يعرض الأدلة المسجّلة ويتيح إنشاء مرشح بعد الموافقة. التخطيط والتنفيذ والبناء ما زالت يدوية.",
-                "Displays recorded evidence and permits approved candidate preparation. Planning, execution and build remain manual."),style=MaterialTheme.typography.bodySmall)
+            Text(tr("مركز التطوير · V0.15.2","Development dashboard · V0.15.2"))
+            Text(tr("يعرض الأدلة المسجّلة ويتيح إنشاء مرشح بعد الموافقة. التخطيط متاح بعد الموافقة؛ التنفيذ والبناء يدويان.",
+                "Displays recorded evidence and permits approved candidate preparation. Approved planning is available; execution and build remain manual."),style=MaterialTheme.typography.bodySmall)
             if(!state.connected)Button(onClick={open("ai")}){Text(tr("ربط الوكيل","Pair agent"))}
             else OutlinedButton(onClick={refresh++},modifier=Modifier.fillMaxWidth()){Text(tr("تحديث السجل","Refresh dashboard"))}
             if(state.connected)Button(onClick={create=true},enabled=!sending&&!state.busy&&!state.agentBusy&&result!=null,modifier=Modifier.fillMaxWidth()){
@@ -173,6 +173,7 @@ internal fun ForgePanel(state:NexusChatState,arabic:Boolean,open:(String)->Unit)
                     if(selected==id){
                         TechnicalText("Base: "+row.getString("base"))
                         ForgeStage(tr("التخطيط","Planning"),row.getString("plan"),arabic)
+                        ForgePlannerPanel(state,arabic,id,row.getString("status"),row.getString("plan")) { refresh++ }
                         ForgeStage(tr("تطبيق الكود","Code applied"),row.getString("developer"),arabic)
                         ForgeStage(tr("الاختبار","Test"),row.getString("test"),arabic)
                         if(!row.isNull("test_ms"))TechnicalText("Test: "+row.getLong("test_ms")+" ms")

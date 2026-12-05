@@ -62,8 +62,8 @@ internal fun GuardianPanel(state:NexusChatState,arabic:Boolean,open: (String)->U
     Card(Modifier.fillMaxWidth()){
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
             Text("Nexus Guardian",style=MaterialTheme.typography.headlineSmall)
-            Text(tr("سياسات التشخيص وإنشاء مرشحات Forge. لا يعزل Termux أو يتحكم بالتطبيقات الأخرى.",
-                "Policy gate for diagnostics and Forge candidate preparation. Not Termux isolation or control of other apps."))
+            Text(tr("سياسات التشخيص وإنشاء مرشحات Forge والتخطيط. لا يعزل Termux أو يتحكم بالتطبيقات الأخرى.",
+                "Policy gate for diagnostics, Forge preparation and planning. Not Termux isolation or control of other apps."))
             if(!state.connected)Button(onClick={open("ai")}){Text(tr("اربط الوكيل","Pair agent"))}
             if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
             if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
@@ -77,8 +77,8 @@ internal fun GuardianPanel(state:NexusChatState,arabic:Boolean,open: (String)->U
             OutlinedButton(enabled=ready&&paused&&!busy,onClick={confirmResume=true},modifier=Modifier.fillMaxWidth()){
                 Text(tr("استئناف السماح بالمهام","Resume job permissions"))
             }
-            Text(tr("الإيقاف يمنع مهام التشخيص ومرشحات Forge الجديدة ويطلب إلغاء التشخيص النشط. لا يلغي إنشاء مرشح بدأ بالفعل.",
-                "Pause blocks new diagnostics and Forge preparations, requests active diagnostic cancellation, but does not cancel a preparation already admitted."),style=MaterialTheme.typography.bodySmall)
+            Text(tr("الإيقاف يمنع مهام التشخيص ومرشحات Forge الجديدة ويطلب إلغاء التشخيص النشط. لا يلغي إنشاء مرشح بدأ بالفعل أو طلب نموذج أُرسل، ويمنع حفظ الخطة أثناء الإيقاف.",
+                "Pause blocks new diagnostics and Forge preparations, requests active diagnostic cancellation, but does not cancel admitted preparation or a sent model request; blocks plan persistence while paused."),style=MaterialTheme.typography.bodySmall)
             OutlinedButton(enabled=state.connected&&!busy,onClick={request()},modifier=Modifier.fillMaxWidth()){Text(tr("تحديث الحالة","Refresh status"))}
         }
     }

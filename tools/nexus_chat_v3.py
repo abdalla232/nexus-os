@@ -15,6 +15,7 @@ from nexus_supervisor import Supervisor, job_gate
 from nexus_forge import list_candidates
 from nexus_forge_dashboard import dashboard
 from nexus_forge_control import ForgeControl
+from nexus_forge_planner import Planner, metadata as forge_metadata, read_plan as forge_read_plan
 from nexus_agent import Proposals, INSTRUCTIONS, local_answer
 
 MAX_BODY = 768 * 1024
@@ -23,6 +24,7 @@ LOCK = threading.Lock()
 JOBS = Registry(LOCK)
 GUARDIAN = Guardian(JOBS, admission=job_gate)
 FORGE_CONTROL = ForgeControl(LOCK, GUARDIAN)
+FORGE_PLANNER = Planner(LOCK, GUARDIAN)
 SUPERVISOR = Supervisor()
 PROPOSALS = Proposals(GUARDIAN)
 ACTIVE_LOCK = threading.Lock()
@@ -268,6 +270,19 @@ class Handler(base.Handler):
         if not self.auth():
             self.fixed(401, {"error": "unauthorized"})
             return
+        if self.path in ("/forge/plan/preview","/forge/plan/read","/forge/plan/generate"):
+            try:
+                data=self.payload()
+                if self.path=="/forge/plan/generate":
+                    code,result=FORGE_PLANNER.generate(data)
+                else:
+                    if not isinstance(data,dict) or set(data)!={"id"}:raise ValueError()
+                    result=forge_metadata(data["id"])[1] if self.path.endswith("/preview") else forge_read_plan(data["id"])
+                    code=200
+                self.fixed(code,result)
+            except (ValueError,TypeError,KeyError,OSError,RuntimeError):
+                self.fixed(400,{"error":"plan request unavailable or invalid"})
+            return
         if self.path == "/forge/prepare":
             try:
                 code,result=FORGE_CONTROL.create(self.payload())
@@ -447,7 +462,7 @@ def main():
         JOBS.attach_ledger(directory)
         GUARDIAN.attach(directory)
         server.timeout = 1
-        print("NEXUS V0.15.1 LAB BRIDGE: 127.0.0.1:18765", flush=True)
+        print("NEXUS V0.15.2 LAB BRIDGE: 127.0.0.1:18765", flush=True)
         print("Temporary pairing token:", base.TOKEN, flush=True)
         print("Trusted local test only. Ctrl+C to stop.", flush=True)
         try:
