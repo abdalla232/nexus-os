@@ -12,6 +12,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 import kotlinx.coroutines.*
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -87,6 +91,14 @@ private fun paperTime(ms:Long)=SimpleDateFormat("MM-dd HH:mm:ss",Locale.US).form
     var fee by remember{mutableStateOf("1")}
     var slip by remember{mutableStateOf("0.5")}
     var busy by remember{mutableStateOf(false)}
+    var autoMarks by remember{mutableStateOf(false)}
+    val host=LocalContext.current
+    DisposableEffect(host){
+        val lifecycle=(host as? LifecycleOwner)?.lifecycle
+        val observer=LifecycleEventObserver{_,event->if(event==Lifecycle.Event.ON_STOP)autoMarks=false}
+        lifecycle?.addObserver(observer)
+        onDispose{lifecycle?.removeObserver(observer)}
+    }
     var error by remember{mutableStateOf("")}
     var notice by remember{mutableStateOf("")}
     var pending by remember{mutableStateOf<JSONObject?>(null)}
@@ -120,7 +132,30 @@ private fun paperTime(ms:Long)=SimpleDateFormat("MM-dd HH:mm:ss",Locale.US).form
         wallet=null;error=""
         if(state.connected&&!busy)request("status")
     }
-    LaunchedEffect(Unit){while(true){now=System.currentTimeMillis();delay(3000)}}
+    LaunchedEffect(Unit){while(true){now=System.currentTimeMillis();delay(1000)}}
+    // Explicit, foreground-only mark refresh. No automated entry or exit.
+    LaunchedEffect(autoMarks,state.connected,state.token,tab){
+        if(!autoMarks)return@LaunchedEffect
+        if(!state.connected||tab!=0){autoMarks=false;return@LaunchedEffect}
+        val token=state.token
+        var index=0
+        while(isActive&&autoMarks){
+            if(busy){delay(500);continue}
+            val rows=wallet?.optJSONArray("positions")
+            val count=rows?.length()?:0
+            if(rows==null||count !in 1..2){autoMarks=false;break}
+            val id=rows.getJSONObject(index%count).getString("id")
+            index=(index+1)%count
+            busy=true
+            try{
+                wallet=paperRequest(token,"mark",JSONObject().put("id",id).put("approved",true))
+                now=System.currentTimeMillis();error=""
+            }catch(e:CancellationException){throw e}
+            catch(e:Exception){error=paperMessage(e,arabic);autoMarks=false;break}
+            finally{busy=false}
+            delay(3500)
+        }
+    }
     ElevatedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
         Row(verticalAlignment=Alignment.CenterVertically){
             ModuleIcon("paper",Icons.Outlined.AccountBalanceWallet,Modifier.size(44.dp))
@@ -154,6 +189,10 @@ private fun paperTime(ms:Long)=SimpleDateFormat("MM-dd HH:mm:ss",Locale.US).form
     when(tab){
         0->{
             NexusSection(tr("المراكز المفتوحة","Open positions"),positions.size.toString()+" / 5")
+            OutlinedButton(onClick={autoMarks=!autoMarks},enabled=autoMarks||enabled&&positions.size in 1..2,modifier=Modifier.fillMaxWidth()){
+                Text(if(autoMarks)tr("إيقاف التحديث التلقائي","Stop auto price refresh")else tr("تشغيل تحديث الأسعار تلقائياً","Start auto price refresh"))
+            }
+            Text(tr("اختياري، لمركز أو مركزين داخل الشاشة فقط. 3.5 ثوانٍ على الأقل بين الطلبات بالإضافة لزمن الجلب. أوقف أي بوت يشارك نفس الحصة.","Optional, for one or two positions in this screen only. At least 3.5s between requests plus fetch time. Stop other bots sharing the quota."),style=MaterialTheme.typography.labelSmall)
             if(positions.isEmpty())Text(tr("لا توجد مراكز مفتوحة في آخر سجل متاح.","No open positions in the last available ledger."))
             positions.forEach{p->key(p.getString("id")){
                 Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
@@ -171,6 +210,7 @@ private fun paperTime(ms:Long)=SimpleDateFormat("MM-dd HH:mm:ss",Locale.US).form
                     Text(tr("السعر الفعلي بعد الرسوم: ","Effective entry incl. fee: ")+marketNumber(p.optString("effective_entry").toDoubleOrNull()),style=MaterialTheme.typography.labelSmall)
                     Text(tr("الطلب حتى قرار التنفيذ: ","Request to fill decision: ")+paperLatency(p,"entry_total_ms")+tr(" · عمر الاستلام: "," · Retrieval age: ")+paperLatency(p,"entry_retrieval_age_ms"),style=MaterialTheme.typography.labelSmall)
                     Text(tr("زمن جلب الدخول: ","Entry fetch: ")+paperLatency(p,"entry_latency_ms")+tr(" · الانزلاق: "," · Slippage: ")+p.optString("slip")+"%"+if(p.optInt("entry_cached")==1)tr(" · سعر مخزن (قديم)"," · Cached (legacy)")else "",style=MaterialTheme.typography.labelSmall)
+                    Text(tr("عمر السعر منذ الاستلام: ","Age since retrieval: ")+String.format(Locale.US,"%.1f s",((now-p.optLong("mark_at")).coerceAtLeast(0))/1000.0)+tr(" · عمر المصدر غير معروف"," · Provider age unknown"),style=MaterialTheme.typography.labelSmall)
                     Row(Modifier.fillMaxWidth()){
                         PaperMetric(tr("آخر سعر مرجعي","Last reference"),marketNumber(p.optString("mark").toDoubleOrNull()),Modifier.weight(1f))
                         PaperMetric(tr("زمن جلب السعر","Quote fetch"),paperLatency(p,"mark_latency_ms"),Modifier.weight(1f))
