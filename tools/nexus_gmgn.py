@@ -3,7 +3,7 @@ import json, math, os, re, shutil, signal, subprocess, tempfile, time, threading
 from collections import OrderedDict
 
 ALPHABET="123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
-WEIGHT={"trending":1,"new":3,"near":3,"completed":3,"info":1,"security":1,"pool":1,"candles":2,"holders":5,"traders":5}
+WEIGHT={"trending":1,"trending24":1,"new":3,"near":3,"completed":3,"info":1,"security":1,"pool":1,"candles":2,"holders":5,"traders":5}
 PLATFORMS={"Pump.fun","pool_pump_amm"}
 def valid_mint(v):
     if not isinstance(v,str) or not 32<=len(v)<=44 or any(c not in ALPHABET for c in v):return False
@@ -13,9 +13,9 @@ def valid_mint(v):
 
 def command(action,address="",now=None):
     if action not in WEIGHT:raise ValueError("Unknown read route")
-    if action in ("trending","new","near","completed"):
+    if action in ("trending","trending24","new","near","completed"):
         if address!="":raise ValueError("Unexpected address")
-        if action=="trending":return ["market","trending","--chain","sol","--interval","5m","--platform","Pump.fun","--platform","pool_pump_amm","--order-by","volume","--limit","15","--raw"]
+        if action in ("trending","trending24"):return ["market","trending","--chain","sol","--interval","24h" if action=="trending24" else "5m","--platform","Pump.fun","--platform","pool_pump_amm","--order-by","volume","--limit","15","--raw"]
         kind={"new":"new_creation","near":"near_completion","completed":"completed"}[action]
         return ["market","trenches","--chain","sol","--type",kind,"--launchpad-platform","Pump.fun","--limit","15","--raw"]
     if not valid_mint(address):raise ValueError("Invalid address")
@@ -46,10 +46,10 @@ def unwrap(raw):
 
 def project(action,raw,address="",now=None):
     data=unwrap(raw);now=int(time.time() if now is None else now)
-    if action in ("trending","new","near","completed"):
-        if action=="trending":rows=data.get("rank") if isinstance(data,dict) else data
+    if action in ("trending","trending24","new","near","completed"):
+        if action in ("trending","trending24"):rows=data.get("rank") if isinstance(data,dict) else data
         else:
-            kind={"new":"new_creation","near":"near_completion","completed":"completed"}[action]
+            kind={"new":"new_creation","near":"pump","completed":"completed"}[action]
             rows=data.get(kind) if isinstance(data,dict) else data
         if not isinstance(rows,list):raise ValueError("Unsupported discovery schema")
         out=[];seen=set()
@@ -59,8 +59,16 @@ def project(action,raw,address="",now=None):
             platform=row.get("launchpad_platform")
             if not valid_mint(mint) or mint in seen or platform not in PLATFORMS or row.get("chain","sol")!="sol":continue
             seen.add(mint)
-            out.append({"address":mint,"symbol":label(row.get("symbol")),"platform":platform,
-                        **fields(row,("price","liquidity","market_cap","volume","price_change_percent","buys","sells"))})
+            metrics=fields(row,("price","liquidity","market_cap","price_change_percent","buys","sells"))
+            if metrics["market_cap"] is None:metrics["market_cap"]=number(row.get("usd_market_cap"),True)
+            metrics["volume_5m"]=number(row.get("volume_5m"),True)
+            metrics["volume_1h"]=number(row.get("volume_1h"),True)
+            metrics["volume_24h"]=number(row.get("volume_24h"),True)
+            # Generic volume describes the requested trending window, never infer 24h from 5m.
+            if action=="trending" and metrics["volume_5m"] is None:metrics["volume_5m"]=number(row.get("volume"),True)
+            if action=="trending24" and metrics["volume_24h"] is None:metrics["volume_24h"]=number(row.get("volume"),True)
+            if metrics["price_change_percent"] is None and action=="trending":metrics["price_change_percent"]=number(row.get("price_change_percent5m"))
+            out.append({"address":mint,"symbol":label(row.get("symbol")),"platform":platform,**metrics})
         return {"rows":out[:15],"schema_note":"Exact returned platform match; unverified rows omitted"}
     if action=="candles":
         rows=data.get("list") if isinstance(data,dict) else data
@@ -104,7 +112,7 @@ def project(action,raw,address="",now=None):
         stat=data.get("stat") if isinstance(data.get("stat"),dict) else {}
         tags=data.get("wallet_tags_stat") if isinstance(data.get("wallet_tags_stat"),dict) else {}
         return {"metrics":{"symbol":label(data.get("symbol")),**fields(data,("liquidity","holder_count","circulating_supply")),
-            **fields(p,("price","volume_5m","buy_volume_5m","sell_volume_5m","buys_5m","sells_5m","price_change_percent_5m")),
+            "volume_24h":number(p.get("volume_24h"),True),"volume_1h":number(p.get("volume_1h"),True),**fields(p,("price","volume_5m","buy_volume_5m","sell_volume_5m","buys_5m","sells_5m","price_change_percent_5m")),
             **fields(stat,("top_10_holder_rate",)),**fields(tags,("smart_wallets","renowned_wallets"))}}
     return {"metrics":fields(data,("liquidity","base_reserve","quote_reserve","base_reserve_value","quote_reserve_value"))}
 

@@ -25,7 +25,7 @@ private fun JSONObject.count(key:String):Long? =
 private fun safeLabel(value:String):String=value.filter{!it.isISOControl()&&Character.getType(it)!=Character.FORMAT.toInt()}.take(64)
 internal data class MemePool(val mint:String,val address:String,val name:String,val symbol:String,val dex:String,
     val quote:String,val usd:Double?,val liquidity:Double?,val marketCap:Double?,val fdv:Double?,
-    val volume5:Double?,val volume1h:Double?,val change5:Double?,val change1h:Double?,
+    val volume5:Double?,val volume1h:Double?,val volume24h:Double?,val change5:Double?,val change1h:Double?,
     val buys5:Long?,val sells5:Long?,val created:Long?)
 internal data class MemeSnapshot(val mint:String,val retrieved:Long,val pools:List<MemePool>)
 
@@ -44,7 +44,7 @@ internal fun parseMemePools(mint:String,raw:String,retrieved:Long):MemeSnapshot{
         rows.add(MemePool(mint,address,safeLabel(base.optString("name")),safeLabel(base.optString("symbol")),
             safeLabel(p.optString("dexId")),safeLabel(q?.optString("symbol").orEmpty()),
             p.number("priceUsd",true)?.takeIf{it>0},p.optJSONObject("liquidity")?.number("usd",true),
-            p.number("marketCap",true),p.number("fdv",true),v?.number("m5",true),v?.number("h1",true),
+            p.number("marketCap",true),p.number("fdv",true),v?.number("m5",true),v?.number("h1",true),v?.number("h24",true),
             change?.number("m5"),change?.number("h1"),t?.count("buys"),t?.count("sells"),
             p.number("pairCreatedAt",true)?.takeIf{it<=retrieved.toDouble()&&it>=1&&it==kotlin.math.floor(it)}?.toLong() ))
     }

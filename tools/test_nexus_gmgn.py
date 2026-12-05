@@ -13,6 +13,15 @@ class GmgnTests(unittest.TestCase):
     def test_filter(self):
         rows=[{"address":MINT,"launchpad_platform":"Pump.fun","price":"1"},{"address":MINT,"launchpad_platform":"other"}]
         self.assertEqual(len(project("trending",{"code":0,"data":{"rank":rows}})["rows"]),1)
+    def test_volume_windows(self):
+        row={"address":MINT,"launchpad_platform":"Pump.fun","volume":"123"}
+        raw={"rank":[row]}
+        self.assertIsNone(project("trending",raw)["rows"][0]["volume_24h"])
+        self.assertEqual(project("trending",raw)["rows"][0]["volume_5m"],123)
+        self.assertEqual(project("trending24",raw)["rows"][0]["volume_24h"],123)
+        self.assertIn("24h",command("trending24"))
+        self.assertEqual(project("near",{"pump":[{**row,"volume_24h":"0","usd_market_cap":"100"}]})["rows"][0]["volume_24h"],0)
+        self.assertIsNone(project("trending",{"rank":[{**row,"volume_24h":"-1"}]})["rows"][0]["volume_24h"])
     def test_missing(self):
         self.assertIsNone(project("security",{})["metrics"]["rug_ratio"])
     def test_candles(self):

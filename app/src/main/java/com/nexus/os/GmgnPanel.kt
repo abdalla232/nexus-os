@@ -44,13 +44,13 @@ internal fun GmgnPanel(state:NexusChatState,arabic:Boolean,openAi:(String)->Bool
     var busy by remember{mutableStateOf(false)}
     var error by remember{mutableStateOf("")}
     var pending by remember{mutableStateOf<String?>(null)}
-    val labels=linkedMapOf("trending" to tr("رائج 5د","Trending 5m"),"new" to tr("جديدة","New"),"near" to tr("قرب الانتقال","Near completion"),"completed" to tr("انتقلت","Completed"),
+    val labels=linkedMapOf("trending" to tr("رائج 5د","Trending 5m"),"trending24" to tr("رائج 24س","Trending 24h"),"new" to tr("جديدة","New"),"near" to tr("قرب الانتقال","Near completion"),"completed" to tr("انتقلت","Completed"),
         "info" to tr("معلومات","Info"),"security" to tr("الأمان","Security"),"pool" to tr("السيولة","Pool"),"candles" to tr("شموع 1د","1m candles"),"holders" to tr("الملاك","Holders"),"traders" to tr("المتداولون","Traders"))
     fun request(action:String?){
         if(busy||!state.connected)return
         busy=true;error=""
         val token=state.token
-        val address=if(action in listOf("trending","new","near","completed"))"" else mint.trim()
+        val address=if(action in listOf("trending","trending24","new","near","completed"))"" else mint.trim()
         if(action!=null)data=null
         scope.launch{
             try{
@@ -76,13 +76,13 @@ internal fun GmgnPanel(state:NexusChatState,arabic:Boolean,openAi:(String)->Bool
         if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
         if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
         Text(tr("اكتشاف Pump.fun / PumpSwap","Pump.fun / PumpSwap discovery"),style=MaterialTheme.typography.titleMedium)
-        labels.entries.take(4).chunked(2).forEach{line->
+        labels.entries.take(5).chunked(2).forEach{line->
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
                 line.forEach{(key,title)->FilledTonalButton(onClick={pending=key},enabled=state.connected&&!busy&&info?.optBoolean("enabled")==true,modifier=Modifier.weight(1f)){Text(title)}}
             }
         }
         OutlinedTextField(mint,{mint=it.trim().take(44)},singleLine=true,label={Text(tr("عقد Solana","Solana mint"))},modifier=Modifier.fillMaxWidth(),enabled=!busy)
-        labels.entries.drop(4).chunked(2).forEach{line->
+        labels.entries.drop(5).chunked(2).forEach{line->
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
                 line.forEach{(key,title)->OutlinedButton(onClick={pending=key},enabled=state.connected&&!busy&&info?.optBoolean("enabled")==true&&validSolanaMint(mint),modifier=Modifier.weight(1f)){Text(title)}}
             }
@@ -107,14 +107,14 @@ internal fun GmgnPanel(state:NexusChatState,arabic:Boolean,openAi:(String)->Bool
                     Text(row.optString("symbol").ifBlank{address.take(8)+"…"},style=MaterialTheme.typography.titleMedium)
                     TechnicalText(address)
                     if(row.has("platform"))Text(row.optString("platform"),style=MaterialTheme.typography.labelSmall)
-                    for(k in listOf("price","liquidity","market_cap","volume","price_change_percent","amount_percentage","profit","unrealized_profit","buy_volume_cur","sell_volume_cur")){
-                        if(row.has(k))TechnicalText(k+": "+if(row.isNull(k))"—" else row.optString(k))
+                    for(k in listOf("price","liquidity","market_cap","volume_5m","volume_1h","volume_24h","price_change_percent","amount_percentage","profit","unrealized_profit","buy_volume_cur","sell_volume_cur")){
+                        if(row.has(k))TechnicalText((if(k.startsWith("volume_"))"VOL "+k.substringAfter("_")+" USD" else k)+": "+if(row.isNull(k))"—" else if(k.startsWith("volume_"))marketNumber(row.optDouble(k).takeIf{it.isFinite()}) else row.optString(k))
                     }
-                    if(validSolanaMint(address)&&r.optString("action") in listOf("trending","new","near","completed"))TextButton(onClick={mint=address}){Text(tr("اختيار العقد للتحليل","Select mint"))}
+                    if(validSolanaMint(address)&&r.optString("action") in listOf("trending","trending24","new","near","completed"))TextButton(onClick={mint=address}){Text(tr("اختيار العقد للتحليل","Select mint"))}
                 }
             }
             r.optJSONObject("metrics")?.let{m->
-                val names=mapOf("rug_ratio" to tr("مؤشر مخاطر Rug (0–1)","Rug risk (0–1)"),"top_10_holder_rate" to tr("حصة أكبر 10 ملاك (نسبة)","Top 10 holder fraction"),"renounced_mint" to tr("التخلي عن صلاحية السك","Mint authority renounced"),"renounced_freeze_account" to tr("التخلي عن صلاحية التجميد","Freeze authority renounced"),"is_honeypot" to "Honeypot","is_wash_trading" to "Wash trading")
+                val names=mapOf("volume_24h" to tr("حجم التداول 24 ساعة (USD)","24h volume (USD)"),"volume_1h" to tr("حجم التداول ساعة (USD)","1h volume (USD)"),"rug_ratio" to tr("مؤشر مخاطر Rug (0–1)","Rug risk (0–1)"),"top_10_holder_rate" to tr("حصة أكبر 10 ملاك (نسبة)","Top 10 holder fraction"),"renounced_mint" to tr("التخلي عن صلاحية السك","Mint authority renounced"),"renounced_freeze_account" to tr("التخلي عن صلاحية التجميد","Freeze authority renounced"),"is_honeypot" to "Honeypot","is_wash_trading" to "Wash trading")
                 for(k in m.keys()){Text(names[k]?:k,style=MaterialTheme.typography.labelSmall);TechnicalText(if(m.isNull(k))"—" else m.optString(k))}
                 Text(tr("القيم الغائبة غير معروفة. لا يثبت هذا الفحص سلامة العقد أو إمكانية البيع.","Unknown values are not zero. This does not establish safety or sellability."),style=MaterialTheme.typography.bodySmall)
             }
