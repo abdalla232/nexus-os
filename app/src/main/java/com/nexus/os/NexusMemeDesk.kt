@@ -146,8 +146,13 @@ private fun pct(v:Double?)=if(v==null)"—" else marketNumber(v)+"%"
                 }
                 s.pools.firstOrNull{it.address==pair}?.let{p->
                     Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
-                        Text(p.symbol.ifBlank{shortMint(p.mint)},style=MaterialTheme.typography.headlineSmall)
-                        ConversationText(p.name)
+                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+                            TokenLogo(p.logo,"DEX",p.symbol,54.dp)
+                            Column(Modifier.weight(1f)){
+                                Text(p.symbol.ifBlank{shortMint(p.mint)},style=MaterialTheme.typography.headlineSmall)
+                                ConversationText(p.name)
+                            }
+                        }
                         Text(p.dex+" / "+p.quote,style=MaterialTheme.typography.labelMedium)
                         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                             TechnicalText(shortMint(p.mint),modifier=Modifier.weight(1f))

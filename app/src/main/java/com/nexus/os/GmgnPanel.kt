@@ -203,19 +203,19 @@ private fun mintShort(s:String)=if(s.length>14)s.take(6)+"…"+s.takeLast(4) els
                 SnapshotStamp(m,arabic)
                 val a=m.optJSONArray("rows")
                 val rows=if(a==null)emptyList() else List(a.length().coerceAtMost(15)){a.getJSONObject(it)}
-                val filtered=rows.filter{it.optString("symbol").contains(search,true)||it.optString("address").contains(search,true)}
+                val filtered=rows.filter{it.optString("symbol").contains(search,true)||it.optString("name").contains(search,true)||it.optString("address").contains(search,true)}
                 val ordered=if(sort=="provider")filtered else filtered.sortedByDescending{it.metric(sort)?:Double.NEGATIVE_INFINITY}
                 if(ordered.isEmpty())Text(tr("لا نتائج مطابقة","No matching results"),style=MaterialTheme.typography.bodyMedium)
-                ordered.forEach{row->
+                ordered.forEach{row->key(row.optString("address")){
                     Card(Modifier.fillMaxWidth().clickable(enabled=!busy){select(row)},shape=RoundedCornerShape(12.dp)){
                         Column(Modifier.padding(horizontal=10.dp,vertical=8.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
                             Row(verticalAlignment=Alignment.CenterVertically){
-                                Surface(shape=RoundedCornerShape(11.dp),color=MaterialTheme.colorScheme.primaryContainer,modifier=Modifier.size(38.dp)){
-                                    Box(contentAlignment=Alignment.Center){Text(row.optString("symbol").take(2).uppercase().ifBlank{"?"},style=MaterialTheme.typography.titleSmall,maxLines=1)}
-                                }
+                                TokenLogo(row.optString("logo"),"GMGN",row.optString("symbol"),46.dp)
                                 Spacer(Modifier.width(8.dp))
                                 Column(Modifier.weight(1f)){
                                     Text(row.optString("symbol").ifBlank{mintShort(row.optString("address"))},fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)
+                                    val name=row.optString("name")
+                                    if(name.isNotBlank()&&!name.equals(row.optString("symbol"),true))Text(name,style=MaterialTheme.typography.bodySmall,maxLines=1,overflow=TextOverflow.Ellipsis)
                                     Text(row.optString("platform")+" · "+mintShort(row.optString("address")),style=MaterialTheme.typography.labelSmall,maxLines=1,overflow=TextOverflow.Ellipsis)
                                 }
                                 Column(horizontalAlignment=Alignment.End){
@@ -231,11 +231,11 @@ private fun mintShort(s:String)=if(s.length>14)s.take(6)+"…"+s.takeLast(4) els
                             Row(Modifier.fillMaxWidth()){
                                 MarketStat("VOL 5m",compactUsd(row.metric("volume_5m")),Modifier.weight(1f))
                                 MarketStat("VOL 1h",compactUsd(row.metric("volume_1h")),Modifier.weight(1f))
-                                TextButton(onClick={select(row)},enabled=!busy,modifier=Modifier.weight(1f).heightIn(min=48.dp)){Text(tr("فتح","Open"))}
+                                Box(Modifier.weight(1f).align(Alignment.CenterVertically),contentAlignment=Alignment.CenterEnd){Icon(Icons.Outlined.ChevronRight,tr("فتح التفاصيل","Open details"),tint=MaterialTheme.colorScheme.onSurfaceVariant)}
                             }
                         }
                     }
-                }
+                }}
             }?:Card(Modifier.fillMaxWidth()){Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                 Text(tr("اكتشف سوق Pump.fun وPumpSwap","Discover Pump.fun and PumpSwap"))
                 Button(onClick={request(route)},enabled=enabled,modifier=Modifier.fillMaxWidth()){Text(tr("جلب العملات","Fetch tokens"))}
@@ -245,7 +245,15 @@ private fun mintShort(s:String)=if(s.length>14)s.take(6)+"…"+s.takeLast(4) els
         1->{
             Card(Modifier.fillMaxWidth()){Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
                 Row(verticalAlignment=Alignment.CenterVertically){
-                    Text(selected?.optString("symbol")?.ifBlank{"Solana"}?:tr("تحليل عملة","Token analysis"),style=MaterialTheme.typography.headlineSmall,modifier=Modifier.weight(1f))
+                    val meta=result?.takeIf{it.optString("action")=="info"&&it.optString("address")==mint&&it.optBoolean("identity_verified")}?.optJSONObject("token")?:selected
+                    val symbol=meta?.optString("symbol").orEmpty()
+                    TokenLogo(meta?.optString("logo"),"GMGN",symbol,54.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)){
+                        Text(symbol.ifBlank{tr("تحليل عملة","Token analysis")},style=MaterialTheme.typography.headlineSmall,maxLines=1,overflow=TextOverflow.Ellipsis)
+                        val name=meta?.optString("name").orEmpty()
+                        if(name.isNotBlank()&&!name.equals(symbol,true))Text(name,style=MaterialTheme.typography.bodySmall,maxLines=1,overflow=TextOverflow.Ellipsis)
+                    }
                     IconButton(onClick={clipboard.setText(AnnotatedString(mint))},enabled=validSolanaMint(mint)){Icon(Icons.Outlined.ContentCopy,tr("نسخ العقد","Copy mint"))}
                 }
                 OutlinedTextField(mint,{mint=it.trim().take(44);selected=null;result=null},enabled=!busy,singleLine=true,modifier=Modifier.fillMaxWidth(),label={Text(tr("عنوان العقد","Mint address"))})

@@ -26,7 +26,7 @@ private fun safeLabel(value:String):String=value.filter{!it.isISOControl()&&Char
 internal data class MemePool(val mint:String,val address:String,val name:String,val symbol:String,val dex:String,
     val quote:String,val usd:Double?,val liquidity:Double?,val marketCap:Double?,val fdv:Double?,
     val volume5:Double?,val volume1h:Double?,val volume24h:Double?,val change5:Double?,val change1h:Double?,
-    val buys5:Long?,val sells5:Long?,val created:Long?)
+    val buys5:Long?,val sells5:Long?,val created:Long?,val logo:String?=null)
 internal data class MemeSnapshot(val mint:String,val retrieved:Long,val pools:List<MemePool>)
 
 internal fun parseMemePools(mint:String,raw:String,retrieved:Long):MemeSnapshot{
@@ -46,7 +46,7 @@ internal fun parseMemePools(mint:String,raw:String,retrieved:Long):MemeSnapshot{
             p.number("priceUsd",true)?.takeIf{it>0},p.optJSONObject("liquidity")?.number("usd",true),
             p.number("marketCap",true),p.number("fdv",true),v?.number("m5",true),v?.number("h1",true),v?.number("h24",true),
             change?.number("m5"),change?.number("h1"),t?.count("buys"),t?.count("sells"),
-            p.number("pairCreatedAt",true)?.takeIf{it<=retrieved.toDouble()&&it>=1&&it==kotlin.math.floor(it)}?.toLong() ))
+            p.number("pairCreatedAt",true)?.takeIf{it<=retrieved.toDouble()&&it>=1&&it==kotlin.math.floor(it)}?.toLong(),safeTokenLogo(p.optJSONObject("info")?.optString("imageUrl"),"DEX") ))
     }
     val unique=rows.distinctBy{it.address}.sortedWith(compareByDescending<MemePool>{it.liquidity?:-1.0}.thenBy{it.address}).take(8)
     return MemeSnapshot(mint,retrieved,unique)

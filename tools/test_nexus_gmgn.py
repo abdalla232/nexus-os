@@ -1,6 +1,6 @@
 import unittest,threading
 from unittest.mock import Mock
-from nexus_gmgn import valid_mint,command,project,Engine,ReadFailure,classify_failure
+from nexus_gmgn import valid_mint,command,project,Engine,ReadFailure,classify_failure,token_logo
 MINT="So11111111111111111111111111111111111111112"
 
 class GmgnTests(unittest.TestCase):
@@ -13,6 +13,23 @@ class GmgnTests(unittest.TestCase):
     def test_filter(self):
         rows=[{"address":MINT,"launchpad_platform":"Pump.fun","price":"1"},{"address":MINT,"launchpad_platform":"other"}]
         self.assertEqual(len(project("trending",{"code":0,"data":{"rank":rows}})["rows"]),1)
+    def test_token_logo_allowlist(self):
+        good="https://gmgn.ai/external-res/abc_123_v2.webp"
+        self.assertEqual(token_logo(good),good)
+        for bad in (None,42,"http://gmgn.ai/external-res/a.png",
+                    "https://gmgn.ai.evil.test/external-res/a.png",
+                    "https://gmgn.ai@evil.test/external-res/a.png",
+                    "https://gmgn.ai:443/external-res/a.png",
+                    "https://gmgn.ai/external-res/../a.png",
+                    "https://gmgn.ai/external-res/a.svg",
+                    "https://gmgn.ai/external-res/a.png?key=secret"):
+            self.assertIsNone(token_logo(bad))
+        row={"address":MINT,"launchpad_platform":"Pump.fun","logo":good,"name":"Sample","symbol":"S"}
+        projected=project("trending",{"rank":[row]})["rows"][0]
+        self.assertEqual(projected["logo"],good)
+        self.assertEqual(projected["name"],"Sample")
+        self.assertEqual(project("info",{"address":MINT,"logo":good},address=MINT)["token"]["logo"],good)
+        self.assertIsNone(project("info",{"logo":good},address=MINT)["token"])
     def test_volume_windows(self):
         row={"address":MINT,"launchpad_platform":"Pump.fun","volume":"123"}
         raw={"rank":[row]}

@@ -1,6 +1,7 @@
 """Fixed read-only GMGN CLI adapter; local quota, not account-wide coordination."""
 import json, math, os, re, shutil, signal, subprocess, tempfile, time, threading
 from collections import OrderedDict
+from urllib.parse import urlsplit
 
 ALPHABET="123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 WEIGHT={"trending":1,"trending24":1,"new":3,"near":3,"completed":3,"info":1,"security":1,"pool":1,"candles":2,"holders":5,"traders":5}
@@ -38,6 +39,15 @@ def number(v,nonnegative=False):
 
 def label(v):
     return "".join(c for c in v if c.isprintable())[:48] if isinstance(v,str) else ""
+
+def token_logo(value):
+    # Only public GMGN-hosted raster image paths. Never forward arbitrary token URLs.
+    if not isinstance(value,str) or len(value)>512:return None
+    try:u=urlsplit(value)
+    except ValueError:return None
+    if u.scheme!="https" or u.netloc!="gmgn.ai" or u.query or u.fragment:return None
+    if not re.fullmatch(r"/external-res/[A-Za-z0-9_-]{1,200}\.(?:png|jpe?g|webp)",u.path,re.I):return None
+    return value
 
 def fields(d,keys):
     return {k:number(d.get(k)) for k in keys}
@@ -103,7 +113,7 @@ def project(action,raw,address="",now=None,frame="1m"):
             if action=="trending" and metrics["volume_5m"] is None:metrics["volume_5m"]=number(row.get("volume"),True)
             if action=="trending24" and metrics["volume_24h"] is None:metrics["volume_24h"]=number(row.get("volume"),True)
             if metrics["price_change_percent"] is None and action=="trending":metrics["price_change_percent"]=number(row.get("price_change_percent5m"))
-            out.append({"address":mint,"symbol":label(row.get("symbol")),"platform":platform,**metrics})
+            out.append({"address":mint,"symbol":label(row.get("symbol")),"name":label(row.get("name")),"logo":token_logo(row.get("logo")),"platform":platform,**metrics})
         return {"rows":out[:15],"schema_note":"Exact returned platform match; unverified rows omitted"}
     if action=="candles":
         if not isinstance(frame,str) or frame not in FRAMES:raise ValueError("Unsupported timeframe")
@@ -157,7 +167,7 @@ def project(action,raw,address="",now=None,frame="1m"):
         p=data.get("price") if isinstance(data.get("price"),dict) else {}
         stat=data.get("stat") if isinstance(data.get("stat"),dict) else {}
         tags=data.get("wallet_tags_stat") if isinstance(data.get("wallet_tags_stat"),dict) else {}
-        return {"identity_verified":data.get("address")==address,"metrics":{"symbol":label(data.get("symbol")),**fields(data,("liquidity","holder_count","circulating_supply")),
+        return {"identity_verified":data.get("address")==address,"token":{"name":label(data.get("name")),"symbol":label(data.get("symbol")),"logo":token_logo(data.get("logo"))} if data.get("address")==address else None,"metrics":{"symbol":label(data.get("symbol")),**fields(data,("liquidity","holder_count","circulating_supply")),
             "volume_24h":number(p.get("volume_24h"),True),"volume_1h":number(p.get("volume_1h"),True),**fields(p,("price","volume_5m","buy_volume_5m","sell_volume_5m","buys_5m","sells_5m","price_change_percent_5m")),
             **fields(stat,("top_10_holder_rate",)),**fields(tags,("smart_wallets","renowned_wallets"))}}
     return {"metrics":fields(data,("liquidity","base_reserve","quote_reserve","base_reserve_value","quote_reserve_value"))}
