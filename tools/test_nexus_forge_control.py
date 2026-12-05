@@ -15,6 +15,12 @@ class ForgeControlTests(unittest.TestCase):
         self.assertEqual(self.control.create(self.data)[0],200)
         self.assertEqual(self.control.create(self.data)[0],409)
         self.prepare.assert_called_once()
+    def test_explicit_title(self):
+        self.assertEqual(self.control.create({**self.data,"title":"Recovery notes"})[0],200)
+        self.assertEqual(self.prepare.call_args.kwargs["title"],"Recovery notes")
+    def test_invalid_title(self):
+        for value in ("", "a"*81, "a\nb", 3):
+            with self.assertRaises(ValueError):validate({**self.data,"title":value})
     def test_pause(self):
         self.guard.authorize_forge_prepare.return_value=False
         self.assertEqual(self.control.create(self.data)[0],409)

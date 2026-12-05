@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import time
 import uuid
+import unicodedata
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -71,7 +72,15 @@ def load(directory):
         raise ValueError("Invalid task")
     return d
 
-def prepare(task, scope, root=ROOT, base=BASE):
+def validate_title(value):
+    if not isinstance(value,str) or not 1<=len(value.strip())<=80 or len(value)>80:
+        raise ValueError("Invalid task title")
+    if any(unicodedata.category(c).startswith("C") or c in ("\u2028","\u2029") for c in value):
+        raise ValueError("Invalid title characters")
+    return value.strip()
+
+def prepare(task, scope, root=ROOT, base=BASE, title=None):
+    if title is not None:title=validate_title(title)
     if not isinstance(task,str) or not 0<len(task.strip())<=500 or scope not in SCOPES:
         raise ValueError("Invalid task or scope")
     root=Path(root).resolve()
@@ -90,6 +99,7 @@ def prepare(task, scope, root=ROOT, base=BASE):
     checkout=directory/"checkout"
     data={"id":cid,"base":commit,"scope":scope,"task":task.strip(),
           "created":int(time.time()),"status":"PREPARING","changed":[]}
+    if title is not None:data["title"]=title
     save(directory,data)
     try:
         # No shared objects/worktree, remote access, checkout hooks or automatic push.

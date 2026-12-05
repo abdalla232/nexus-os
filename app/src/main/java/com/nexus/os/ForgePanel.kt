@@ -2,6 +2,16 @@ package com.nexus.os
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -34,7 +44,7 @@ private suspend fun forgeInventory(token:String):JSONObject=withContext(Dispatch
         }
     }finally{c.disconnect()}
 }
-private suspend fun forgePrepare(token:String,request:String,task:String,scope:String):JSONObject=withContext(Dispatchers.IO){
+private suspend fun forgePrepare(token:String,request:String,task:String,scope:String,title:String):JSONObject=withContext(Dispatchers.IO){
     val c=URL("http://127.0.0.1:18765/forge/prepare").openConnection(Proxy.NO_PROXY) as HttpURLConnection
     try{
         c.instanceFollowRedirects=false;c.useCaches=false;c.connectTimeout=3000;c.readTimeout=240000
@@ -42,7 +52,7 @@ private suspend fun forgePrepare(token:String,request:String,task:String,scope:S
         c.setRequestProperty("Authorization","Bearer "+token)
         c.setRequestProperty("Content-Type","application/json")
         val bytes=JSONObject().put("request",request).put("task",task).put("scope",scope)
-            .put("approved",true).toString().toByteArray(Charsets.UTF_8)
+            .put("title",title).put("approved",true).toString().toByteArray(Charsets.UTF_8)
         c.setFixedLengthStreamingMode(bytes.size)
         c.outputStream.use{it.write(bytes)}
         val code=c.responseCode
@@ -62,19 +72,48 @@ private suspend fun forgePrepare(token:String,request:String,task:String,scope:S
         body
     }finally{c.disconnect()}
 }
+private fun forgeStatus(status:String,arabic:Boolean):String {
+    val labels=when(status){
+        "PREPARED"->"جاهزة للتخطيط" to "Ready to plan"
+        "PREPARING"->"قيد التجهيز" to "Preparing"
+        "NO_CHANGES"->"لا تغييرات" to "No changes"
+        "REVIEW_REQUIRED"->"تحتاج مراجعة" to "Review required"
+        "PLAN_READY"->"الخطة جاهزة" to "Plan ready"
+        "DOCUMENT_APPLIED"->"المسودة محفوظة" to "Draft saved"
+        "CODE_APPLIED_UNTESTED"->"التعديل مطبّق" to "Edit applied"
+        "KOTLIN_TESTED"->"نجح الاختبار 23/23" to "Tests passed 23/23"
+        "APK_BUILT_SIGNATURE_VERIFIED"->"البناء والتوقيع ناجحان" to "APK verified"
+        "APK_BUILT_VERIFICATION_PENDING"->"بانتظار التحقق" to "Verification pending"
+        "APK_SNAPSHOT_VERIFIED"->"نسخة APK محفوظة" to "APK saved"
+        "BUILDING"->"قيد البناء" to "Building"
+        "SNAPSHOT_IN_PROGRESS"->"قيد الحفظ" to "Saving"
+        "OUT_OF_SCOPE"->"خارج النطاق" to "Out of scope"
+        "PREPARE_FAILED"->"فشل التجهيز" to "Preparation failed"
+        "COMPILE_FAILED"->"فشل التجميع" to "Compilation failed"
+        "CONTRACT_FAILED"->"فشل الاختبار" to "Contract failed"
+        "BUILD_OR_VERIFICATION_FAILED"->"فشل البناء أو التحقق" to "Build or verification failed"
+        "SNAPSHOT_FAILED"->"فشل الحفظ" to "Snapshot failed"
+        "EVIDENCE_MISMATCH"->"أدلة غير متطابقة" to "Evidence mismatch"
+        else->"غير مسجّل" to "Not recorded"
+    }
+    return if(arabic)labels.first else labels.second
+}
+private val goodStages=setOf("PLAN_READY","DOCUMENT_APPLIED","CODE_APPLIED_UNTESTED","KOTLIN_TESTED","APK_BUILT_SIGNATURE_VERIFIED","APK_SNAPSHOT_VERIFIED")
+private val badStages=setOf("OUT_OF_SCOPE","PREPARE_FAILED","COMPILE_FAILED","CONTRACT_FAILED","BUILD_OR_VERIFICATION_FAILED","SNAPSHOT_FAILED","EVIDENCE_MISMATCH")
 @Composable
 private fun ForgeStage(label:String,status:String,arabic:Boolean){
-    val color=when(status){
-        "KOTLIN_TESTED","APK_BUILT_SIGNATURE_VERIFIED","APK_SNAPSHOT_VERIFIED","PLAN_READY","DOCUMENT_APPLIED"->MaterialTheme.colorScheme.primary
-        "OUT_OF_SCOPE","PREPARE_FAILED","COMPILE_FAILED","CONTRACT_FAILED","BUILD_OR_VERIFICATION_FAILED","SNAPSHOT_FAILED","EVIDENCE_MISMATCH"->MaterialTheme.colorScheme.error
-        else->MaterialTheme.colorScheme.onSurfaceVariant
-    }
-    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+    val color=when(status){in goodStages->MaterialTheme.colorScheme.primary;in badStages->MaterialTheme.colorScheme.error;else->MaterialTheme.colorScheme.onSurfaceVariant}
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){
+        Icon(when(status){in goodStages->Icons.Outlined.CheckCircle;in badStages->Icons.Outlined.ErrorOutline;else->Icons.Outlined.Schedule},null,tint=color,modifier=Modifier.size(18.dp))
         Text(label,Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium)
-        if(status=="NOT_RECORDED")Text(if(arabic)"غير مسجّل" else "Not recorded",color=color,style=MaterialTheme.typography.labelSmall)
-        else Surface(Modifier.weight(1.4f),shape=MaterialTheme.shapes.small,color=color.copy(alpha=.10f)){Text(status,Modifier.padding(6.dp),color=color,style=MaterialTheme.typography.labelSmall.copy(textDirection=androidx.compose.ui.text.style.TextDirection.Ltr))}
+        Surface(shape=MaterialTheme.shapes.small,color=color.copy(alpha=.10f)){
+            Text(forgeStatus(status,arabic),Modifier.padding(horizontal=8.dp,vertical=5.dp),color=color,style=MaterialTheme.typography.labelSmall)
+        }
     }
 }
+private fun taskTitle(row:JSONObject,arabic:Boolean):String =
+    if(row.isNull("title")||row.optString("title").isBlank())if(arabic)"مهمة تطوير بدون عنوان" else "Untitled development task"
+    else row.optString("title").take(160)
 @Composable
 internal fun ForgePanel(state:NexusChatState,arabic:Boolean,open:(String)->Unit){
     fun tr(ar:String,en:String)=if(arabic)ar else en
@@ -86,6 +125,9 @@ internal fun ForgePanel(state:NexusChatState,arabic:Boolean,open:(String)->Unit)
     var create by remember{mutableStateOf(false)}
     var approve by remember{mutableStateOf(false)}
     var task by remember{mutableStateOf("")}
+    var taskName by remember{mutableStateOf("")}
+    var showTechnical by remember{mutableStateOf(false)}
+    var history by remember{mutableStateOf(false)}
     var kind by remember{mutableStateOf("docs")}
     var sending by remember{mutableStateOf(false)}
     var notice by remember{mutableStateOf("")}
@@ -93,6 +135,7 @@ internal fun ForgePanel(state:NexusChatState,arabic:Boolean,open:(String)->Unit)
     if(create)AlertDialog(onDismissRequest={create=false},
         title={Text(tr("مهمة تطوير جديدة","New development task"))},
         text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+            OutlinedTextField(taskName,{taskName=it.filter{c->!c.isISOControl()}.take(80)},modifier=Modifier.fillMaxWidth(),singleLine=true,label={Text(tr("اسم المهمة","Task name"))})
             OutlinedTextField(task,{task=it.take(500)},modifier=Modifier.fillMaxWidth(),
                 label={Text(tr("وصف المهمة","Task description"))},minLines=2,maxLines=4)
             Text(tr("النطاق المسموح","Allowed scope"))
@@ -100,23 +143,23 @@ internal fun ForgePanel(state:NexusChatState,arabic:Boolean,open:(String)->Unit)
             Row{RadioButton(kind=="chat-ui",{kind="chat-ui"});Text(tr("تنسيق المحادثة","Chat presentation"),Modifier.padding(top=12.dp))}
             Text(tr("لا تُدخل رموزاً سرية. ينشئ نسخة Git محلية فقط.","Do not enter secrets. Creates a local Git candidate only."),style=MaterialTheme.typography.bodySmall)
         }},
-        confirmButton={TextButton(enabled=task.isNotBlank(),onClick={create=false;approve=true}){Text(tr("مراجعة الطلب","Review request"))}},
+        confirmButton={TextButton(enabled=task.isNotBlank()&&taskName.isNotBlank(),onClick={create=false;approve=true}){Text(tr("مراجعة الطلب","Review request"))}},
         dismissButton={TextButton(onClick={create=false}){Text(tr("إلغاء","Cancel"))}})
     if(approve)AlertDialog(onDismissRequest={approve=false},
         title={Text(tr("الموافقة على إنشاء المرشح؟","Approve candidate preparation?"))},
         text={Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
-            Text(task);TechnicalText(kind)
+            Text(taskName,style=MaterialTheme.typography.titleMedium);Text(task);TechnicalText(kind)
             Text(tr("ينسخ مستودع Nexus المحلي فقط. لا تشغيل Codex أو تعديل الكود أو بناء APK.","Copies only the local Nexus repository. No Codex, code edits or APK build."))
         }},
         confirmButton={TextButton(enabled=state.connected&&!state.busy&&!state.agentBusy&&!sending,onClick={
             approve=false;sending=true;notice="";createError=""
-            val token=state.token;val request=UUID.randomUUID().toString();val text=task.trim();val selectedScope=kind
+            val token=state.token;val request=UUID.randomUUID().toString();val text=task.trim();val selectedScope=kind;val name=taskName.trim()
             scope.launch{
                 try{
-                    val response=forgePrepare(token,request,text,selectedScope)
+                    val response=forgePrepare(token,request,text,selectedScope,name)
                     selected=response.getString("id")
-                    notice=tr("تم إنشاء المرشح: ","Candidate prepared: ")+selected
-                    task="";refresh++
+                    notice=tr("تم إنشاء المهمة: ","Task created: ")+name
+                    task="";taskName="";refresh++
                 }catch(e:CancellationException){throw e}
                 catch(e:Exception){createError=(e.message?:"Forge unavailable")+" · "+tr("حدّث السجل قبل إعادة الطلب.","Refresh before retrying.")}
                 finally{sending=false}
@@ -133,13 +176,16 @@ internal fun ForgePanel(state:NexusChatState,arabic:Boolean,open:(String)->Unit)
     Card(Modifier.fillMaxWidth()){
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
             Text("Nexus Forge",style=MaterialTheme.typography.headlineSmall)
-            Text(tr("مركز التطوير · V0.15.4","Development dashboard · V0.15.4"))
-            Text(tr("يعرض الأدلة المسجّلة ويتيح إنشاء مرشح بعد الموافقة. التخطيط والتعديل والاختبار المحدود بعد الموافقة؛ البناء يدوي.",
-                "Displays recorded evidence and permits approved candidate preparation. Approved planning, scoped edits and tests; build remains manual."),style=MaterialTheme.typography.bodySmall)
+            Text(tr("مركز التطوير · V0.15.4.1","Development dashboard · V0.15.4.1"))
+            Text(tr("مهام التطوير · التخطيط · التعديل · الاختبار","Tasks · Plan · Edit · Test"),style=MaterialTheme.typography.bodySmall)
             if(!state.connected)Button(onClick={open("ai")}){Text(tr("ربط الوكيل","Pair agent"))}
-            else OutlinedButton(onClick={refresh++},modifier=Modifier.fillMaxWidth()){Text(tr("تحديث السجل","Refresh dashboard"))}
-            if(state.connected)Button(onClick={create=true},enabled=!sending&&!state.busy&&!state.agentBusy&&result!=null,modifier=Modifier.fillMaxWidth()){
-                Text(tr("مهمة تطوير جديدة","New development task"))
+            else Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){
+                Button(onClick={create=true},enabled=!sending&&!state.busy&&!state.agentBusy&&result!=null,modifier=Modifier.weight(1f).heightIn(min=48.dp)){
+                    Icon(Icons.Outlined.Add,null,modifier=Modifier.size(18.dp));Spacer(Modifier.width(6.dp));Text(tr("مهمة جديدة","New task"))
+                }
+                FilledTonalIconButton(onClick={refresh++},modifier=Modifier.size(48.dp),enabled=!sending){
+                    Icon(Icons.Outlined.Refresh,tr("تحديث السجل","Refresh dashboard"))
+                }
             }
             if(sending)LinearProgressIndicator(Modifier.fillMaxWidth())
             if(notice.isNotBlank())Text(notice,color=MaterialTheme.colorScheme.primary)
@@ -166,35 +212,62 @@ internal fun ForgePanel(state:NexusChatState,arabic:Boolean,open:(String)->Unit)
         val candidates=r.getJSONArray("candidates")
         val releases=r.getJSONArray("releases")
         val snapshots=r.getJSONArray("snapshots")
-        Text(tr("المرشحات","Candidates"),style=MaterialTheme.typography.titleLarge)
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+            FilterChip(selected=!history,onClick={history=false},label={Text(tr("المهام","Tasks"))})
+            FilterChip(selected=history,onClick={history=true},label={Text(tr("الإصدارات والاستعادة","Build & recovery"))})
+        }
+        if(!history){
+        Text(tr("مهام التطوير","Development tasks"),style=MaterialTheme.typography.titleLarge)
         if(candidates.length()==0)Text(tr("لا يوجد مرشح مسجّل","No recorded candidates"))
         for(i in 0 until candidates.length()){
             val row=candidates.getJSONObject(i);val id=row.getString("id")
             Card(Modifier.fillMaxWidth()){
                 Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-                    TechnicalText(id+" · "+row.getString("scope"),style=MaterialTheme.typography.titleSmall)
-                    ForgeStage(tr("المراجعة","Review"),row.getString("status"),arabic)
-                    OutlinedButton(onClick={selected=if(selected==id)null else id},modifier=Modifier.fillMaxWidth()){
-                        Text(if(selected==id)tr("إخفاء التفاصيل","Hide details") else tr("عرض مراحل التطوير","Show pipeline"))
+                    val mainStatus=when{
+                        row.getString("status") in badStages->row.getString("status")
+                        row.getString("test")!="NOT_RECORDED"->row.getString("test")
+                        row.getString("developer")!="NOT_RECORDED"->row.getString("developer")
+                        row.getString("plan")!="NOT_RECORDED"->row.getString("plan")
+                        else->row.getString("status")
+                    }
+                    Row(verticalAlignment=Alignment.CenterVertically){
+                        Column(Modifier.weight(1f)){
+                            ConversationText(taskTitle(row,arabic),style=MaterialTheme.typography.titleMedium)
+                            Text(if(row.getString("scope")=="docs")tr("وثائق التطوير","Documentation") else tr("واجهة المحادثة","Chat UI"),style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        IconButton(onClick={selected=if(selected==id)null else id;showTechnical=false},modifier=Modifier.size(48.dp)){
+                            Icon(if(selected==id)Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,tr("تفاصيل المهمة","Task details"))
+                        }
+                    }
+                    ForgeStage(tr("آخر حالة","Latest state"),mainStatus,arabic)
+                    if(selected!=id)FilledTonalButton(onClick={selected=id;showTechnical=false},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){
+                        Text(tr("فتح المهمة","Open task"))
                     }
                     if(selected==id){
-                        TechnicalText("Base: "+row.getString("base"))
+                        HorizontalDivider()
+                        ForgeStage(tr("المراجعة","Review"),row.getString("status"),arabic)
                         ForgeStage(tr("التخطيط","Planning"),row.getString("plan"),arabic)
                         ForgePlannerPanel(state,arabic,id,row.getString("status"),row.getString("plan")) { refresh++ }
                         if(row.getString("developer")=="NOT_RECORDED") ForgeDeveloperPanel(state,arabic,id,row.getString("scope"),row.getString("status"),row.getString("plan")) { refresh++ }
                         ForgeStage(tr("تطبيق الكود","Code applied"),row.getString("developer"),arabic)
                         ForgeStage(tr("الاختبار","Test"),row.getString("test"),arabic)
                         if(row.getString("developer")=="CODE_APPLIED_UNTESTED" && row.getString("status")=="REVIEW_REQUIRED") ForgeTesterPanel(state,arabic,id) { refresh++ }
-                        if(!row.isNull("test_ms"))TechnicalText("Test: "+row.getLong("test_ms")+" ms")
-                        if(!row.isNull("source_digest"))TechnicalText("Source SHA256: "+row.getString("source_digest")+"…")
+                        if(!row.isNull("test_ms"))Text(tr("مدة الاختبار: ","Test duration: ")+String.format(java.util.Locale.US,"%.1f s",row.getLong("test_ms")/1000.0),style=MaterialTheme.typography.labelMedium)
+                        TextButton(onClick={showTechnical=!showTechnical}){Text(if(showTechnical)tr("إخفاء المعلومات التقنية","Hide technical details") else tr("المعلومات التقنية","Technical details"))}
+                        if(showTechnical){
+                            TechnicalText("ID: "+id)
+                            TechnicalText("Base: "+row.getString("base"))
+                            if(!row.isNull("source_digest"))TechnicalText("Source SHA256: "+row.getString("source_digest")+"…")
+                        }
                         for(j in 0 until releases.length()){
                             val rel=releases.getJSONObject(j)
                             if(rel.getString("candidate")!=id)continue
                             HorizontalDivider()
-                            TechnicalText(rel.getString("id"))
+                            Text(tr("سجل البناء","Build record"),style=MaterialTheme.typography.titleSmall)
+                            if(showTechnical)TechnicalText(rel.getString("id"))
                             ForgeStage(tr("البناء","Build"),rel.getString("status"),arabic)
                             if(!rel.isNull("build_ms"))TechnicalText("Build: "+rel.getLong("build_ms")+" ms")
-                            if(!rel.isNull("apk_digest"))TechnicalText("APK SHA256: "+rel.getString("apk_digest")+"…")
+                            if(showTechnical&&!rel.isNull("apk_digest"))TechnicalText("APK SHA256: "+rel.getString("apk_digest")+"…")
                             for(k in 0 until snapshots.length()){
                                 val snap=snapshots.getJSONObject(k)
                                 if(snap.getString("release")!=rel.getString("id"))continue
@@ -206,11 +279,16 @@ internal fun ForgePanel(state:NexusChatState,arabic:Boolean,open:(String)->Unit)
                 }
             }
         }
+        } else {
+        fun relatedTitle(cid:String):String {
+            for(j in 0 until candidates.length()){val item=candidates.getJSONObject(j);if(item.getString("id")==cid)return taskTitle(item,arabic)}
+            return tr("مهمة من سجل سابق","Earlier development task")
+        }
         Text(tr("سجل الإصدارات","Release history"),style=MaterialTheme.typography.titleLarge)
         for(i in 0 until releases.length()){
             val row=releases.getJSONObject(i)
             Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
-                TechnicalText(row.getString("id"));ForgeStage(tr("البناء","Build"),row.getString("status"),arabic)
+                ConversationText(relatedTitle(row.getString("candidate")),style=MaterialTheme.typography.titleMedium);ForgeStage(tr("البناء","Build"),row.getString("status"),arabic)
                 if(!row.isNull("build_ms"))TechnicalText("Build: "+row.getLong("build_ms")+" ms")
             }}
         }
@@ -218,8 +296,9 @@ internal fun ForgePanel(state:NexusChatState,arabic:Boolean,open:(String)->Unit)
         for(i in 0 until snapshots.length()){
             val row=snapshots.getJSONObject(i)
             Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
-                TechnicalText(row.getString("id"));ForgeStage(tr("حفظ APK","APK snapshot"),row.getString("status"),arabic)
+                ConversationText(relatedTitle(row.getString("release").take(12)),style=MaterialTheme.typography.titleMedium);ForgeStage(tr("حفظ APK","APK snapshot"),row.getString("status"),arabic)
             }}
         }
+    }
     }
 }

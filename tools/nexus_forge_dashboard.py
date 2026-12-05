@@ -4,6 +4,7 @@ import json
 import os
 import re
 import stat
+import unicodedata
 from pathlib import Path
 
 BUILDER=Path.home()/"nexus-builder"
@@ -58,6 +59,17 @@ def read_rows(root,pattern,project):
     rows.sort(key=lambda x:(x.get("created") or 0,x["id"]),reverse=True)
     return rows[:12],len(entries)>200 or len(rows)>12,invalid
 
+def display_title(d):
+    # Local authenticated owner dashboard only. Never return the entire long task,
+    # arbitrary manifest fields, or control/bidi override characters.
+    title=d.get("title")
+    value=title if isinstance(title,str) and title.strip() else d.get("task")
+    if not isinstance(value,str):return None
+    first=next((line for line in value.splitlines() if line.strip()),"")
+    clean="".join(c for c in first if not unicodedata.category(c).startswith("C"))
+    clean=" ".join(clean.split())
+    return (clean[:79]+"…" if len(clean)>80 else clean) or None
+
 def candidate(cid,d):
     if d.get("id")!=cid or not matches(d.get("base"),SHA) or one(d.get("scope"),{"docs","chat-ui"})=="NOT_RECORDED":
         raise ValueError("Candidate identity mismatch")
@@ -68,7 +80,7 @@ def candidate(cid,d):
         or (not isinstance(d.get("test_log"),str) or d["test_log"].strip()!="KOTLIN_CONTRACT_PASS 23")
         or d.get("status")!="REVIEW_REQUIRED"):
         test="EVIDENCE_MISMATCH"
-    return {"id":cid,"scope":d["scope"],"base":d["base"][:12],"status":one(d.get("status"),CANDIDATE),
+    return {"id":cid,"title":display_title(d),"scope":d["scope"],"base":d["base"][:12],"status":one(d.get("status"),CANDIDATE),
             "plan":one(d.get("plan_status"),PLAN),"developer":one(d.get("developer_status"),DEVELOPER),
             "test":test,"test_ms":integer(d.get("test_duration_ms")),"source_digest":short_digest(source),
             "created":integer(d.get("created"))}

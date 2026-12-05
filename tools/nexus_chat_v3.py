@@ -489,7 +489,7 @@ def main():
         JOBS.attach_ledger(directory)
         GUARDIAN.attach(directory)
         server.timeout = 1
-        print("NEXUS V0.15.4 LAB BRIDGE: 127.0.0.1:18765", flush=True)
+        print("NEXUS V0.15.4.1 LAB BRIDGE: 127.0.0.1:18765", flush=True)
         print("Temporary pairing token:", base.TOKEN, flush=True)
         print("Trusted local test only. Ctrl+C to stop.", flush=True)
         try:

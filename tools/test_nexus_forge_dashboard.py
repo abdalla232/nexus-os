@@ -22,7 +22,7 @@ class DashboardTests(unittest.TestCase):
         self.put("forge-workspaces",CID,{"id":CID,"scope":"chat-ui","base":"a"*40,
             "status":"REVIEW_REQUIRED","source_sha256":D,"test_source_sha256":D,
             "test_status":"KOTLIN_TESTED","test_log":"KOTLIN_CONTRACT_PASS 23",
-            "task":"private task","token":"secret","test_duration_ms":15457})
+            "title":"Recovery notes","task":"private task","token":"secret","test_duration_ms":15457})
         self.put("release-candidates",RID,{"candidate":CID,"status":"APK_BUILT_SIGNATURE_VERIFIED",
             "package":"com.nexus.os.preview","apk_sha256":D,"signer_sha256":D,"source_sha256":D})
         self.put("recovery-snapshots",SID,{"release":RID,"status":"APK_SNAPSHOT_VERIFIED",
@@ -31,8 +31,17 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(result["candidates"][0]["test"],"KOTLIN_TESTED")
         self.assertEqual(result["releases"][0]["status"],"APK_BUILT_SIGNATURE_VERIFIED")
         self.assertTrue(result["snapshots"][0]["signer_match"])
+        self.assertEqual(result["candidates"][0]["title"],"Recovery notes")
         self.assertNotIn("secret",str(result));self.assertNotIn("private task",str(result))
         self.assertFalse(result["live_validation"])
+    def test_legacy_title(self):
+        self.put("forge-workspaces",CID,{"id":CID,"scope":"docs","base":"a"*40,
+            "task":"تحسين المحادثة\\u202e".replace("\\u202e","\u202e")+"\n"+"private second line"})
+        title=dashboard(self.root)["candidates"][0]["title"]
+        self.assertEqual(title,"تحسين المحادثة")
+    def test_title_bound(self):
+        self.put("forge-workspaces",CID,{"id":CID,"scope":"docs","base":"a"*40,"task":"x"*150})
+        self.assertEqual(len(dashboard(self.root)["candidates"][0]["title"]),80)
     def test_mismatched_evidence(self):
         self.put("forge-workspaces",CID,{"id":CID,"scope":"chat-ui","base":"a"*40,
             "status":"REVIEW_REQUIRED","source_sha256":D,"test_source_sha256":"e"*64,

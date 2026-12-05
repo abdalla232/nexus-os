@@ -3,13 +3,13 @@ import shutil
 import uuid
 import unicodedata
 from pathlib import Path
-from nexus_forge import ROOT, BASE, prepare
+from nexus_forge import ROOT, BASE, prepare, validate_title
 from nexus_supervisor import admission, memory
 
 SCOPES={"docs","chat-ui"}
 
 def validate(data):
-    if not isinstance(data,dict) or set(data)!={"request","task","scope","approved"} or data["approved"] is not True:
+    if not isinstance(data,dict) or set(data) not in ({"request","task","scope","approved"},{"request","task","scope","approved","title"}) or data["approved"] is not True:
         raise ValueError("Explicit approval required")
     req,task,scope=data["request"],data["task"],data["scope"]
     if not isinstance(req,str) or len(req)!=36 or str(uuid.UUID(req))!=req:
@@ -20,6 +20,7 @@ def validate(data):
         raise ValueError("Invalid task length")
     if any(unicodedata.category(c).startswith("C") and c not in ("\n","\t") for c in task):
         raise ValueError("Invalid control characters")
+    if "title" in data:validate_title(data["title"])
     return req,task.strip(),scope
 
 class ForgeControl:
@@ -45,7 +46,7 @@ class ForgeControl:
                 return 409,{"error":"guardian paused or unavailable"}
             self.requests[req]=True
             try:
-                result,_=self.prepare_fn(task,scope,self.root,self.base)
+                result,_=self.prepare_fn(task,scope,self.root,self.base,**({"title":validate_title(data["title"])} if "title" in data else {}))
                 self.guardian.record_forge_prepare(True,result["id"])
                 return 200,{"id":result["id"],"scope":result["scope"],"status":"PREPARED"}
             except Exception:

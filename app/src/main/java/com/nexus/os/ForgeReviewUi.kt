@@ -8,6 +8,9 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.graphics.Color
@@ -24,17 +27,17 @@ import androidx.compose.ui.window.DialogProperties
 
 @Composable
 internal fun ForgeReviewDialog(title:String,close:()->Unit,footer:@Composable ()->Unit={},content:@Composable ColumnScope.()->Unit){
-    Dialog(onDismissRequest=close,properties=DialogProperties(usePlatformDefaultWidth=false,decorFitsSystemWindows=false)){
-        Surface(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(8.dp),shape=MaterialTheme.shapes.extraLarge){
+    Dialog(onDismissRequest=close,properties=DialogProperties(usePlatformDefaultWidth=false,decorFitsSystemWindows=true)){
+        Surface(Modifier.fillMaxWidth(.96f).fillMaxHeight(.88f),shape=MaterialTheme.shapes.extraLarge){
             Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
-                Row(Modifier.fillMaxWidth()){
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                     Text(title,Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
-                    TextButton(onClick=close){Text("×")}
+                    IconButton(onClick=close,modifier=Modifier.size(48.dp)){Icon(Icons.Outlined.Close,"Close / إغلاق")}
                 }
                 HorizontalDivider()
                 Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp),content=content)
                 HorizontalDivider()
-                footer()
+                Box(Modifier.fillMaxWidth().padding(bottom=8.dp)){footer()}
             }
         }
     }
