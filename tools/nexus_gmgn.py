@@ -5,13 +5,15 @@ from collections import OrderedDict
 ALPHABET="123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 WEIGHT={"trending":1,"trending24":1,"new":3,"near":3,"completed":3,"info":1,"security":1,"pool":1,"candles":2,"holders":5,"traders":5}
 PLATFORMS={"Pump.fun","pool_pump_amm"}
+FRAMES={"30s":30,"1m":60,"5m":300,"15m":900,"1h":3600,"4h":14400,"1d":86400}
+CANDLE_COUNT=60
 def valid_mint(v):
     if not isinstance(v,str) or not 32<=len(v)<=44 or any(c not in ALPHABET for c in v):return False
     n=0
     for c in v:n=n*58+ALPHABET.index(c)
     return (n.bit_length()+7)//8+len(v)-len(v.lstrip("1"))==32
 
-def command(action,address="",now=None):
+def command(action,address="",now=None,frame="1m"):
     if action not in WEIGHT:raise ValueError("Unknown read route")
     if action in ("trending","trending24","new","near","completed"):
         if address!="":raise ValueError("Unexpected address")
@@ -20,8 +22,10 @@ def command(action,address="",now=None):
         return ["market","trenches","--chain","sol","--type",kind,"--launchpad-platform","Pump.fun","--limit","15","--raw"]
     if not valid_mint(address):raise ValueError("Invalid address")
     if action=="candles":
-        end=int(time.time() if now is None else now)//60*60
-        return ["market","kline","--chain","sol","--address",address,"--resolution","1m","--from",str(end-3600),"--to",str(end),"--raw"]
+        if not isinstance(frame,str) or frame not in FRAMES:raise ValueError("Unsupported timeframe")
+        step=FRAMES[frame]
+        end=int(time.time() if now is None else now)//step*step
+        return ["market","kline","--chain","sol","--address",address,"--resolution",frame,"--from",str(end-CANDLE_COUNT*step),"--to",str(end),"--raw"]
     args=["token",action,"--chain","sol","--address",address]
     if action in ("holders","traders"):args+=["--limit","10"]
     return args+["--raw"]
@@ -44,7 +48,7 @@ def unwrap(raw):
         return raw.get("data")
     return raw
 
-def project(action,raw,address="",now=None):
+def project(action,raw,address="",now=None,frame="1m"):
     data=unwrap(raw);now=int(time.time() if now is None else now)
     if action in ("trending","trending24","new","near","completed"):
         if action in ("trending","trending24"):rows=data.get("rank") if isinstance(data,dict) else data
@@ -71,22 +75,33 @@ def project(action,raw,address="",now=None):
             out.append({"address":mint,"symbol":label(row.get("symbol")),"platform":platform,**metrics})
         return {"rows":out[:15],"schema_note":"Exact returned platform match; unverified rows omitted"}
     if action=="candles":
+        if not isinstance(frame,str) or frame not in FRAMES:raise ValueError("Unsupported timeframe")
+        step=FRAMES[frame]*1000
         rows=data.get("list") if isinstance(data,dict) else data
         if not isinstance(rows,list) or len(rows)>200:raise ValueError("Unsupported candle schema")
         candles=[]
-        end=now//60*60000
+        end=now*1000//step*step
+        start=end-CANDLE_COUNT*step
         for row in rows:
             if not isinstance(row,dict):raise ValueError("Invalid candle")
             t=number(row.get("time"),True);o,h,l,c,v=[number(row.get(k),True) for k in ("open","high","low","close","volume")]
-            if None in (t,o,h,l,c,v) or t!=int(t) or int(t)%60000 or min(o,h,l,c)<=0 or not l<=min(o,c)<=max(o,c)<=h:
+            if None in (t,o,h,l,c,v) or t!=int(t) or min(o,h,l,c)<=0 or not l<=min(o,c)<=max(o,c)<=h:
                 raise ValueError("Invalid candle fields")
-            if t>=end:continue
-            if t<end-3600000:continue
+            # Normalize real Unix seconds and milliseconds; documentation/examples differ.
+            # For synthetic historical fixtures or tiny epochs, choose only a unique in-window interpretation.
+            options=[int(t),int(t)*1000]
+            options=list(dict.fromkeys(x for x in options if start<=x<=end and x%step==0))
+            if len(options)>1:raise ValueError("Ambiguous candle timestamp")
+            if not options:continue
+            t=options[0]
+            if t==end:continue
             if candles and t<=candles[-1]["time"]:raise ValueError("Unordered candles")
-            candles.append(dict(time=int(t),open=o,high=h,low=l,close=c,volume_usd=v))
-        gaps=sum((b["time"]-a["time"])//60000-1 for a,b in zip(candles,candles[1:]))
-        return {"candles":candles,"gaps":gaps,"coverage_complete":len(candles)==60 and gaps==0 and candles[-1]["time"]==end-60000,
-                "volume_unit":"USD"}
+            candles.append(dict(time=t,open=o,high=h,low=l,close=c,volume_tokens=v))
+        gaps=sum((b["time"]-a["time"])//step-1 for a,b in zip(candles,candles[1:]))
+        return {"candles":candles,"frame":frame,"step_ms":step,"window_start_ms":start,"window_end_ms":end,
+                "expected_count":CANDLE_COUNT,"missing_count":CANDLE_COUNT-len(candles),"gaps":gaps,
+                "coverage_complete":len(candles)==CANDLE_COUNT and gaps==0 and candles[-1]["time"]==end-step,
+                "volume_unit":"base_token (provider documented; live schema not verified)"}
     if action in ("holders","traders"):
         rows=data.get("list") if isinstance(data,dict) else data
         if not isinstance(rows,list):raise ValueError("Unsupported wallet list schema")
@@ -150,14 +165,17 @@ class Engine:
                 "last_ms":self.last_ms,"cooldown_s":max(0,int(self.cooldown-time.monotonic()+.999)),
                 "account_quota_verified":False}
     def query(self,request):
-        if not isinstance(request,dict) or set(request)!={"action","address","approved"} or request["approved"] is not True:raise ValueError("Explicit read approval required")
+        if not isinstance(request,dict) or set(request) not in ({"action","address","approved"},{"action","address","approved","frame"}) or request["approved"] is not True:raise ValueError("Explicit read approval required")
         action=request["action"];address=request["address"]
         if not isinstance(action,str) or not isinstance(address,str):raise ValueError("Invalid fields")
-        args=command(action,address)
+        frame=request.get("frame","1m")
+        if "frame" in request and action!="candles":raise ValueError("Unexpected timeframe")
+        if not isinstance(frame,str) or frame not in FRAMES:raise ValueError("Unsupported timeframe")
+        args=command(action,address,frame=frame)
         if not self.enabled:return 409,{"error":"GMGN_DISABLED"}
         if not self.lock.acquire(False):return 409,{"error":"GMGN_BUSY"}
         try:
-            now=time.monotonic();key=(action,address)
+            now=time.monotonic();key=(action,address,frame)
             with self.guardian.lock:
                 if self.guardian.paused or self.guardian.failed or self.guardian.path is None:return 409,{"error":"GUARDIAN_PAUSED"}
             hit=self.cache.get(key)
@@ -171,8 +189,10 @@ class Engine:
                 self.next=now+3
                 self.calls+=1;self.weight+=WEIGHT[action]
                 try:
+                    request_time=int(time.time())
+                    args=command(action,address,now=request_time,frame=frame)
                     raw=self.runner(args)
-                    result=project(action,raw,address)
+                    result=project(action,raw,address,now=request_time,frame=frame)
                     with self.guardian.lock:
                         if self.guardian.paused or self.guardian.failed or self.guardian.path is None:return 409,{"error":"GUARDIAN_PAUSED"}
                     self.last_ms=int((time.monotonic()-now)*1000)

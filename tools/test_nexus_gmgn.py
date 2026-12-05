@@ -27,8 +27,34 @@ class GmgnTests(unittest.TestCase):
     def test_candles(self):
         row={"time":60000,"open":1,"high":2,"low":1,"close":2,"volume":5}
         r=project("candles",{"list":[row]},now=180)
-        self.assertFalse(r["coverage_complete"]);self.assertEqual(r["candles"][0]["volume_usd"],5)
+        self.assertFalse(r["coverage_complete"]);self.assertEqual(r["candles"][0]["volume_tokens"],5)
         with self.assertRaises(ValueError):project("candles",{"list":[{**row,"high":0}]},now=180)
+    def test_frames(self):
+        now=1785974400
+        for frame,step in {"30s":30,"1m":60,"5m":300,"15m":900,"1h":3600,"4h":14400,"1d":86400}.items():
+            args=command("candles",MINT,now=now,frame=frame)
+            end=int(args[args.index("--to")+1])
+            self.assertEqual(end%step,0)
+            self.assertEqual(end-int(args[args.index("--from")+1]),60*step)
+            self.assertEqual(args[args.index("--resolution")+1],frame)
+            sample={"open":1,"high":2,"low":1,"close":2,"volume":5}
+            rows=[{**sample,"time":end-step*2},{**sample,"time":(end-step)*1000},{**sample,"time":end*1000}]
+            r=project("candles",{"list":rows},now=now,frame=frame)
+            self.assertEqual(len(r["candles"]),2)
+            self.assertEqual(r["frame"],frame)
+            self.assertEqual(r["missing_count"],58)
+            self.assertFalse(r["coverage_complete"])
+        with self.assertRaises(ValueError):command("candles",MINT,frame="1s")
+    def test_frame_cache_key(self):
+        guard=Mock();guard.lock=threading.RLock();guard.paused=False;guard.failed=False;guard.path="ready"
+        runner=Mock(return_value={"list":[]})
+        e=Engine(threading.Lock(),guard,runner,True)
+        req={"action":"candles","address":MINT,"approved":True,"frame":"30s"}
+        self.assertEqual(e.query(req)[1]["frame"],"30s")
+        self.assertTrue(e.query(req)[1]["cached"])
+        e.next=0
+        self.assertEqual(e.query({**req,"frame":"5m"})[1]["frame"],"5m")
+        self.assertEqual(runner.call_count,2)
     def test_cache(self):
         guard=Mock();guard.lock=threading.RLock();guard.paused=False;guard.failed=False;guard.path="ready"
         runner=Mock(return_value={"code":0,"data":{}})
