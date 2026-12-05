@@ -105,6 +105,24 @@ class Guardian:
             except (OSError,ValueError):
                 return None
 
+    def authorize_forge_prepare(self):
+        with self.lock:
+            if self.path is None or self.failed:
+                return False
+            try:
+                if self.paused:
+                    self._event("DENIED","forge_prepare","owner")
+                    return False
+                self._event("APPROVED","forge_prepare","owner")
+                return True
+            except (OSError,ValueError):
+                return False
+
+    def record_forge_prepare(self,success,candidate=""):
+        with self.lock:
+            self._event("FORGE_PREPARED" if success else "FORGE_PREPARE_FAILED",
+                        "forge_prepare","owner",candidate)
+
     def reject(self, name):
         with self.lock:
             if name not in CATALOG:

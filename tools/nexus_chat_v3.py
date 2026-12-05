@@ -14,6 +14,7 @@ from nexus_guardian import Guardian
 from nexus_supervisor import Supervisor, job_gate
 from nexus_forge import list_candidates
 from nexus_forge_dashboard import dashboard
+from nexus_forge_control import ForgeControl
 from nexus_agent import Proposals, INSTRUCTIONS, local_answer
 
 MAX_BODY = 768 * 1024
@@ -21,6 +22,7 @@ MAX_HISTORY = 12
 LOCK = threading.Lock()
 JOBS = Registry(LOCK)
 GUARDIAN = Guardian(JOBS, admission=job_gate)
+FORGE_CONTROL = ForgeControl(LOCK, GUARDIAN)
 SUPERVISOR = Supervisor()
 PROPOSALS = Proposals(GUARDIAN)
 ACTIVE_LOCK = threading.Lock()
@@ -266,6 +268,15 @@ class Handler(base.Handler):
         if not self.auth():
             self.fixed(401, {"error": "unauthorized"})
             return
+        if self.path == "/forge/prepare":
+            try:
+                code,result=FORGE_CONTROL.create(self.payload())
+                self.fixed(code,result)
+            except (ValueError,TypeError,KeyError,UnicodeError):
+                self.fixed(400,{"error":"invalid or unapproved forge request"})
+            except (OSError,RuntimeError):
+                self.fixed(503,{"error":"forge unavailable; refresh dashboard"})
+            return
         if self.path in ("/guardian/rule", "/guardian/pause"):
             try:
                 d = self.payload()
@@ -436,7 +447,7 @@ def main():
         JOBS.attach_ledger(directory)
         GUARDIAN.attach(directory)
         server.timeout = 1
-        print("NEXUS V0.12 LAB BRIDGE: 127.0.0.1:18765", flush=True)
+        print("NEXUS V0.15.1 LAB BRIDGE: 127.0.0.1:18765", flush=True)
         print("Temporary pairing token:", base.TOKEN, flush=True)
         print("Trusted local test only. Ctrl+C to stop.", flush=True)
         try:

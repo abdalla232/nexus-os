@@ -11,6 +11,7 @@ import java.net.HttpURLConnection
 import java.net.Proxy
 import java.net.URL
 import java.io.ByteArrayOutputStream
+import java.util.UUID
 
 private suspend fun forgeInventory(token:String):JSONObject=withContext(Dispatchers.IO){
     val c=URL("http://127.0.0.1:18765/forge/dashboard").openConnection(Proxy.NO_PROXY) as HttpURLConnection
@@ -33,6 +34,34 @@ private suspend fun forgeInventory(token:String):JSONObject=withContext(Dispatch
         }
     }finally{c.disconnect()}
 }
+private suspend fun forgePrepare(token:String,request:String,task:String,scope:String):JSONObject=withContext(Dispatchers.IO){
+    val c=URL("http://127.0.0.1:18765/forge/prepare").openConnection(Proxy.NO_PROXY) as HttpURLConnection
+    try{
+        c.instanceFollowRedirects=false;c.useCaches=false;c.connectTimeout=3000;c.readTimeout=240000
+        c.requestMethod="POST";c.doOutput=true
+        c.setRequestProperty("Authorization","Bearer "+token)
+        c.setRequestProperty("Content-Type","application/json")
+        val bytes=JSONObject().put("request",request).put("task",task).put("scope",scope)
+            .put("approved",true).toString().toByteArray(Charsets.UTF_8)
+        c.setFixedLengthStreamingMode(bytes.size)
+        c.outputStream.use{it.write(bytes)}
+        val code=c.responseCode
+        val stream=if(code==200)c.inputStream else c.errorStream
+        val out=ByteArrayOutputStream()
+        stream?.use{input->
+            val buf=ByteArray(1024)
+            while(true){
+                val n=input.read(buf);if(n<0)break
+                check(out.size()+n<=8192){"Response too large"}
+                out.write(buf,0,n)
+            }
+        }
+        val body=JSONObject(out.toString("UTF-8"))
+        check(code==200){"Forge HTTP "+code+" · "+body.optString("error").take(160)}
+        check(body.getString("status")=="PREPARED" && Regex("[0-9a-f]{12}").matches(body.getString("id")))
+        body
+    }finally{c.disconnect()}
+}
 @Composable
 private fun ForgeStage(label:String,status:String,arabic:Boolean){
     val color=when(status){
@@ -53,6 +82,47 @@ internal fun ForgePanel(state:NexusChatState,arabic:Boolean,open:(String)->Unit)
     var error by remember{mutableStateOf("")}
     var refresh by remember{mutableIntStateOf(0)}
     var selected by remember{mutableStateOf<String?>(null)}
+    val scope=rememberCoroutineScope()
+    var create by remember{mutableStateOf(false)}
+    var approve by remember{mutableStateOf(false)}
+    var task by remember{mutableStateOf("")}
+    var kind by remember{mutableStateOf("docs")}
+    var sending by remember{mutableStateOf(false)}
+    var notice by remember{mutableStateOf("")}
+    var createError by remember{mutableStateOf("")}
+    if(create)AlertDialog(onDismissRequest={create=false},
+        title={Text(tr("مهمة تطوير جديدة","New development task"))},
+        text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+            OutlinedTextField(task,{task=it.take(500)},modifier=Modifier.fillMaxWidth(),
+                label={Text(tr("وصف المهمة","Task description"))},minLines=2,maxLines=4)
+            Text(tr("النطاق المسموح","Allowed scope"))
+            Row{RadioButton(kind=="docs",{kind="docs"});Text(tr("وثائق التطوير","Development notes"),Modifier.padding(top=12.dp))}
+            Row{RadioButton(kind=="chat-ui",{kind="chat-ui"});Text(tr("تنسيق المحادثة","Chat presentation"),Modifier.padding(top=12.dp))}
+            Text(tr("لا تُدخل رموزاً سرية. ينشئ نسخة Git محلية فقط.","Do not enter secrets. Creates a local Git candidate only."),style=MaterialTheme.typography.bodySmall)
+        }},
+        confirmButton={TextButton(enabled=task.isNotBlank(),onClick={create=false;approve=true}){Text(tr("مراجعة الطلب","Review request"))}},
+        dismissButton={TextButton(onClick={create=false}){Text(tr("إلغاء","Cancel"))}})
+    if(approve)AlertDialog(onDismissRequest={approve=false},
+        title={Text(tr("الموافقة على إنشاء المرشح؟","Approve candidate preparation?"))},
+        text={Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
+            Text(task);TechnicalText(kind)
+            Text(tr("ينسخ مستودع Nexus المحلي فقط. لا تشغيل Codex أو تعديل الكود أو بناء APK.","Copies only the local Nexus repository. No Codex, code edits or APK build."))
+        }},
+        confirmButton={TextButton(enabled=state.connected&&!state.busy&&!state.agentBusy&&!sending,onClick={
+            approve=false;sending=true;notice="";createError=""
+            val token=state.token;val request=UUID.randomUUID().toString();val text=task.trim();val selectedScope=kind
+            scope.launch{
+                try{
+                    val response=forgePrepare(token,request,text,selectedScope)
+                    selected=response.getString("id")
+                    notice=tr("تم إنشاء المرشح: ","Candidate prepared: ")+selected
+                    task="";refresh++
+                }catch(e:CancellationException){throw e}
+                catch(e:Exception){createError=(e.message?:"Forge unavailable")+" · "+tr("حدّث السجل قبل إعادة الطلب.","Refresh before retrying.")}
+                finally{sending=false}
+            }
+        }){Text(tr("إنشاء المرشح","Prepare candidate"))}},
+        dismissButton={TextButton(onClick={approve=false}){Text(tr("إلغاء","Cancel"))}})
     LaunchedEffect(state.connected,state.token,refresh){
         result=null;error=""
         if(!state.connected)return@LaunchedEffect
@@ -63,11 +133,17 @@ internal fun ForgePanel(state:NexusChatState,arabic:Boolean,open:(String)->Unit)
     Card(Modifier.fillMaxWidth()){
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
             Text("Nexus Forge",style=MaterialTheme.typography.headlineSmall)
-            Text(tr("مركز التطوير · V0.15","Development dashboard · V0.15"))
-            Text(tr("يعرض الأدلة المسجّلة للتطوير والاختبار والبناء والاستعادة. لا يعيد التحقق منها حياً ولا يشغّل عمليات التطوير بعد.",
-                "Displays recorded development, test, build and recovery evidence. No live verification or execution yet."),style=MaterialTheme.typography.bodySmall)
+            Text(tr("مركز التطوير · V0.15.1","Development dashboard · V0.15.1"))
+            Text(tr("يعرض الأدلة المسجّلة ويتيح إنشاء مرشح بعد الموافقة. التخطيط والتنفيذ والبناء ما زالت يدوية.",
+                "Displays recorded evidence and permits approved candidate preparation. Planning, execution and build remain manual."),style=MaterialTheme.typography.bodySmall)
             if(!state.connected)Button(onClick={open("ai")}){Text(tr("ربط الوكيل","Pair agent"))}
             else OutlinedButton(onClick={refresh++},modifier=Modifier.fillMaxWidth()){Text(tr("تحديث السجل","Refresh dashboard"))}
+            if(state.connected)Button(onClick={create=true},enabled=!sending&&!state.busy&&!state.agentBusy&&result!=null,modifier=Modifier.fillMaxWidth()){
+                Text(tr("مهمة تطوير جديدة","New development task"))
+            }
+            if(sending)LinearProgressIndicator(Modifier.fillMaxWidth())
+            if(notice.isNotBlank())Text(notice,color=MaterialTheme.colorScheme.primary)
+            if(createError.isNotBlank())Text(createError,color=MaterialTheme.colorScheme.error)
             if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
             if(state.connected&&result==null&&error.isBlank())LinearProgressIndicator(Modifier.fillMaxWidth())
             result?.let{r->
