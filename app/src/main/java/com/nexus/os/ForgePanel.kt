@@ -72,7 +72,7 @@ private fun ForgeStage(label:String,status:String,arabic:Boolean){
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
         Text(label,Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium)
         if(status=="NOT_RECORDED")Text(if(arabic)"غير مسجّل" else "Not recorded",color=color,style=MaterialTheme.typography.labelSmall)
-        else Text(status,Modifier.weight(1.4f),color=color,style=MaterialTheme.typography.labelSmall)
+        else Surface(Modifier.weight(1.4f),shape=MaterialTheme.shapes.small,color=color.copy(alpha=.10f)){Text(status,Modifier.padding(6.dp),color=color,style=MaterialTheme.typography.labelSmall.copy(textDirection=androidx.compose.ui.text.style.TextDirection.Ltr))}
     }
 }
 @Composable
@@ -133,9 +133,9 @@ internal fun ForgePanel(state:NexusChatState,arabic:Boolean,open:(String)->Unit)
     Card(Modifier.fillMaxWidth()){
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
             Text("Nexus Forge",style=MaterialTheme.typography.headlineSmall)
-            Text(tr("مركز التطوير · V0.15.2","Development dashboard · V0.15.2"))
-            Text(tr("يعرض الأدلة المسجّلة ويتيح إنشاء مرشح بعد الموافقة. التخطيط متاح بعد الموافقة؛ التنفيذ والبناء يدويان.",
-                "Displays recorded evidence and permits approved candidate preparation. Approved planning is available; execution and build remain manual."),style=MaterialTheme.typography.bodySmall)
+            Text(tr("مركز التطوير · V0.15.3","Development dashboard · V0.15.3"))
+            Text(tr("يعرض الأدلة المسجّلة ويتيح إنشاء مرشح بعد الموافقة. التخطيط والتعديل المحدود بعد الموافقة؛ البناء يدوي.",
+                "Displays recorded evidence and permits approved candidate preparation. Approved planning and scoped edits; build remains manual."),style=MaterialTheme.typography.bodySmall)
             if(!state.connected)Button(onClick={open("ai")}){Text(tr("ربط الوكيل","Pair agent"))}
             else OutlinedButton(onClick={refresh++},modifier=Modifier.fillMaxWidth()){Text(tr("تحديث السجل","Refresh dashboard"))}
             if(state.connected)Button(onClick={create=true},enabled=!sending&&!state.busy&&!state.agentBusy&&result!=null,modifier=Modifier.fillMaxWidth()){
@@ -147,9 +147,16 @@ internal fun ForgePanel(state:NexusChatState,arabic:Boolean,open:(String)->Unit)
             if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
             if(state.connected&&result==null&&error.isBlank())LinearProgressIndicator(Modifier.fillMaxWidth())
             result?.let{r->
-                Text(tr("المرشحات: ","Candidates: ")+r.getJSONArray("candidates").length())
-                Text(tr("البناء: ","Build records: ")+r.getJSONArray("releases").length())
-                Text(tr("الاستعادة: ","Recovery records: ")+r.getJSONArray("snapshots").length())
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                    for((key,label) in listOf("candidates" to tr("مرشحات","Candidates"),"releases" to tr("بناء","Builds"),"snapshots" to tr("استعادة","Recovery"))){
+                        Surface(Modifier.weight(1f),shape=MaterialTheme.shapes.medium,color=MaterialTheme.colorScheme.surfaceVariant){
+                            Column(Modifier.padding(8.dp),verticalArrangement=Arrangement.spacedBy(2.dp)){
+                                Text(r.getJSONArray(key).length().toString(),style=MaterialTheme.typography.headlineSmall,color=MaterialTheme.colorScheme.primary)
+                                Text(label,style=MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                }
                 if(r.optBoolean("truncated")||r.optInt("invalid_records")>0)
                     Text(tr("السجل جزئي أو يحتوي سجلات غير صالحة.","Partial history or invalid records."),color=MaterialTheme.colorScheme.error)
             }
@@ -174,6 +181,7 @@ internal fun ForgePanel(state:NexusChatState,arabic:Boolean,open:(String)->Unit)
                         TechnicalText("Base: "+row.getString("base"))
                         ForgeStage(tr("التخطيط","Planning"),row.getString("plan"),arabic)
                         ForgePlannerPanel(state,arabic,id,row.getString("status"),row.getString("plan")) { refresh++ }
+                        if(row.getString("developer")=="NOT_RECORDED") ForgeDeveloperPanel(state,arabic,id,row.getString("scope"),row.getString("status"),row.getString("plan")) { refresh++ }
                         ForgeStage(tr("تطبيق الكود","Code applied"),row.getString("developer"),arabic)
                         ForgeStage(tr("الاختبار","Test"),row.getString("test"),arabic)
                         if(!row.isNull("test_ms"))TechnicalText("Test: "+row.getLong("test_ms")+" ms")

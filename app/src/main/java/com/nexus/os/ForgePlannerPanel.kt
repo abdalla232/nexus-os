@@ -55,7 +55,7 @@ internal fun ForgePlannerPanel(state:NexusChatState,arabic:Boolean,id:String,rev
             try{
                 val result=plannerRequest(token,action,body)
                 check(result.getString("id")==id)
-                if(action=="preview")preview=result else {plan=result;if(action=="generate")onChange()}
+                if(action=="preview")preview=result else plan=result
             }catch(e:CancellationException){throw e}
             catch(e:Exception){error=e.message?:"Planner unavailable"}
             finally{busy=false}
@@ -87,12 +87,11 @@ internal fun ForgePlannerPanel(state:NexusChatState,arabic:Boolean,id:String,rev
             dismissButton={TextButton(onClick={preview=null}){Text(tr("إلغاء","Cancel"))}})
     }
     plan?.let{p->
-        AlertDialog(onDismissRequest={plan=null},title={Text(tr("خطة Forge للمراجعة","Forge plan for review"))},
-            text={Column(Modifier.heightIn(max=460.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
-                ConversationText(p.getString("plan"))
-                TechnicalText("SHA256: "+p.getString("sha256"))
-                Text(tr("خطة مقترحة فقط؛ لا اعتماد للتنفيذ ولا تعديل للملفات.","Proposal only; no execution approval or file edits."),style=MaterialTheme.typography.bodySmall)
-            }},
-            confirmButton={TextButton(onClick={plan=null}){Text(tr("إغلاق","Close"))}})
+        ForgeReviewDialog(title=tr("خطة Forge للمراجعة","Forge plan for review"),close={plan=null;onChange()},
+            footer={Button(onClick={plan=null;onChange()},modifier=Modifier.fillMaxWidth()){Text(tr("تمت القراءة","Done reading"))}}){
+            ForgeMarkdown(p.getString("plan"))
+            TechnicalText("SHA256: "+p.getString("sha256"))
+            Text(tr("خطة مقترحة فقط؛ لا اعتماد للتنفيذ ولا تعديل للملفات.","Proposal only; no execution approval or file edits."),style=MaterialTheme.typography.bodySmall)
+        }
     }
 }
