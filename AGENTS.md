@@ -19,3 +19,5 @@
 
 ## Meme Desk data integration
 - Prioritize owner's paid GMGN Agent AI API for Solana Pump.fun/PumpSwap research. DEX Screener is a separately labelled secondary market data source. Follow docs/V020_GMGN_INTEGRATION.md. Keep credentials local, preserve shared account quota and do not alter existing bot without approval. Paper-only; no live orders or wallet private-key handling.
+
+- Owner explicitly approved direct, single-tap GMGN read-only requests without a repeated confirmation dialog. A deliberate read button tap supplies approval; do not extend to unattended polling, orders, transfers, arbitrary commands, Forge or other guarded operations. Keep Guardian, enable flag, authenticated bridge, allowlist, cooldown and quota safeguards.

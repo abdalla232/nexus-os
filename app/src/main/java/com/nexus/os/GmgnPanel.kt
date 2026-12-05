@@ -118,13 +118,13 @@ private fun mintShort(s:String)=if(s.length>14)s.take(6)+"…"+s.takeLast(4) els
     var frame by remember{mutableStateOf("1m")}
     var busy by remember{mutableStateOf(false)}
     var error by remember{mutableStateOf("")}
-    var pending by remember{mutableStateOf<String?>(null)}
     var technical by remember{mutableStateOf(false)}
     val labels=linkedMapOf("trending" to tr("رائج 5د","Trending 5m"),"trending24" to tr("رائج 24س","Trending 24h"),"new" to tr("جديدة","New"),"near" to tr("قرب الانتقال","Near migration"),"completed" to tr("منتقلة","Migrated"),
         "info" to tr("نظرة عامة","Overview"),"candles" to tr("الشارت","Chart"),"security" to tr("الأمان","Security"),"pool" to tr("السيولة","Liquidity"),"holders" to tr("الملاك","Holders"),"traders" to tr("المتداولون","Traders"))
     val enabled=state.connected&&!busy&&status?.optBoolean("enabled")==true&&status?.optBoolean("cli_present")==true
     fun request(action:String?){
         if(busy||!state.connected)return
+        if(action!=null&&(status?.optBoolean("enabled")!=true||status?.optBoolean("cli_present")!=true))return
         val address=if(action in discoveryRoutes)"" else mint.trim()
         if(action!=null&&action !in discoveryRoutes&&!validSolanaMint(address))return
         busy=true;error=""
@@ -136,6 +136,7 @@ private fun mintShort(s:String)=if(s.length>14)s.take(6)+"…"+s.takeLast(4) els
         scope.launch{
             try{
                 if(action!=null){
+                    // A direct tap on a read-only control is the owner approval.
                     val body=JSONObject().put("action",action).put("address",address).put("approved",true)
                     if(action=="candles")body.put("frame",chosenFrame)
                     val value=gmgnRequest(token,"read",body)
@@ -187,11 +188,11 @@ private fun mintShort(s:String)=if(s.length>14)s.take(6)+"…"+s.takeLast(4) els
     when(tab){
         0->{
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(5.dp)){
-                discoveryRoutes.forEach{key->FilterChip(selected=route==key,onClick={pending=key},enabled=enabled,label={Text(labels[key].orEmpty())})}
+                discoveryRoutes.forEach{key->FilterChip(selected=route==key,onClick={request(key)},enabled=enabled,label={Text(labels[key].orEmpty())})}
             }
             Row(verticalAlignment=Alignment.CenterVertically){
                 OutlinedTextField(search,{search=it.take(64)},singleLine=true,modifier=Modifier.weight(1f),placeholder={Text(tr("بحث بالاسم أو العقد","Search symbol or mint"))},leadingIcon={Icon(Icons.Outlined.Search,null)})
-                IconButton(onClick={pending=route},enabled=enabled){Icon(Icons.Outlined.Refresh,tr("تحديث السوق","Refresh market"))}
+                IconButton(onClick={request(route)},enabled=enabled){Icon(Icons.Outlined.Refresh,tr("تحديث السوق","Refresh market"))}
             }
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(4.dp)){
                 listOf("provider" to tr("الترتيب الأصلي","Original"),"market_cap" to "MCAP","liquidity" to "LIQ","volume_24h" to "VOL 24h","price_change_percent" to tr("التغير","Change")).forEach{(key,title)->
@@ -237,8 +238,8 @@ private fun mintShort(s:String)=if(s.length>14)s.take(6)+"…"+s.takeLast(4) els
                 }
             }?:Card(Modifier.fillMaxWidth()){Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                 Text(tr("اكتشف سوق Pump.fun وPumpSwap","Discover Pump.fun and PumpSwap"))
-                Button(onClick={pending=route},enabled=enabled,modifier=Modifier.fillMaxWidth()){Text(tr("جلب العملات","Fetch tokens"))}
-                Text(tr("لقطات عند الطلب؛ لا مراقبة تلقائية.","On-demand snapshots; no automatic monitoring."),style=MaterialTheme.typography.labelSmall)
+                Button(onClick={request(route)},enabled=enabled,modifier=Modifier.fillMaxWidth()){Text(tr("جلب العملات","Fetch tokens"))}
+                Text(tr("جلب مباشر عند الضغط؛ لا مراقبة تلقائية.","Direct tap to fetch; no automatic monitoring."),style=MaterialTheme.typography.labelSmall)
             }}
         }
         1->{
@@ -269,7 +270,7 @@ private fun mintShort(s:String)=if(s.length>14)s.take(6)+"…"+s.takeLast(4) els
                     chartFrames.forEach{f->FilterChip(selected=frame==f,onClick={frame=f;result=null},enabled=!busy,label={Text(f)})}
                 }
             }
-            Button(onClick={pending=section},enabled=enabled&&validSolanaMint(mint),modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){
+            Button(onClick={request(section)},enabled=enabled&&validSolanaMint(mint),modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){
                 Icon(Icons.Outlined.Refresh,null);Spacer(Modifier.width(6.dp));Text(tr("جلب ","Load ")+labels[section].orEmpty()+if(section=="candles")" · $frame" else "")
             }
             result?.let{r->
@@ -338,7 +339,6 @@ private fun mintShort(s:String)=if(s.length>14)s.take(6)+"…"+s.takeLast(4) els
             if(technical)Text(tr("قراءة يدوية، تخزين 30 ثانية، فاصل 3 ثوانٍ على الأقل؛ لا تستخدمه بالتزامن مع بوت يستنفد الحصة.","Manual reads, 30s cache, at least 3s between calls. Avoid simultaneous quota-heavy bot usage."),style=MaterialTheme.typography.bodySmall)
         }}
     }
-    pending?.let{action->AlertDialog(onDismissRequest={pending=null},title={Text(labels[action].orEmpty())},text={Text(tr("إرسال طلب قراءة عبر اشتراك GMGN؟","Send a read through your GMGN subscription?"))},confirmButton={TextButton(onClick={pending=null;request(action)}){Text(tr("موافق","Approve"))}},dismissButton={TextButton(onClick={pending=null}){Text(tr("إلغاء","Cancel"))}})}
 }
 @Composable private fun SnapshotStamp(r:JSONObject,arabic:Boolean){
     val time=java.text.SimpleDateFormat("HH:mm:ss",Locale.US).format(java.util.Date(r.optLong("retrieved_ms")))
