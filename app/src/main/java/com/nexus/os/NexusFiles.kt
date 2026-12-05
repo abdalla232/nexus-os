@@ -35,7 +35,7 @@ internal fun validWorkspaceName(name:String):Boolean =
 
 private data class WorkspaceItem(val name:String,val bytes:Long)
 private class WorkspaceStore(context:Context){
-    private val root=File(context.filesDir,"workspace-v1")
+    private val root=File(context.filesDir.canonicalFile,"workspace-v1")
     private fun ready(){
         check(root.isDirectory||root.mkdirs()){"Workspace unavailable"}
         check(root.canonicalFile==root.absoluteFile){"Invalid workspace"}
@@ -82,7 +82,7 @@ private fun readUtf8(input:InputStream):String{
 }
 
 @Composable
-internal fun NexusFiles(arabic:Boolean,openAi:(String)->Unit){
+internal fun NexusFiles(arabic:Boolean,openAi:(String)->Boolean){
     fun tr(a:String,e:String)=if(arabic)a else e
     val context=LocalContext.current
     val store=remember{WorkspaceStore(context.applicationContext)}
@@ -212,11 +212,12 @@ internal fun NexusFiles(arabic:Boolean,openAi:(String)->Unit){
             if(find.isNotBlank())Text(tr("عدد التطابقات: ","Matches: ")+Regex(Regex.escape(find),RegexOption.IGNORE_CASE).findAll(draft).count(),style=MaterialTheme.typography.labelSmall)
             OutlinedTextField(draft,{if(it.length<=FILE_LIMIT)draft=it},modifier=Modifier.fillMaxWidth().heightIn(min=180.dp,max=360.dp),
                 textStyle=MaterialTheme.typography.bodyMedium.copy(fontFamily=FontFamily.Monospace,textDirection=TextDirection.ContentOrLtr),minLines=8)
+            Text(tr("لا يُرسل النص حتى تضغط إرسال في المحادثة. لا تشارك أسراراً.","Text is not sent until you press Send. Do not share secrets."),style=MaterialTheme.typography.labelSmall)
             if(draft!=original)Text(tr("تغييرات غير محفوظة","Unsaved changes"),color=MaterialTheme.colorScheme.primary)
             if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
             if(notice.isNotBlank())Text(notice,color=MaterialTheme.colorScheme.primary)
-            OutlinedButton(enabled=!busy&&draft==original&&draft.length in 1..3000,onClick={val text=draft;editor=null;openAi(text)},modifier=Modifier.fillMaxWidth()){
-                Text(tr("إرسال النص للمساعد (بدون تنفيذ)","Draft AI request (no execution)"))
+            OutlinedButton(enabled=!busy&&draft==original&&draft.length in 1..3000,onClick={if(openAi(draft))editor=null else error=tr("المساعد مشغول أو لديه مسودة غير مرسلة.","Agent busy or has an unsent draft.")},modifier=Modifier.fillMaxWidth()){
+                Text(tr("تحضير طلب مراجعة للمساعد","Draft AI review request"))
             }
         }
     }

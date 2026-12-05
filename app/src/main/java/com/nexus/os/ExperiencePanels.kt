@@ -17,10 +17,13 @@ internal fun ExperienceSettings(arabic:Boolean,accent:Int,compact:Boolean,showCl
     onAccent:(Int)->Unit,onCompact:(Boolean)->Unit,onClock:(Boolean)->Unit,onWidgets:(Boolean)->Unit){
     fun tr(a:String,e:String)=if(arabic)a else e
     Text(tr("تخصيص الواجهة","Appearance"),style=MaterialTheme.typography.titleMedium)
-    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(5.dp)){
-        ExperienceAccents.forEachIndexed{i,c->
-            FilterChip(selected=accent==i,onClick={onAccent(i)},label={Text(listOf(tr("بنفسجي","Violet"),tr("أزرق","Blue"),tr("أخضر","Green"),tr("وردي","Rose"))[i])},
-                leadingIcon={Icon(Icons.Outlined.Circle,null,tint=Color(c),modifier=Modifier.size(14.dp))},modifier=Modifier.weight(1f))
+    ExperienceAccents.chunked(2).forEachIndexed{line,colors->
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+            colors.forEachIndexed{column,c->
+                val i=line*2+column
+                FilterChip(selected=accent==i,onClick={onAccent(i)},label={Text(listOf(tr("بنفسجي","Violet"),tr("أزرق","Blue"),tr("أخضر","Green"),tr("وردي","Rose"))[i])},
+                    leadingIcon={Icon(Icons.Outlined.Circle,null,tint=Color(c),modifier=Modifier.size(14.dp))},modifier=Modifier.weight(1f))
+            }
         }
     }
     listOf(Triple(tr("عرض مضغوط","Compact layout"),compact,onCompact),Triple(tr("ساعة الرئيسية","Home clock"),showClock,onClock),Triple(tr("ويدجت الرئيسية","Home widgets"),showWidgets,onWidgets)).forEach{(title,value,change)->

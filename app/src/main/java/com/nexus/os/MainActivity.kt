@@ -93,6 +93,8 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
     var showClock by remember { mutableStateOf(prefs.getBoolean("experience_clock",true)) }
     var showWidgets by remember { mutableStateOf(prefs.getBoolean("experience_widgets",true)) }
     var homeSearch by remember { mutableStateOf("") }
+    var pinned by remember { mutableStateOf(prefs.getStringSet("experience_pins",setOf("ai","files","terminal","apps")).orEmpty().toSet()) }
+    var customizePins by remember { mutableStateOf(false) }
     var taskFilter by remember { mutableIntStateOf(0) }
     var taskSearch by remember { mutableStateOf("") }
     var taskEdit by remember { mutableStateOf<Int?>(null) }
@@ -167,7 +169,14 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                                 }
                             }
                             OutlinedTextField(homeSearch,{homeSearch=it.take(80)},singleLine=true,label={Text(tr("ابحث عن وحدة","Find a module"))},leadingIcon={Icon(Icons.Outlined.Search,null)},modifier=Modifier.fillMaxWidth())
-                            tiles.filter{it.ar.contains(homeSearch,true)||it.en.contains(homeSearch,true)}.chunked(4).forEach { line ->
+                            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                                Text(tr("التطبيقات","Modules"),Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
+                                TextButton(onClick={customizePins=true}){Text(tr("تثبيت اختصارات","Pin shortcuts"))}
+                            }
+                            if(customizePins)AlertDialog(onDismissRequest={customizePins=false},title={Text(tr("اختصارات الرئيسية","Home shortcuts"))},text={Column(Modifier.heightIn(max=320.dp).verticalScroll(rememberScrollState())){
+                                tiles.forEach{tile->Row(verticalAlignment=Alignment.CenterVertically){Checkbox(tile.id in pinned,{checked->pinned=if(checked)pinned+tile.id else pinned-tile.id;prefs.edit().putStringSet("experience_pins",pinned.toSet()).apply()});Text(tr(tile.ar,tile.en))}}
+                            }},confirmButton={TextButton(onClick={customizePins=false}){Text(tr("تم","Done"))}})
+                            tiles.filter{it.ar.contains(homeSearch,true)||it.en.contains(homeSearch,true)}.sortedBy{if(it.id in pinned)0 else 1}.chunked(4).forEach { line ->
                                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                                     line.forEach { tile ->
                                         Column(Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).clickable{screen=tile.id}.padding(vertical=6.dp),horizontalAlignment=Alignment.CenterHorizontally) {
@@ -244,10 +253,10 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                         "terminal" -> RuntimePanel(arabic)
                         "system" -> SupervisorPanel(bridge, arabic, battery) { screen=it }
                         "files" -> NexusFiles(arabic){text->
-                            if(!bridge.busy&&!bridge.agentBusy){
+                            if(!bridge.busy&&!bridge.agentBusy&&bridge.prompt.isBlank()){
                                 bridge.prompt=(tr("راجع النص التالي دون تنفيذه:\n","Review the following text without executing it:\n")+text).take(4000)
-                                screen="ai"
-                            }
+                                screen="ai";true
+                            }else false
                         }
                         "updates" -> Glass(Modifier.fillMaxWidth()) {
                             Text("V0.20 — Experience Update")

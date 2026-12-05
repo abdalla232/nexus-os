@@ -91,7 +91,7 @@ internal fun RuntimePanel(arabic: Boolean) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("Nexus Runtime", style = MaterialTheme.typography.headlineSmall)
             Text("com.nexus.runtime", style = MaterialTheme.typography.labelMedium)
-            Text(tr("اختبار الهوية المستقلة والاتصال المحمي. الطرفية لم تُدمج بعد.", "Independent identity and protected IPC test. Shell not integrated yet."))
+            Text(tr("طرفية محلية ضمن Runtime منفصل. جلسة واحدة مع سجل أوامر ومفاتيح مساعدة. ليست Termux ولا PTY.", "Local terminal in separate Runtime. One session, history and helper keys. Not Termux or a PTY."))
             Button(enabled = !busy, onClick = {
                 busy = true; error = ""; result = null
                 scope.launch {
@@ -105,7 +105,7 @@ internal fun RuntimePanel(arabic: Boolean) {
             OutlinedButton(enabled = !busy, onClick = {
                 try { context.startActivity(Intent().setComponent(ComponentName(RUNTIME, "$RUNTIME.RuntimeActivity")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
                 catch (_: Exception) { error = tr("ثبت Nexus Runtime أولاً", "Install Nexus Runtime first") }
-            }) { Text(tr("فتح محرك التشغيل", "Open Runtime Core")) }
+            }) { Text(tr("فتح Runtime والطرفية", "Open Runtime and terminal")) }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
             result?.let { r ->
