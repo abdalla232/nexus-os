@@ -26,6 +26,9 @@ private const val START_CENTS=10000L
 private const val MAX_CENTS=100000000L
 private data class AutoWallet(val cash:Long,val funding:Long,val count:Int,val journal:List<AutoRow>)
 private data class AutoRow(val mint:String,val action:String,val reason:String,val time:Long)
+private data class AutoQuote(val price:Double,val retrieved:Long,val latency:Long?)
+private const val PRICE_POLL_DELAY_MS=3500L
+private const val RESEARCH_SAMPLE_MS=35000L
 private class AutoStore(context:Context):SQLiteOpenHelper(context,"nexus-auto-research-v1.db",null,1){
     override fun onCreate(db:SQLiteDatabase){
         db.execSQL("CREATE TABLE treasury(id INTEGER PRIMARY KEY CHECK(id=1),cash INTEGER NOT NULL CHECK(cash>=0),funding INTEGER NOT NULL CHECK(funding>=0))")
@@ -111,6 +114,9 @@ private fun autoReason(reason:String,ar:Boolean):String=if(!ar)reason else when(
     var fundingBusy by remember{mutableStateOf(false)}
     var error by remember{mutableStateOf("")}
     var latest by remember{mutableStateOf<Map<String,AutoRow>>(emptyMap())}
+    var quotes by remember{mutableStateOf<Map<String,AutoQuote>>(emptyMap())}
+    var quoteNow by remember{mutableLongStateOf(System.currentTimeMillis())}
+    LaunchedEffect(running){while(running){quoteNow=System.currentTimeMillis();delay(1000)}}
     val prefs=remember(context){context.getSharedPreferences("auto_selection_v1",Context.MODE_PRIVATE)}
     LaunchedEffect(Unit){
         first=if(validSolanaMint(initialMint))initialMint else prefs.getString("first","").orEmpty()
@@ -132,6 +138,7 @@ private fun autoReason(reason:String,ar:Boolean):String=if(!ar)reason else when(
         val token=state.token
         val session=UUID.randomUUID().toString()
         val previous=mutableMapOf<String,AutoEvidence>()
+        val lastJournal=mutableMapOf<String,Long>()
         while(isActive&&running){
             for(mint in mints){
                 if(!isActive||!running)break
@@ -141,20 +148,34 @@ private fun autoReason(reason:String,ar:Boolean):String=if(!ar)reason else when(
                     if(!running)break
                     val e=autoEvidence(j,mint)
                     val now=System.currentTimeMillis()
-                    val decision=if(e==null)AutoDecision("WAIT","IDENTITY")else AutoPolicy.evaluate(previous[mint],e,now)
-                    if(e!=null&&!e.cached&&now-e.time in 0L..30_000L&&e.time>(previous[mint]?.time?:0L))previous[mint]=e
-                    wallet=withContext(Dispatchers.IO){store.append(session,mint,now,decision,j);store.read()}
-                    latest=latest+(mint to AutoRow(mint,decision.action,decision.reason,now))
+                    val price=e?.price
+                    if(e!=null&&price!=null&&price>0&&!e.cached&&now-e.time in 0L..10_000L){
+                        quotes=quotes+(mint to AutoQuote(price,e.time,j.optLong("elapsed_ms",-1).takeIf{it>=0}))
+                        quoteNow=now
+                    }else{
+                        quotes=quotes-mint
+                    }
+                    val tick=android.os.SystemClock.elapsedRealtime()
+                    val last=lastJournal[mint]
+                    // Fast display refresh is separate from strategy observations.
+                    // Preserve the research policy's 15–90 s comparison window.
+                    if(last==null||tick-last>=RESEARCH_SAMPLE_MS){
+                        val decision=if(e==null)AutoDecision("WAIT","IDENTITY")else AutoPolicy.evaluate(previous[mint],e,now)
+                        if(e!=null&&!e.cached&&now-e.time in 0L..30_000L&&e.time>(previous[mint]?.time?:0L))previous[mint]=e
+                        wallet=withContext(Dispatchers.IO){store.append(session,mint,now,decision,j);store.read()}
+                        latest=latest+(mint to AutoRow(mint,decision.action,decision.reason,now))
+                        lastJournal[mint]=tick
+                    }
                     error=""
                 }catch(e:CancellationException){throw e}
                 catch(e:GmgnFailure){
                     error=gmgnMessage(e,arabic)
                     previous.remove(mint)
+                    quotes=quotes-mint
                     if(e.code in listOf("GUARDIAN_PAUSED","GMGN_DISABLED","GMGN_AUTH","GMGN_RATE_LIMIT","unauthorized")){running=false;break}
                 }catch(e:Exception){error=tr("توقفت المراقبة: خطأ في البيانات أو السجل","Monitoring stopped: data or ledger error");running=false;break}
-                delay(3500)
+                delay(PRICE_POLL_DELAY_MS)
             }
-            if(running)delay(31000)
         }
     }
     ModuleHeading("auto", "Nexus AutoTrade",tr("مختبر مراقبة · لا تنفيذ صفقات","Research monitor · no trade execution"),Icons.Outlined.SmartToy)
@@ -183,12 +204,21 @@ private fun autoReason(reason:String,ar:Boolean):String=if(!ar)reason else when(
         Button(onClick={
             if(running)running=false else{
                 prefs.edit().putString("first",first).putString("second",second).apply()
-                latest=emptyMap();error="";running=true
+                latest=emptyMap();quotes=emptyMap();error="";running=true
             }
         },enabled=running||valid&&state.connected&&wallet!=null&&!fundingBusy,modifier=Modifier.fillMaxWidth()){
             Text(if(running)tr("إيقاف المراقبة","Stop monitoring")else tr("بدء المراقبة التجريبية","Start research monitor"))
         }
-        Text(tr("المراقبة تعمل داخل هذه الشاشة فقط، وتستخدم جسر GMGN الحالي. لا تشغيل خلفي أو صفقات بعد.","Monitoring runs in this screen only, using the existing GMGN bridge. No background operation or trades yet."),style=MaterialTheme.typography.labelSmall)
+        Text(tr("تحديث السعر: طلب واحد كل 3.5 ثوانٍ على الأقل بالإضافة لزمن الجلب، بالتناوب عند اختيار عملتين. التحليل كل 35 ثانية على الأقل لكل عملة. أوقف أي بوت يستخدم الحصة نفسها قبل البدء. لا تشغيل خلفي أو صفقات.","Price polling: one request at least 3.5s apart plus fetch time, alternating for two mints. Research sampling at least every 35s per mint. Stop other bots sharing this quota before starting. No background operation or trades."),style=MaterialTheme.typography.labelSmall)
+        Text(tr("عمر السعر لدى المصدر غير معروف؛ العمر أدناه منذ الاستلام فقط.","Provider price age unknown; age below is since retrieval only."),style=MaterialTheme.typography.labelSmall)
+        if(running)listOf(first,second).filter{it.isNotBlank()}.forEach{mint->
+            val q=quotes[mint]
+            val age=q?.let{quoteNow-it.retrieved}
+            HorizontalDivider()
+            Text(mint.take(8)+"…"+mint.takeLast(4),style=MaterialTheme.typography.labelMedium)
+            Text(if(q==null||age==null||age !in 0L..15000L)tr("لا يوجد سعر حديث","No recent quote")else marketNumber(q.price),style=MaterialTheme.typography.titleLarge)
+            if(q!=null&&age!=null&&age>=0)Text(tr("عمر الاستلام: ","Retrieval age: ")+(age/1000.0).let{String.format(Locale.US,"%.1f s",it)}+" · "+tr("زمن الجلب: ","Fetch: ")+(q.latency?.let{"$it ms"}?:"—"),style=MaterialTheme.typography.labelSmall)
+        }
         if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
         latest.values.forEach{r->
             HorizontalDivider()

@@ -349,6 +349,7 @@ private fun mintShort(s:String)=if(s.length>14)s.take(6)+"…"+s.takeLast(4) els
             status?.let{s->
                 Row(Modifier.fillMaxWidth()){MarketStat(tr("الطلبات","Requests"),s.optInt("calls").toString(),Modifier.weight(1f));MarketStat(tr("Weight تقديري","Est. weight"),s.optInt("estimated_weight").toString(),Modifier.weight(1f))}
                 Row(Modifier.fillMaxWidth()){MarketStat(tr("التخزين المؤقت","Cache hits"),s.optInt("cache_hits").toString(),Modifier.weight(1f));MarketStat(tr("الأخطاء","Errors"),s.optInt("errors").toString(),Modifier.weight(1f))}
+                Text(tr("اتصال الأسعار: ","Price transport: ")+s.optString("info_transport","CLI"),style=MaterialTheme.typography.labelMedium)
                 Row(Modifier.fillMaxWidth()){MarketStat(tr("آخر طلب","Last request"),if(s.isNull("last_ms"))"—" else s.optLong("last_ms").toString()+" ms",Modifier.weight(1f));MarketStat(tr("مهلة الحساب","Account cooldown"),s.optInt("cooldown_s").toString()+" s",Modifier.weight(1f))}
             }
             status?.optJSONObject("last_error")?.let{last->

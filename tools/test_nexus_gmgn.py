@@ -1,6 +1,7 @@
-import unittest,threading
+import unittest,threading,json
+from urllib.parse import urlsplit,parse_qs
 from unittest.mock import Mock
-from nexus_gmgn import valid_mint,command,project,Engine,ReadFailure,classify_failure,token_logo,lifecycle
+from nexus_gmgn import valid_mint,command,project,Engine,ReadFailure,classify_failure,token_logo,lifecycle,DirectInfo
 MINT="So11111111111111111111111111111111111111112"
 
 class GmgnTests(unittest.TestCase):
@@ -157,3 +158,66 @@ class GmgnTests(unittest.TestCase):
         code,result=e.query({"action":"near","address":"","approved":True})
         self.assertEqual(code,503)
         self.assertNotIn("secret",str(result)+str(e.status()))
+
+class DirectTests(unittest.TestCase):
+    def make_client(self,status=200,body=None,reset=None):
+        conn=Mock()
+        response=conn.getresponse.return_value
+        response.status=status
+        response.getheader.return_value=reset
+        response.read.return_value=json.dumps(body if body is not None else {"code":0,"data":{"address":MINT,"price":{"price":"1"}}}).encode()
+        factory=Mock(return_value=conn)
+        return DirectInfo(lambda:"fixture-key",factory),conn,factory
+    def test_https_route_and_connection_reuse(self):
+        d,c,f=self.make_client()
+        self.assertEqual(d(MINT)["data"]["address"],MINT)
+        self.assertEqual(d(MINT)["code"],0)
+        self.assertEqual(f.call_count,1)
+        requests=c.request.call_args_list
+        self.assertEqual(len(requests),2)
+        ids=[]
+        for call in requests:
+            method,path=call.args
+            self.assertEqual(method,"GET")
+            self.assertEqual(urlsplit(path).path,"/v1/token/info")
+            query=parse_qs(urlsplit(path).query)
+            self.assertEqual(query["chain"],["sol"])
+            self.assertEqual(query["address"],[MINT])
+            self.assertNotIn("fixture-key",path)
+            self.assertEqual(call.kwargs["headers"]["X-APIKEY"],"fixture-key")
+            self.assertNotIn("X-Signature",call.kwargs["headers"])
+            ids.append(query["client_id"][0])
+        self.assertNotEqual(ids[0],ids[1])
+    def test_rate_limit_no_retry(self):
+        d,c,f=self.make_client(status=429)
+        with self.assertRaises(ReadFailure) as ctx:d(MINT)
+        self.assertEqual(ctx.exception.scope,"account")
+        self.assertEqual(ctx.exception.wait,300)
+        c.request.assert_called_once()
+        c.close.assert_called_once()
+    def test_redirect_refused(self):
+        d,c,f=self.make_client(status=302)
+        with self.assertRaises(ReadFailure):d(MINT)
+        c.request.assert_called_once()
+    def test_bad_json_and_invalid_mint(self):
+        d,c,f=self.make_client()
+        with self.assertRaises(ValueError):d("invalid")
+        c.request.assert_not_called()
+        c.getresponse.return_value.read.return_value=b"not json"
+        with self.assertRaises(ReadFailure) as ctx:d(MINT)
+        self.assertEqual(ctx.exception.code,"GMGN_INVALID_JSON")
+    def test_direct_engine_uses_shared_throttle_and_no_cli_fallback(self):
+        guard=Mock();guard.lock=threading.RLock();guard.paused=False;guard.failed=False;guard.path="ready"
+        runner=Mock()
+        engine=Engine(threading.Lock(),guard,runner,True)
+        engine.direct=Mock(return_value={"code":0,"data":{"address":MINT,"price":{"price":"1"}}})
+        req={"action":"info","address":MINT,"approved":True}
+        code,result=engine.query(req)
+        self.assertEqual((code,result["transport"]),(200,"DIRECT_HTTPS"))
+        self.assertEqual(engine.query(req,fresh=True)[0],429)
+        engine.next=0
+        engine.direct.side_effect=ReadFailure("GMGN_RATE_LIMIT",300,"account",429)
+        self.assertEqual(engine.query(req,fresh=True)[0],429)
+        runner.assert_not_called()
+        engine.next=0
+        self.assertEqual(engine.query(req,fresh=True)[1]["error"],"GMGN_RATE_LIMIT")
