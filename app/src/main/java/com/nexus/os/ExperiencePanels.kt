@@ -16,7 +16,7 @@ internal val ExperienceDarkAccents=listOf(0xffc9b8ff,0xffa8d3ff,0xff9bdecb,0xfff
 internal fun ExperienceSettings(arabic:Boolean,accent:Int,compact:Boolean,showClock:Boolean,showWidgets:Boolean,
     onAccent:(Int)->Unit,onCompact:(Boolean)->Unit,onClock:(Boolean)->Unit,onWidgets:(Boolean)->Unit){
     fun tr(a:String,e:String)=if(arabic)a else e
-    Text(tr("تخصيص الواجهة","Appearance"),style=MaterialTheme.typography.titleMedium)
+    ModuleHeading("settings",tr("هوية الألوان","Color theme"),tr("معاينة الهوية الحالية","Current theme preview"),Icons.Outlined.Palette)
     ExperienceAccents.chunked(2).forEachIndexed{line,colors->
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
             colors.forEachIndexed{column,c->
@@ -26,6 +26,8 @@ internal fun ExperienceSettings(arabic:Boolean,accent:Int,compact:Boolean,showCl
             }
         }
     }
+    HorizontalDivider()
+    Text(tr("تخطيط الرئيسية","Home layout"),style=MaterialTheme.typography.titleMedium)
     listOf(Triple(tr("عرض مضغوط","Compact layout"),compact,onCompact),Triple(tr("ساعة الرئيسية","Home clock"),showClock,onClock),Triple(tr("ويدجت الرئيسية","Home widgets"),showWidgets,onWidgets)).forEach{(title,value,change)->
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text(title,Modifier.weight(1f));Switch(value,change)}
     }
@@ -36,7 +38,7 @@ internal fun ExperienceSettings(arabic:Boolean,accent:Int,compact:Boolean,showCl
 internal fun NexusActivityCenter(bridge:NexusChatState,arabic:Boolean,openTasks:Int,doneTasks:Int,open:(String)->Unit){
     fun tr(a:String,e:String)=if(arabic)a else e
     Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-        Text(tr("مركز النشاط","Activity center"),style=MaterialTheme.typography.titleLarge)
+        ModuleHeading("activity",tr("مركز النشاط","Activity center"),tr("ملخص العمليات والمهام","Operations and tasks"),Icons.Outlined.Notifications)
         Text(tr("حالة مباشرة عند فتح الشاشة، وليست إشعارات خلفية.","Live in-app status, not background notifications."),style=MaterialTheme.typography.labelSmall)
         ListItem(headlineContent={Text(tr("حالة الوكيل","Agent status"))},supportingContent={Text(if(bridge.busy||bridge.agentBusy)tr("عملية جارية","Operation active") else if(bridge.connected)tr("متصل","Connected") else tr("غير متصل","Disconnected"))},leadingContent={Icon(Icons.Outlined.SmartToy,null)},trailingContent={TextButton(onClick={open("ai")}){Text(tr("فتح","Open"))}})
         if(bridge.error.isNotBlank())Text(bridge.error.take(240),color=MaterialTheme.colorScheme.error)

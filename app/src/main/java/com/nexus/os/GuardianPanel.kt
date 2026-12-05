@@ -1,6 +1,8 @@
 package com.nexus.os
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -61,7 +63,7 @@ internal fun GuardianPanel(state:NexusChatState,arabic:Boolean,open: (String)->U
     val paused=current?.optBoolean("paused",true)!=false
     Card(Modifier.fillMaxWidth()){
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
-            Text("Nexus Guardian",style=MaterialTheme.typography.headlineSmall)
+            ModuleHeading("guardian","Nexus Guardian",tr("سياسات الأذونات","Permission policy"),Icons.Outlined.Shield)
             Text(tr("سياسات التشخيص ومرشحات Forge والتخطيط والتعديل والاختبار. لا يعزل Termux أو يتحكم بالتطبيقات الأخرى.",
                 "Policy gate for diagnostics, Forge preparation, planning, edits and tests. Not Termux isolation or control of other apps."))
             if(!state.connected)Button(onClick={open("ai")}){Text(tr("اربط الوكيل","Pair agent"))}

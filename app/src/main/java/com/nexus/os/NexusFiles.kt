@@ -128,8 +128,7 @@ internal fun NexusFiles(arabic:Boolean,openAi:(String)->Boolean){
     }
     Card(Modifier.fillMaxWidth()){
         Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
-            Text("Nexus Files",style=MaterialTheme.typography.titleLarge)
-            Text(tr("مساحة Nexus الخاصة · ملفات نصية حتى 128 KiB","Private Nexus workspace · text files up to 128 KiB"),style=MaterialTheme.typography.labelSmall)
+            ModuleHeading("files","Nexus Files",tr("مساحة خاصة · ملفات نصية حتى 128 KiB","Private workspace · text up to 128 KiB"),Icons.Outlined.Folder)
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
                 Button(onClick={name="";action="create"},enabled=!busy,modifier=Modifier.weight(1f).heightIn(min=48.dp)){Icon(Icons.Outlined.Add,null);Text(tr("ملف جديد","New file"))}
                 OutlinedButton(onClick={importPicker.launch(arrayOf("*/*"))},enabled=!busy,modifier=Modifier.weight(1f).heightIn(min=48.dp)){Text(tr("استيراد","Import"))}
@@ -148,7 +147,7 @@ internal fun NexusFiles(arabic:Boolean,openAi:(String)->Boolean){
         key(item.name){
             Card(Modifier.fillMaxWidth()){
                 Row(Modifier.padding(horizontal=10.dp,vertical=2.dp).heightIn(min=56.dp),verticalAlignment=Alignment.CenterVertically){
-                    Icon(Icons.Outlined.Description,null,tint=MaterialTheme.colorScheme.primary)
+                    ModuleIcon("files",Icons.Outlined.Description,Modifier.size(38.dp))
                     Spacer(Modifier.width(8.dp))
                     Column(Modifier.weight(1f)){
                         ConversationText(item.name,style=MaterialTheme.typography.titleSmall)

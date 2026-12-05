@@ -9,6 +9,8 @@ import android.os.Process
 import android.os.StatFs
 import android.os.SystemClock
 import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -95,7 +97,7 @@ internal fun SupervisorPanel(state:NexusChatState,arabic:Boolean,battery:Int?,op
     }
     Card(Modifier.fillMaxWidth()){
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
-            Text("Nexus Supervisor",style=MaterialTheme.typography.headlineSmall)
+            ModuleHeading("system","Nexus Supervisor",tr("مراقبة موارد الجهاز","Device resource monitor"),Icons.Outlined.Memory)
             Text(tr("قياسات مباشرة كل 5 ثوان أثناء فتح هذه الشاشة.","Live samples every 5 seconds while this screen is open."))
             TechnicalText("Android "+Build.VERSION.RELEASE+" · "+Build.SUPPORTED_ABIS.joinToString())
             if(deviceError)Text(tr("تعذر قراءة معلومات الجهاز","Device telemetry unavailable"),color=MaterialTheme.colorScheme.error)

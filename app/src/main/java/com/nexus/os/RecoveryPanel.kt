@@ -3,6 +3,8 @@ package com.nexus.os
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -92,7 +94,7 @@ internal fun RecoveryPanel(state:NexusChatState,arabic:Boolean,onRestored:()->Un
     }
     Card(Modifier.fillMaxWidth()){
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
-            Text("Nexus Recovery",style=MaterialTheme.typography.headlineSmall)
+            ModuleHeading("recovery","Nexus Recovery",tr("نسخ واستعادة محلية","Local backup and restore"),Icons.Outlined.Restore)
             Text(tr("نسخ البيانات المحلية: المحادثات والمهام والمكتبة واللغة والمظهر.","Local data: chats, tasks, library, language and theme."))
             Text(tr("ملف JSON غير مشفّر. قد تحتوي النصوص والكود على أسرار أدخلتها بنفسك. احفظه في مكان خاص؛ لا ترفعه لخدمة عامة.",
                 "Unencrypted JSON. Chats or code may contain secrets you entered. Store privately; do not upload publicly."),color=MaterialTheme.colorScheme.error)

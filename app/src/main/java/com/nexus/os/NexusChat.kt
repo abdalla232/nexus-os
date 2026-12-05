@@ -221,7 +221,8 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
         }
     }
     Column(modifier.padding(bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Surface(shape=MaterialTheme.shapes.large,color=MaterialTheme.colorScheme.surfaceContainerLow,modifier=Modifier.fillMaxWidth()) { Column(Modifier.padding(6.dp),verticalArrangement=Arrangement.spacedBy(2.dp)) {
+        Row(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.SpaceEvenly) {
             TextButton(enabled = !state.busy && !state.agentBusy, onClick = { history = true }) { Text(tr("الجلسات", "Chats")) }
             TextButton(enabled = !state.busy && !state.agentBusy && state.sessions.size < 8, onClick = { state.newChat() }) { Text(tr("+ جديدة", "+ New")) }
             TextButton(enabled = !state.busy && !state.agentBusy && state.connected, onClick = { settings = true }) { Text(tr("النموذج", "Model")) }
@@ -229,6 +230,7 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
         }
         if (state.connected) TechnicalText(state.model + " · " + state.effort + if (state.fast) " · Fast" else "", style = MaterialTheme.typography.labelMedium)
         else Text(tr("غير متصل — مختبر محلي", "Disconnected — local lab"), style = MaterialTheme.typography.labelMedium)
+        }}
         if (!state.connected) {
             Text(tr("مختبر نصي فقط. لا تستخدم بيانات حساسة. المحادثات تحفظ محلياً.", "Text-only lab. No sensitive data. Chats are stored locally."), style = MaterialTheme.typography.bodySmall)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

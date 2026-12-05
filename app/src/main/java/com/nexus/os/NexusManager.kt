@@ -1,6 +1,8 @@
 package com.nexus.os
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -37,31 +39,28 @@ private suspend fun managerRequest(token:String, path:String, body:JSONObject?=n
 
 @Composable
 internal fun NexusApps(arabic:Boolean, open:(String)->Unit) {
-    fun tr(ar:String,en:String)=if(arabic) ar else en
+    fun tr(a:String,e:String)=if(arabic)a else e
     var query by remember{mutableStateOf("")}
-    Card(Modifier.fillMaxWidth()){
-        Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
-            Text("Nexus App Center",style=MaterialTheme.typography.titleLarge)
-            OutlinedTextField(query,{query=it.take(80)},singleLine=true,label={Text(tr("بحث عن وحدة","Find module"))},modifier=Modifier.fillMaxWidth())
-            listOf(
-                "gmgn" to tr("GMGN Engine — بيانات الاشتراك","GMGN Engine — subscription data"),
-                "trading" to tr("Nexus Meme Desk — الميم كوين","Nexus Meme Desk — memecoins"),
-                "files" to tr("Nexus Files — الملفات والمحرر","Nexus Files — files and editor"),
-                "tasks" to tr("Nexus Tasks — المهام","Nexus Tasks — tasks"),
-                "activity" to tr("Nexus Activity — النشاط","Nexus Activity — activity"),
-                "ai" to tr("Nexus AI — الوكيل","Nexus AI — agent"),
-                "terminal" to tr("Nexus Terminal — الطرفية","Nexus Terminal — console"),
-                "tools" to tr("Termux — الأدوات","Termux — tools"),
-                "scripts" to tr("Scripts — السكربتات","Scripts — diagnostics"),
-                "skills" to tr("Skills — المهارات","Skills — catalog"),
-                "jobs" to tr("Jobs — سجل التنفيذ","Jobs — execution log"),
-                "library" to tr("Library — مكتبتي","Library — imported content"),
-                "guardian" to tr("Guardian — الحماية","Guardian — policy"),
-                "forge" to tr("Forge — التطوير","Forge — development"),
-                "recovery" to tr("Recovery — الاستعادة","Recovery — backup")
-            ).filter{it.second.contains(query,true)}.forEach{(id,title)->
-                FilledTonalButton(onClick={open(id)},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text(title)}
-            }
+    OutlinedTextField(query,{query=it.take(80)},singleLine=true,label={Text(tr("ابحث في التطبيقات","Search apps"))},modifier=Modifier.fillMaxWidth(),leadingIcon={Icon(Icons.Outlined.Search,null)})
+    val groups=listOf(
+        tr("مساحة العمل","Workspace") to listOf("ai","files","terminal","tasks","activity","library"),
+        tr("السوق والأبحاث","Market & research") to listOf("gmgn","trading"),
+        tr("أدوات التطوير","Developer tools") to listOf("tools","scripts","skills","jobs","forge"),
+        tr("النظام والحماية","System & security") to listOf("system","guardian","recovery","settings","updates"))
+    val extra=listOf(Tile("library","مكتبتي","Library",Icons.Outlined.Folder),
+        Tile("scripts","السكربتات","Scripts",Icons.Outlined.Code),Tile("jobs","سجل التنفيذ","Jobs",Icons.Outlined.History))
+    val all=tiles+extra
+    groups.forEach{(name,ids)->
+        val matching=ids.mapNotNull{id->all.firstOrNull{it.id==id}}.filter{it.ar.contains(query,true)||it.en.contains(query,true)||it.id.contains(query,true)}
+        if(matching.isNotEmpty()){
+            NexusSection(name)
+            matching.forEach{t->ModuleRow(t.id,tr(t.ar,t.en),when(t.id){
+                "gmgn"->tr("بيانات السوق والاشتراك","Market data & subscription")
+                "files"->tr("الملفات والمحرر","Files & editor")
+                "trading"->tr("المتابعة والمحاكاة","Watchlist & paper scenarios")
+                "forge"->tr("مرشحات التطوير","Development candidates")
+                else->tr("وحدة Nexus","Nexus module")
+            },t.icon){open(t.id)}}
         }
     }
 }
