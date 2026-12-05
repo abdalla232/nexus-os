@@ -1,6 +1,6 @@
 import unittest,threading
 from unittest.mock import Mock
-from nexus_gmgn import valid_mint,command,project,Engine
+from nexus_gmgn import valid_mint,command,project,Engine,ReadFailure,classify_failure
 MINT="So11111111111111111111111111111111111111112"
 
 class GmgnTests(unittest.TestCase):
@@ -63,8 +63,44 @@ class GmgnTests(unittest.TestCase):
         self.assertEqual(e.query(req)[0],200)
         self.assertTrue(e.query(req)[1]["cached"]);self.assertEqual(runner.call_count,1)
         self.assertEqual(e.query({**req,"action":"info"})[0],429)
-    def test_cooldown(self):
+    def engine(self,runner):
         guard=Mock();guard.lock=threading.RLock();guard.paused=False;guard.failed=False;guard.path="ready"
-        e=Engine(threading.Lock(),guard,Mock(side_effect=RuntimeError()),True)
-        req={"action":"security","address":MINT,"approved":True}
-        self.assertEqual(e.query(req)[0],503);self.assertEqual(e.query(req)[0],429)
+        return Engine(threading.Lock(),guard,runner,True)
+    def test_classification(self):
+        for text,code in [
+            ("error: unknown option '--limit'","GMGN_COMMAND"),
+            ("TypeError: fetch failed; ENOTFOUND","GMGN_NETWORK"),
+            ('{"code":401,"message":"invalid"}',"GMGN_AUTH"),
+            ("HTTP 503","GMGN_UPSTREAM"),
+            ("HTTP 400","GMGN_PROVIDER_REQUEST"),
+            ("unknown failure","GMGN_CLI_UNKNOWN")]:
+            self.assertEqual(classify_failure(text).code,code)
+        f=classify_failure('{"code":429,"error":"RATE_LIMIT_BANNED","reset_at":1785974440}',now=1785974400)
+        self.assertEqual((f.code,f.wait,f.scope),("GMGN_RATE_LIMIT",40,"account"))
+    def test_route_failure_not_account(self):
+        runner=Mock(side_effect=[ReadFailure("GMGN_NETWORK",10),{"rank":[]}])
+        e=self.engine(runner)
+        req={"action":"near","address":"","approved":True}
+        self.assertEqual(e.query(req)[1]["error"],"GMGN_NETWORK")
+        self.assertEqual(e.query(req)[0],409)
+        self.assertEqual(e.status()["cooldown_s"],0)
+        e.next=0
+        self.assertEqual(e.query({**req,"action":"trending"})[0],200)
+    def test_schema_not_account(self):
+        e=self.engine(Mock(return_value={"unexpected":[]}))
+        req={"action":"near","address":"","approved":True}
+        self.assertEqual(e.query(req)[1]["error"],"GMGN_SCHEMA")
+        self.assertEqual(e.status()["cooldown_s"],0)
+    def test_account_rate_limit(self):
+        runner=Mock(return_value={"code":429,"error":"RATE_LIMIT_BANNED"})
+        e=self.engine(runner)
+        req={"action":"near","address":"","approved":True}
+        self.assertEqual(e.query(req)[0],429)
+        e.next=0
+        self.assertEqual(e.query({**req,"action":"trending"})[1]["error"],"GMGN_RATE_LIMIT")
+        self.assertEqual(runner.call_count,1)
+    def test_redaction(self):
+        e=self.engine(Mock(side_effect=RuntimeError("secret-token-abcdef")))
+        code,result=e.query({"action":"near","address":"","approved":True})
+        self.assertEqual(code,503)
+        self.assertNotIn("secret",str(result)+str(e.status()))

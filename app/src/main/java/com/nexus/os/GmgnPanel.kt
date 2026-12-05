@@ -28,6 +28,39 @@ import java.net.URL
 import java.io.ByteArrayOutputStream
 import java.util.Locale
 
+private class GmgnFailure(val code:String,val retry:Int,val restriction:String):Exception(code)
+private fun gmgnMessage(e:Exception,arabic:Boolean):String{
+    fun tr(a:String,b:String)=if(arabic)a else b
+    if(e !is GmgnFailure)return when(e){
+        is java.net.SocketTimeoutException->tr("انتهت مهلة الاتصال بالجسر المحلي.","Local bridge timed out.")
+        is java.io.IOException->tr("تعذر الاتصال بجسر Termux.","Could not reach the Termux bridge.")
+        else->tr("رد الجسر غير صالح أو غير متوافق.","Invalid or incompatible bridge response.")
+    }
+    val message=when(e.code){
+        "GMGN_RATE_LIMIT"->tr("تجاوز حد طلبات اشتراك GMGN.","GMGN account rate limit reached.")
+        "GMGN_COMMAND"->tr("أمر أو خيار غير مدعوم في نسخة GMGN CLI.","Unsupported GMGN CLI command or option.")
+        "GMGN_PROVIDER_REQUEST"->tr("رفض GMGN معلمات الطلب أو المسار.","GMGN rejected the request parameters or route.")
+        "GMGN_SCHEMA"->tr("وصل الرد لكن بنية البيانات غير متوافقة مع المحرك.","Provider response schema is incompatible.")
+        "GMGN_INVALID_JSON"->tr("رد GMGN ليس JSON صالحاً.","GMGN output is not valid JSON.")
+        "GMGN_NETWORK"->tr("تعذر اتصال CLI بخدمة GMGN؛ تحقق من الشبكة وVPN.","CLI could not reach GMGN; check network and VPN.")
+        "GMGN_TIMEOUT"->tr("انتهت مهلة طلب GMGN.","GMGN request timed out.")
+        "GMGN_AUTH"->tr("رفض GMGN المصادقة أو الوصول؛ تحقق من إعداد الاشتراك المحلي.","GMGN rejected authentication or access; check local subscription settings.")
+        "GMGN_UPSTREAM"->tr("خدمة GMGN أعادت خطأ من الخادم.","GMGN returned a server error.")
+        "GMGN_CLI_MISSING"->tr("أداة gmgn-cli غير موجودة.","gmgn-cli not found.")
+        "GMGN_CLI_START"->tr("تعذر تشغيل أداة GMGN CLI.","Could not start GMGN CLI.")
+        "GMGN_OUTPUT_LIMIT"->tr("رد الخدمة تجاوز الحد الآمن للقراءة.","Service output exceeded the safe limit.")
+        "GMGN_CLI_UNKNOWN"->tr("فشل CLI؛ لم يتوفر دليل كافٍ لتحديد السبب.","CLI failed; exact cause not identified.")
+        "GMGN_LOCAL_INTERVAL"->tr("الفاصل المحلي بين الطلبات لم ينتهِ.","Local request interval has not elapsed.")
+        "GMGN_DISABLED"->tr("محرك GMGN غير مفعّل.","GMGN engine disabled.")
+        "GMGN_BUSY","BRIDGE_BUSY"->tr("المحرك مشغول بطلب آخر.","Engine busy with another operation.")
+        "GUARDIAN_PAUSED"->tr("Guardian أوقف السماح بالطلبات.","Guardian paused requests.")
+        "unauthorized"->tr("رمز الربط غير صالح؛ أعد الربط.","Invalid bridge token; pair again.")
+        "GMGN_READ_FAILED","GMGN_COOLDOWN"->tr("الجسر يستخدم معالجة الأخطاء القديمة؛ حدّثه.","Bridge uses legacy error handling; update it.")
+        else->tr("تعذر تنفيذ الطلب؛ السبب غير محدد.","Request failed; cause unknown.")
+    }
+    return message+if(e.retry>0)tr(" انتظر "+e.retry+" ثانية"+if(e.restriction=="route")" لهذا الطلب فقط." else "."," Wait "+e.retry+" s"+if(e.restriction=="route")" for this request only." else ".") else ""
+}
+
 private suspend fun gmgnRequest(token:String,path:String,data:JSONObject):JSONObject=withContext(Dispatchers.IO){
     check(path in listOf("status","read"))
     val c=URL("http://127.0.0.1:18765/gmgn/"+path).openConnection(Proxy.NO_PROXY) as HttpURLConnection
@@ -43,7 +76,7 @@ private suspend fun gmgnRequest(token:String,path:String,data:JSONObject):JSONOb
             while(true){val n=input.read(buf);if(n<0)break;check(out.size()+n<=65536);out.write(buf,0,n)}
         }
         val j=JSONObject(out.toString("UTF-8"))
-        check(code==200){j.optString("error","HTTP "+code)+" · "+j.optInt("retry_seconds",0)+" s"}
+        if(code!=200)throw GmgnFailure(j.optString("error","HTTP "+code),j.optInt("retry_seconds",0).coerceAtLeast(0),j.optString("scope"))
         j
     }finally{c.disconnect()}
 }
@@ -112,7 +145,7 @@ private fun mintShort(s:String)=if(s.length>14)s.take(6)+"…"+s.takeLast(4) els
                 }
                 status=gmgnRequest(token,"status",JSONObject())
             }catch(e:CancellationException){throw e}
-            catch(e:Exception){error=e.message?:tr("تعذر الاتصال","Request failed")
+            catch(e:Exception){error=gmgnMessage(e,arabic)
                 try{status=gmgnRequest(token,"status",JSONObject())}catch(c:CancellationException){throw c}catch(_:Exception){}}
             finally{busy=false}
         }
@@ -286,7 +319,18 @@ private fun mintShort(s:String)=if(s.length>14)s.take(6)+"…"+s.takeLast(4) els
             status?.let{s->
                 Row(Modifier.fillMaxWidth()){MarketStat(tr("الطلبات","Requests"),s.optInt("calls").toString(),Modifier.weight(1f));MarketStat(tr("Weight تقديري","Est. weight"),s.optInt("estimated_weight").toString(),Modifier.weight(1f))}
                 Row(Modifier.fillMaxWidth()){MarketStat(tr("التخزين المؤقت","Cache hits"),s.optInt("cache_hits").toString(),Modifier.weight(1f));MarketStat(tr("الأخطاء","Errors"),s.optInt("errors").toString(),Modifier.weight(1f))}
-                Row(Modifier.fillMaxWidth()){MarketStat(tr("آخر طلب","Last request"),if(s.isNull("last_ms"))"—" else s.optLong("last_ms").toString()+" ms",Modifier.weight(1f));MarketStat(tr("مهلة الانتظار","Cooldown"),s.optInt("cooldown_s").toString()+" s",Modifier.weight(1f))}
+                Row(Modifier.fillMaxWidth()){MarketStat(tr("آخر طلب","Last request"),if(s.isNull("last_ms"))"—" else s.optLong("last_ms").toString()+" ms",Modifier.weight(1f));MarketStat(tr("مهلة الحساب","Account cooldown"),s.optInt("cooldown_s").toString()+" s",Modifier.weight(1f))}
+            }
+            status?.optJSONObject("last_error")?.let{last->
+                Text(tr("آخر خطأ: ","Last error: ")+(labels[last.optString("action")]?:last.optString("action")),style=MaterialTheme.typography.titleSmall)
+                Text(gmgnMessage(GmgnFailure(last.optString("error"),0,last.optString("scope")),arabic),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.error)
+            }
+            status?.optJSONArray("route_cooldowns")?.let{a->
+                if(a.length()>0)Text(tr("طلبات بمهلة محلية (عند تحديث الحالة)","Local request cooldowns (at status refresh)"),style=MaterialTheme.typography.labelMedium)
+                for(i in 0 until a.length().coerceAtMost(12)){
+                    val row=a.getJSONObject(i)
+                    Text((labels[row.optString("action")]?:row.optString("action"))+" · "+row.optInt("retry_seconds")+" s",style=MaterialTheme.typography.labelSmall)
+                }
             }
             Text(tr("إحصاءات Nexus فقط، لا تمثل حصة حساب GMGN الكاملة.","Nexus counters only, not account-wide quota."),style=MaterialTheme.typography.bodySmall)
             OutlinedButton(onClick={request(null)},enabled=state.connected&&!busy,modifier=Modifier.fillMaxWidth()){Text(tr("تحديث حالة API","Refresh API status"))}

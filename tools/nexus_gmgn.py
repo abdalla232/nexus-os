@@ -42,9 +42,40 @@ def label(v):
 def fields(d,keys):
     return {k:number(d.get(k)) for k in keys}
 
+
+# Only fixed diagnostic codes leave this process. Never return CLI stderr, headers or keys.
+class ReadFailure(RuntimeError):
+    def __init__(self,code,wait=0,scope="route",status=503):
+        super().__init__(code)
+        self.code=code;self.wait=wait;self.scope=scope;self.status=status
+
+def classify_failure(text,now=None):
+    text=text[:65536]
+    upper=text.upper()
+    now=time.time() if now is None else now
+    def has(pattern):return re.search(pattern,upper) is not None
+    limited=has(r'\bRATE_LIMIT_(?:EXCEEDED|BANNED)\b|\bHTTP(?: STATUS)?[: ]+429\b|["\x27]?(?:CODE|STATUS)["\x27]?\s*:\s*429\b|TOO MANY REQUESTS')
+    if limited:
+        # Use a provider reset if explicitly exposed; otherwise conservative fallback.
+        matches=re.findall(r'(?:RESET_AT|X-RATELIMIT-RESET)["\x27]?\s*[:=]\s*["\x27]?(\d{10})(?!\d)',upper)
+        delay=max([math.ceil(int(x)-now) for x in matches]+[0])
+        if not matches:delay=300 if "RATE_LIMIT_BANNED" in upper else 15
+        return ReadFailure("GMGN_RATE_LIMIT",max(1,delay),"account",429)
+    if has(r'\bHTTP(?: STATUS)?[: ]+(?:401|403)\b|["\x27]?(?:CODE|STATUS)["\x27]?\s*:\s*(?:401|403)\b|\bUNAUTHORIZED\b|\bFORBIDDEN\b|INVALID API KEY|API KEY (?:IS )?(?:MISSING|REQUIRED|INVALID)|GMGN_API_KEY (?:IS )?(?:NOT SET|MISSING|REQUIRED)'):
+        return ReadFailure("GMGN_AUTH",15,"route",403)
+    if has(r'UNKNOWN (?:OPTION|COMMAND)|UNRECOGNIZED (?:OPTION|ARGUMENT)|INVALID --|MISSING REQUIRED ARGUMENT|REQUIRED OPTION|TOO MANY ARGUMENTS'):
+        return ReadFailure("GMGN_COMMAND",0,"route",422)
+    if has(r'\b(?:ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ENETUNREACH|EHOSTUNREACH|ETIMEDOUT|UND_ERR_CONNECT_TIMEOUT)\b|FETCH FAILED|NETWORK ERROR|CERTIFICATE (?:HAS EXPIRED|VERIFY FAILED)|TLS HANDSHAKE'):
+        return ReadFailure("GMGN_NETWORK",10,"route",503)
+    if has(r'\bHTTP(?: STATUS)?[: ]+5\d\d\b|["\x27]?(?:CODE|STATUS)["\x27]?\s*:\s*5\d\d\b'):
+        return ReadFailure("GMGN_UPSTREAM",15,"route",503)
+    if has(r'\bHTTP(?: STATUS)?[: ]+(?:400|404|422)\b|["\x27]?(?:CODE|STATUS)["\x27]?\s*:\s*(?:400|404|422)\b'):
+        return ReadFailure("GMGN_PROVIDER_REQUEST",0,"route",422)
+    return ReadFailure("GMGN_CLI_UNKNOWN",10,"route",503)
+
 def unwrap(raw):
     if isinstance(raw,dict) and "code" in raw:
-        if raw["code"] not in (0,"0"):raise ValueError("Provider rejected request")
+        if raw["code"] not in (0,"0"):raise classify_failure(json.dumps({k:raw[k] for k in ("code","error","message","reset_at") if k in raw}))
         return raw.get("data")
     return raw
 
@@ -133,20 +164,36 @@ def project(action,raw,address="",now=None,frame="1m"):
 
 def run_cli(args):
     exe=shutil.which("gmgn-cli")
-    if not exe:raise RuntimeError("CLI unavailable")
-    # Only existing configured executable; no shell, arbitrary arguments, or credential output.
-    with tempfile.TemporaryFile() as output:
-        p=subprocess.Popen([exe,*args],stdin=subprocess.DEVNULL,stdout=output,stderr=subprocess.DEVNULL,start_new_session=True)
+    if not exe:raise ReadFailure("GMGN_CLI_MISSING",0,"route",503)
+    # Anonymous temporary files, bounded reads, never log or return raw output.
+    env=dict(os.environ)
+    env["GMGN_RATE_LIMIT_AUTO_RETRY_MAX_WAIT_MS"]="0"
+    with tempfile.TemporaryFile() as output,tempfile.TemporaryFile() as errors:
+        try:
+            p=subprocess.Popen([exe,*args],stdin=subprocess.DEVNULL,stdout=output,stderr=errors,start_new_session=True,env=env)
+        except OSError:
+            raise ReadFailure("GMGN_CLI_START",0,"route",503) from None
         try:
             deadline=time.monotonic()+25
             while p.poll() is None:
-                if time.monotonic()>=deadline or os.fstat(output.fileno()).st_size>524288:raise RuntimeError("CLI time/output limit")
+                if time.monotonic()>=deadline:raise ReadFailure("GMGN_TIMEOUT",10,"route",504)
+                if os.fstat(output.fileno()).st_size>524288 or os.fstat(errors.fileno()).st_size>65536:
+                    raise ReadFailure("GMGN_OUTPUT_LIMIT",0,"route",502)
                 time.sleep(.1)
-            if p.returncode!=0:raise RuntimeError("CLI returned failure")
-            output.seek(0)
-            raw=output.read(524289)
-            if len(raw)>524288:raise RuntimeError("CLI output limit")
-            return json.loads(raw)
+            output.seek(0);errors.seek(0)
+            raw=output.read(524289);err=errors.read(65537)
+            if len(raw)>524288 or len(err)>65536:raise ReadFailure("GMGN_OUTPUT_LIMIT",0,"route",502)
+            if p.returncode!=0:
+                # Match known error markers in stderr, plus a structured stdout error if present.
+                evidence=err.decode("utf-8","replace")
+                try:
+                    parsed=json.loads(raw)
+                    if isinstance(parsed,dict) and parsed.get("code") not in (None,0,"0"):
+                        evidence+="\n"+json.dumps({k:parsed[k] for k in ("code","error","message","reset_at") if k in parsed})
+                except (ValueError,UnicodeError):pass
+                raise classify_failure(evidence)
+            try:return json.loads(raw)
+            except (ValueError,UnicodeError):raise ReadFailure("GMGN_INVALID_JSON",0,"route",502) from None
         finally:
             if p.poll() is None:
                 try:os.killpg(p.pid,signal.SIGKILL)
@@ -159,11 +206,15 @@ class Engine:
         self.enabled=(os.environ.get("NEXUS_GMGN_ENABLED")=="1") if enabled is None else enabled
         self.lock=threading.Lock();self.cache=OrderedDict();self.next=0;self.cooldown=0
         self.calls=0;self.hits=0;self.errors=0;self.weight=0;self.last_ms=None
+        self.route_cooldowns=OrderedDict();self.last_error=None
     def status(self):
         return {"enabled":self.enabled,"cli_present":shutil.which("gmgn-cli") is not None,
                 "calls":self.calls,"cache_hits":self.hits,"errors":self.errors,"estimated_weight":self.weight,
                 "last_ms":self.last_ms,"cooldown_s":max(0,int(self.cooldown-time.monotonic()+.999)),
-                "account_quota_verified":False}
+                "account_quota_verified":False,"last_error":self.last_error,
+                "route_cooldowns":[{"action":k[0],"frame":k[2] if k[0]=="candles" else None,
+                    "retry_seconds":max(0,math.ceil(v[0]-time.monotonic())),"error":v[1]}
+                    for k,v in list(self.route_cooldowns.items()) if v[0]>time.monotonic()]}
     def query(self,request):
         if not isinstance(request,dict) or set(request) not in ({"action","address","approved"},{"action","address","approved","frame"}) or request["approved"] is not True:raise ValueError("Explicit read approval required")
         action=request["action"];address=request["address"]
@@ -182,8 +233,10 @@ class Engine:
             if hit and now-hit[0]<30:
                 self.hits+=1
                 return 200,{**hit[1],"cached":True}
-            if now<self.cooldown:return 429,{"error":"GMGN_COOLDOWN","retry_seconds":int(self.cooldown-now+1)}
-            if now<self.next:return 429,{"error":"GMGN_LOCAL_INTERVAL"}
+            if now<self.cooldown:return 429,{"error":"GMGN_RATE_LIMIT","retry_seconds":math.ceil(self.cooldown-now),"scope":"account"}
+            blocked=self.route_cooldowns.get(key)
+            if blocked and now<blocked[0]:return 409,{"error":blocked[1],"retry_seconds":math.ceil(blocked[0]-now),"scope":"route"}
+            if now<self.next:return 429,{"error":"GMGN_LOCAL_INTERVAL","retry_seconds":math.ceil(self.next-now),"scope":"local"}
             if not self.shared.acquire(False):return 409,{"error":"BRIDGE_BUSY"}
             try:
                 self.next=now+3
@@ -192,17 +245,28 @@ class Engine:
                     request_time=int(time.time())
                     args=command(action,address,now=request_time,frame=frame)
                     raw=self.runner(args)
-                    result=project(action,raw,address,now=request_time,frame=frame)
+                    try:result=project(action,raw,address,now=request_time,frame=frame)
+                    except (ValueError,TypeError,KeyError,OverflowError):
+                        raise ReadFailure("GMGN_SCHEMA",0,"route",502) from None
                     with self.guardian.lock:
                         if self.guardian.paused or self.guardian.failed or self.guardian.path is None:return 409,{"error":"GUARDIAN_PAUSED"}
                     self.last_ms=int((time.monotonic()-now)*1000)
                     body={"source":"GMGN","action":action,"address":address,"retrieved_ms":int(time.time()*1000),
                           "cached":False,"elapsed_ms":self.last_ms,"estimated_weight":WEIGHT[action],**result}
+                    self.route_cooldowns.pop(key,None)
                     self.cache[key]=(time.monotonic(),body);self.cache.move_to_end(key)
                     while len(self.cache)>32:self.cache.popitem(last=False)
                     return 200,body
-                except (ValueError,OSError,RuntimeError,TypeError,KeyError,OverflowError,subprocess.SubprocessError):
-                    self.errors+=1;self.cooldown=time.monotonic()+300
-                    return 503,{"error":"GMGN_READ_FAILED","retry_seconds":300}
+                except (ValueError,OSError,RuntimeError,TypeError,KeyError,OverflowError,subprocess.SubprocessError) as exc:
+                    failure=exc if isinstance(exc,ReadFailure) else ReadFailure("GMGN_INTERNAL",0,"route",503)
+                    self.errors+=1
+                    self.last_error={"action":action,"error":failure.code,"scope":failure.scope,
+                                     "retry_seconds":failure.wait,"time_ms":int(time.time()*1000)}
+                    if failure.scope=="account":self.cooldown=max(self.cooldown,time.monotonic()+failure.wait)
+                    elif failure.wait>0:
+                        self.route_cooldowns[key]=(time.monotonic()+failure.wait,failure.code)
+                        self.route_cooldowns.move_to_end(key)
+                        while len(self.route_cooldowns)>64:self.route_cooldowns.popitem(last=False)
+                    return failure.status,{"error":failure.code,"retry_seconds":failure.wait,"scope":failure.scope,"action":action}
             finally:self.shared.release()
         finally:self.lock.release()
