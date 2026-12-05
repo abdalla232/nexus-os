@@ -87,7 +87,7 @@ private fun paperTime(ms:Long)=SimpleDateFormat("MM-dd HH:mm:ss",Locale.US).form
     var notice by remember{mutableStateOf("")}
     var pending by remember{mutableStateOf<JSONObject?>(null)}
     var pendingAction by remember{mutableStateOf("")}
-    var tab by remember{mutableIntStateOf(0)}
+    var tab by remember{mutableIntStateOf(if(validSolanaMint(initialMint))1 else 0)}
     var now by remember{mutableLongStateOf(System.currentTimeMillis())}
     val enabled=state.connected&&!busy
     val pos=wallet?.optJSONArray("positions")

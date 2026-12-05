@@ -125,7 +125,9 @@ class PaperEngine:
             if request!={}:raise PaperError("PAPER_INVALID")
         elif action=="open":
             if set(request)!={"id","mint","budget","fee","slippage","approved"} or request["approved"] is not True or not valid_id(request["id"]) or not valid_mint(request["mint"]):raise PaperError("PAPER_INVALID")
-            budget=micros(dec(request["budget"],"0.01","1000000"))
+            requested=dec(request["budget"],"0.01","1000000")
+            budget=micros(requested)
+            if Decimal(budget)/SCALE!=requested:raise PaperError("PAPER_INVALID")
             fee=dec(request["fee"],"0","10");slip=dec(request["slippage"],"0","20")
         elif action in ("close","mark"):
             if set(request)!={"id","approved"} or request["approved"] is not True or not valid_id(request["id"]):raise PaperError("PAPER_INVALID")
