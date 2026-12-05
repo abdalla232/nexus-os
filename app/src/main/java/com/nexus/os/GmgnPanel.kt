@@ -28,8 +28,8 @@ import java.net.URL
 import java.io.ByteArrayOutputStream
 import java.util.Locale
 
-private class GmgnFailure(val code:String,val retry:Int,val restriction:String):Exception(code)
-private fun gmgnMessage(e:Exception,arabic:Boolean):String{
+internal class GmgnFailure(val code:String,val retry:Int,val restriction:String):Exception(code)
+internal fun gmgnMessage(e:Exception,arabic:Boolean):String{
     fun tr(a:String,b:String)=if(arabic)a else b
     if(e !is GmgnFailure)return when(e){
         is java.net.SocketTimeoutException->tr("انتهت مهلة الاتصال بالجسر المحلي.","Local bridge timed out.")
@@ -101,7 +101,7 @@ private fun mintShort(s:String)=if(s.length>14)s.take(6)+"…"+s.takeLast(4) els
         Text(value,style=MaterialTheme.typography.titleSmall,fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis)
     }
 }
-@Composable internal fun GmgnPanel(state:NexusChatState,arabic:Boolean,openAi:(String)->Boolean,openDex:(String)->Unit){
+@Composable internal fun GmgnPanel(state:NexusChatState,arabic:Boolean,openAi:(String)->Boolean,openDex:(String)->Unit,openPaper:(String)->Unit){
     fun tr(a:String,e:String)=if(arabic)a else e
     val scope=rememberCoroutineScope()
     val clipboard=LocalClipboardManager.current
@@ -313,6 +313,7 @@ private fun mintShort(s:String)=if(s.length>14)s.take(6)+"…"+s.takeLast(4) els
                     OutlinedButton(onClick={analyze(r)},modifier=Modifier.fillMaxWidth()){Text(tr("تحليل Codex","Codex analysis"))}
                 }}
             }
+            Button(onClick={openPaper(mint)},enabled=validSolanaMint(mint)&&!busy,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text(tr("التداول الورقي","Paper trading"))}
             OutlinedButton(onClick={openDex(mint)},enabled=validSolanaMint(mint)&&!busy,modifier=Modifier.fillMaxWidth()){Text(tr("تحقق مستقل · DEX Screener","Cross-check · DEX Screener"))}
         }
         else->Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){

@@ -19,6 +19,7 @@ from nexus_forge_ui_developer import Developer, preview as developer_preview
 from nexus_forge_ui_tester import Tester, preview as tester_preview
 from nexus_forge_ui_builder import Builder, preview as builder_preview
 from nexus_gmgn import Engine as GmgnEngine
+from nexus_paper import PaperEngine, PaperError
 from nexus_forge_planner import Planner, metadata as forge_metadata, read_plan as forge_read_plan
 from nexus_agent import Proposals, INSTRUCTIONS, local_answer
 
@@ -33,6 +34,7 @@ FORGE_DEVELOPER = Developer(LOCK, GUARDIAN)
 FORGE_TESTER = Tester(LOCK, GUARDIAN)
 FORGE_BUILDER = Builder(LOCK, GUARDIAN, lambda:close_engine())
 GMGN = GmgnEngine(LOCK, GUARDIAN)
+PAPER = PaperEngine(GMGN, GUARDIAN)
 SUPERVISOR = Supervisor()
 PROPOSALS = Proposals(GUARDIAN)
 ACTIVE_LOCK = threading.Lock()
@@ -277,6 +279,13 @@ class Handler(base.Handler):
         global ACTIVE
         if not self.auth():
             self.fixed(401, {"error": "unauthorized"})
+            return
+        if self.path in ("/paper/status","/paper/open","/paper/close","/paper/mark"):
+            try:
+                code,result=PAPER.handle(self.path.rsplit("/",1)[-1],self.payload())
+                self.fixed(code,result)
+            except (PaperError,ValueError,TypeError,KeyError,OSError,RuntimeError):
+                self.fixed(400,{"error":"PAPER_INVALID"})
             return
         if self.path in ("/gmgn/status","/gmgn/read"):
             try:

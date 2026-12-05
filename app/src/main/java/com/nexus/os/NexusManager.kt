@@ -44,7 +44,7 @@ internal fun NexusApps(arabic:Boolean, open:(String)->Unit) {
     OutlinedTextField(query,{query=it.take(80)},singleLine=true,label={Text(tr("ابحث في التطبيقات","Search apps"))},modifier=Modifier.fillMaxWidth(),leadingIcon={Icon(Icons.Outlined.Search,null)})
     val groups=listOf(
         tr("مساحة العمل","Workspace") to listOf("ai","files","terminal","tasks","activity","library"),
-        tr("السوق والأبحاث","Market & research") to listOf("gmgn","trading"),
+        tr("السوق والأبحاث","Market & research") to listOf("gmgn","trading","paper"),
         tr("أدوات التطوير","Developer tools") to listOf("tools","scripts","skills","jobs","forge"),
         tr("النظام والحماية","System & security") to listOf("system","guardian","recovery","settings","updates"))
     val extra=listOf(Tile("library","مكتبتي","Library",Icons.Outlined.Folder),
@@ -56,6 +56,7 @@ internal fun NexusApps(arabic:Boolean, open:(String)->Unit) {
             NexusSection(name)
             matching.forEach{t->ModuleRow(t.id,tr(t.ar,t.en),when(t.id){
                 "gmgn"->tr("بيانات السوق والاشتراك","Market data & subscription")
+                "paper"->tr("محفظة وصفقات افتراضية","Virtual wallet & positions")
                 "files"->tr("الملفات والمحرر","Files & editor")
                 "trading"->tr("المتابعة والمحاكاة","Watchlist & paper scenarios")
                 "forge"->tr("مرشحات التطوير","Development candidates")
