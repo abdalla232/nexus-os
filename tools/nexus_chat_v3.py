@@ -181,7 +181,8 @@ class Engine(base.WarmCodex):
         chunks = []
         size = 0
         first = None
-        market_tools = MarketTools(GMGN, MARKET, GUARDIAN, self.cancel) if self.experimental_api else None
+        market_tools = MarketTools(GMGN, MARKET, GUARDIAN, self.cancel, social=SOCIAL,
+                                   social_enabled=os.environ.get("NEXUS_CHAT_SOCIAL_READS") == "1") if self.experimental_api else None
         seen_calls = set()
         while True:
             m = self.recv(deadline)
