@@ -12,7 +12,7 @@ import uuid
 from pathlib import Path
 
 from nexus_capabilities import CATALOG, capability_rows
-from nexus_plan import PLAN_ID, valid_steps, execute_plan
+from nexus_plan import PLAN_ID, valid_steps, execute_plan, valid_adaptive, execute_adaptive
 
 SKILLS = ("nexus-codex-integration", "nexus-forge-workflow", "nexus-mobile-qa",
           "nexus-release-guardian", "nexus-runtime-compat")
@@ -64,7 +64,7 @@ class Registry:
                         if row["script"] == PLAN_ID:
                             try:
                                 plan = json.loads(row["log"])
-                                if plan.get("workflow") != "multi_step_v1":
+                                if plan.get("workflow") not in {"multi_step_v1", "adaptive_v1"}:
                                     raise ValueError()
                                 plan["state"] = "INTERRUPTED"
                                 for step in plan["steps"]:
@@ -129,12 +129,12 @@ class Registry:
             raise ValueError("unknown script")
         return self._start(name)
 
-    def start_plan(self, steps, authorize):
-        if not valid_steps(steps) or not callable(authorize):
+    def start_plan(self, steps, authorize, adaptive=False):
+        if not (valid_adaptive(steps) if adaptive else valid_steps(steps)) or not callable(authorize):
             raise ValueError("invalid plan")
-        return self._start(PLAN_ID, tuple(steps), authorize)
+        return self._start(PLAN_ID, tuple(steps), authorize, adaptive)
 
-    def _start(self, name, steps=None, authorize=None):
+    def _start(self, name, steps=None, authorize=None, adaptive=False):
         with self.lock:
             if name == "api_anything_read" and self.api_read_last is not None and time.time() - self.api_read_last < 60:
                 return None
@@ -143,7 +143,7 @@ class Registry:
             row = {"id": str(uuid.uuid4()), "script": name, "status": "QUEUED",
                    "started": int(time.time()), "elapsed_ms": 0, "log": ""}
             if steps:
-                row["log"] = json.dumps({"workflow":"multi_step_v1","state":"QUEUED","steps":[{"tool":step,"status":"PENDING"} for step in steps]}, separators=(",",":"))
+                row["log"] = json.dumps({"workflow":"adaptive_v1" if adaptive else "multi_step_v1","state":"QUEUED","steps":[dict(tool=step,status="PENDING", **({"role":("ROOT","ON_SUCCESS","ON_PARTIAL")[i]} if adaptive else {})) for i,step in enumerate(steps)]}, separators=(",",":"))
             stop = threading.Event()
             previous = self.rows[:]
             self.rows.insert(0, row)
@@ -159,7 +159,7 @@ class Registry:
             self.cancel[row["id"]] = stop
             try:
                 target = self._run if steps is None else self._run_plan
-                args = (row, stop) if steps is None else (row, stop, steps, authorize)
+                args = (row, stop) if steps is None else (row, stop, steps, authorize, adaptive)
                 threading.Thread(target=target, args=args, daemon=True,
                                  name="nexus-diagnostic").start()
             except Exception:
@@ -288,7 +288,7 @@ class Registry:
                 log += " Memory commit may already have completed; a repeated approved review is deduplicated."
             self._finish(row, status, log, started)
 
-    def _run_plan(self, row, stop, steps, authorize):
+    def _run_plan(self, row, stop, steps, authorize, adaptive=False):
         started = time.monotonic()
         status, log = "FAILED", row["log"]
         def checkpoint(payload):
@@ -301,9 +301,13 @@ class Registry:
                 return not self.ledger_error
         try:
             if self._begin(row, stop):
-                status, payload = execute_plan(steps, lambda name: authorize(name, row["id"]),
+                runner = execute_adaptive if adaptive else execute_plan
+                status, payload = runner(steps, lambda name: authorize(name, row["id"]),
                                                lambda name: self._execute(name, stop),
                                                stop.is_set, checkpoint)
+                if status == "PARTIAL":
+                    # Preserve existing terminal job status schema; the payload retains semantic PARTIAL.
+                    status = "COMPLETED"
                 if status in {"STOPPED", "TIMEOUT", "FAILED"} and "session_learn" in steps:
                     payload["note"] = "If interrupted during memory write, commit may have completed; repeat approved review to verify."
                 log = json.dumps(payload, separators=(",", ":"), ensure_ascii=True)
