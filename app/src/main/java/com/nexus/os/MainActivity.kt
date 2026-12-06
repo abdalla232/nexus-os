@@ -136,7 +136,7 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
     BackHandler(screen!="home") { screen="home" }
     val colors=nexusColors(dark,accent)
     MaterialTheme(colorScheme=colors,shapes=NexusShapes,typography=NexusTypography) {
-        CompositionLocalProvider(LocalLayoutDirection provides if(arabic) LayoutDirection.Rtl else LayoutDirection.Ltr) {
+        CompositionLocalProvider(LocalLayoutDirection provides if(arabic) LayoutDirection.Rtl else LayoutDirection.Ltr, LocalContentColor provides colors.onBackground) {
             val background=if(dark) listOf(androidx.compose.ui.graphics.lerp(colors.background,colors.primary,.055f),colors.background,colors.background)
             else listOf(androidx.compose.ui.graphics.lerp(colors.background,colors.primary,.13f),colors.surface,androidx.compose.ui.graphics.lerp(colors.background,colors.primary,.16f))
             Column(Modifier.fillMaxSize().background(Brush.verticalGradient(background)).safeDrawingPadding().imePadding().padding(horizontal=if(compact)12.dp else 16.dp)) {
@@ -145,7 +145,7 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                     else Surface(Modifier.size(46.dp),shape=MaterialTheme.shapes.medium,color=colors.primaryContainer,border=androidx.compose.foundation.BorderStroke(1.dp,colors.primary.copy(alpha=.45f))){Box(contentAlignment=Alignment.Center){Text("N",fontSize=27.sp,fontWeight=FontWeight.Bold,color=colors.primary)}}
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(if(screen=="home") "Nexus OS" else if(screen=="tasks") tr("المهام","Tasks") else if(screen=="scripts") tr("السكربتات","Scripts") else if(screen=="jobs") tr("سجل التنفيذ","Jobs") else if(screen=="library") tr("مكتبتي","Library") else tiles.firstOrNull{it.id==screen}?.let{tr(it.ar,it.en)} ?: "Nexus OS",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
+                        Text(if(screen=="home") "Nexus OS" else if(screen=="tasks") tr("المهام","Tasks") else if(screen=="scripts") tr("السكربتات","Scripts") else if(screen=="jobs") tr("سجل التنفيذ","Jobs") else if(screen=="library") tr("مكتبتي","Library") else tiles.firstOrNull{it.id==screen}?.let{tr(it.ar,it.en)} ?: "Nexus OS",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold,color=colors.onBackground,maxLines=1,overflow=TextOverflow.Ellipsis)
                         Text(if(screen=="home") "PRO / WORKSPACE" else "NEXUS / PRO",style=MaterialTheme.typography.labelSmall,color=colors.primary,fontWeight=FontWeight.Medium)
                     }
                     NexusHeaderAction(Icons.Outlined.Settings,tr("الإعدادات","Settings")){screen="settings"}
@@ -156,9 +156,9 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                     when(screen) {
                         "home" -> {
                             NexusGlassCard(Modifier.fillMaxWidth()) {
-                                Column(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(colors.surface,colors.primaryContainer))).padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+                                Column(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(colors.surface,colors.primaryContainer))).padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
                                     Text("NEXUS TERMINAL",style=MaterialTheme.typography.labelMedium,color=colors.primary,fontWeight=FontWeight.Bold)
-                                    Text(tr("مركز السوق والأبحاث","Market & research terminal"),style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
+                                    Text(tr("مركز السوق والأبحاث","Market & research terminal"),style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold,color=colors.onSurface)
                                     Text(tr("Solana · Pump.fun · PumpSwap · محاكاة فقط","Solana · Pump.fun · PumpSwap · Paper only"),style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
                                     Text(if(bridge.connected)tr("تم ربط الجسر","Bridge paired")else tr("الجسر غير مرتبط","Bridge not paired"),style=MaterialTheme.typography.labelMedium,color=if(bridge.connected)colors.primary else colors.onSurfaceVariant)
                                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
@@ -169,11 +169,11 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                                 }
                             }
                             if(showClock)Surface(Modifier.fillMaxWidth(),shape=MaterialTheme.shapes.large,color=colors.surface,border=androidx.compose.foundation.BorderStroke(1.dp,colors.outlineVariant)){
-                                Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
-                                    Text(tr("مساحة Nexus","Nexus workspace"),style=MaterialTheme.typography.labelMedium,color=colors.onPrimaryContainer)
+                                Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
+                                    Text(tr("مساحة Nexus","Nexus workspace"),style=MaterialTheme.typography.labelSmall,color=colors.onSurfaceVariant)
                                     Row(verticalAlignment=Alignment.CenterVertically){
                                         Column(Modifier.weight(1f)){
-                                            Text(SimpleDateFormat("HH:mm",Locale.getDefault()).format(Date(now)),fontSize=30.sp,fontWeight=FontWeight.Bold,color=colors.onSurface)
+                                            Text(SimpleDateFormat("HH:mm",Locale.getDefault()).format(Date(now)),fontSize=23.sp,fontWeight=FontWeight.Bold,color=colors.onSurface)
                                             Text(SimpleDateFormat("EEE, d MMM",if(arabic) Locale.forLanguageTag("ar") else Locale.ENGLISH).format(Date(now)),style=MaterialTheme.typography.bodyMedium,color=colors.onPrimaryContainer)
                                         }
                                         Column(horizontalAlignment=Alignment.End){
@@ -181,7 +181,7 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                                             Text(battery?.let{"${it}%"}?:"—",style=MaterialTheme.typography.titleLarge,color=colors.onPrimaryContainer)
                                         }
                                     }
-                                    battery?.let{LinearProgressIndicator(progress={it.coerceIn(0,100)/100f},modifier=Modifier.fillMaxWidth().height(5.dp))}
+                                    battery?.let{LinearProgressIndicator(progress={it.coerceIn(0,100)/100f},modifier=Modifier.fillMaxWidth().height(3.dp))}
                                 }
                             }
                             if(showWidgets){
