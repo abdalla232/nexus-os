@@ -68,7 +68,7 @@ internal suspend fun gmgnRequest(token:String,path:String,data:JSONObject):JSONO
 
 internal suspend fun marketBridgeRequest(token:String,path:String,data:JSONObject):JSONObject=withContext(Dispatchers.IO){
     check(path in listOf("gmgn/status","gmgn/read","market/status","market/start","market/stop",
-        "market/pause","market/resume","market/close","market/fund","market/lab","market/audit","market/review","social/read"))
+        "market/pause","market/resume","market/close","market/fund","market/lab","market/audit","market/review","market/mission","social/read"))
     val c=URL("http://127.0.0.1:18765/"+path).openConnection(Proxy.NO_PROXY) as HttpURLConnection
     try{
         c.instanceFollowRedirects=false;c.useCaches=false;c.connectTimeout=3000;c.readTimeout=35000

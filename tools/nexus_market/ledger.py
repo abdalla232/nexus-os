@@ -25,6 +25,9 @@ CREATE TABLE IF NOT EXISTS funding(
 CREATE TABLE IF NOT EXISTS sessions(
     id TEXT PRIMARY KEY, mints TEXT NOT NULL, strategy TEXT NOT NULL, started_ms INTEGER NOT NULL,
     state TEXT NOT NULL, ended_ms INTEGER);
+CREATE TABLE IF NOT EXISTS missions(
+    session TEXT PRIMARY KEY REFERENCES sessions(id), goal TEXT NOT NULL CHECK(goal IN ('observe','paper')),
+    security TEXT NOT NULL, summary TEXT);
 CREATE TABLE IF NOT EXISTS positions(
     mint TEXT PRIMARY KEY, pool TEXT NOT NULL, cost INTEGER NOT NULL CHECK(cost>0),
     quantity TEXT NOT NULL, entry_usd TEXT NOT NULL, opened_ms INTEGER NOT NULL,
@@ -100,10 +103,12 @@ class Ledger:
         with self.transaction() as db:
             db.execute("UPDATE sessions SET state='RECOVERED',ended_ms=? WHERE ended_ms IS NULL", (now,))
 
-    def start(self, mints, strategy, now):
+    def start(self, mints, strategy, now, goal=None):
         session = str(uuid.uuid4())
         with self.transaction() as db:
             current = self.positions(db)
+            if goal is not None and current:
+                raise ValueError("MISSION_OPEN_POSITIONS")
             if current and (
                 any(mint not in mints for mint in current)
                 or any(row["strategy"] != strategy for row in current.values())
@@ -113,6 +118,8 @@ class Ledger:
                 raise ValueError("SESSION_ACTIVE")
             db.execute("INSERT INTO sessions VALUES(?,?,?,?,?,NULL)",
                        (session, encode(mints), strategy, now, "STARTING"))
+            if goal is not None:
+                db.execute("INSERT INTO missions VALUES(?,?,?,NULL)",(session,goal,encode({"state":"UNKNOWN","reason":"PENDING"})))
         return session
 
     def finish(self, session, state, now):

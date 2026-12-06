@@ -298,7 +298,7 @@ class Handler(base.Handler):
                 self.fixed(400,{"error":"SOCIAL_INVALID_REQUEST"})
             return
         if self.path in ("/market/status", "/market/start", "/market/stop", "/market/pause",
-                         "/market/resume", "/market/fund", "/market/close", "/market/lab", "/market/audit", "/market/review"):
+                         "/market/resume", "/market/fund", "/market/close", "/market/lab", "/market/audit", "/market/review", "/market/mission"):
             try:
                 code, result = MARKET.handle(self.path.rsplit("/", 1)[-1], self.payload())
                 self.fixed(code, result)
@@ -307,7 +307,7 @@ class Handler(base.Handler):
             except (OSError, sqlite3.Error):
                 self.fixed(503, {"error": "AUTOTRADE_STORAGE"})
             except (ValueError, TypeError, KeyError, RuntimeError) as error:
-                codes = {"AUDIT_INTERVAL", "AUTOTRADE_BUSY", "RECOVERED_SELECTION", "FUNDING_CONFLICT"}
+                codes = {"AUDIT_INTERVAL", "AUTOTRADE_BUSY", "RECOVERED_SELECTION", "FUNDING_CONFLICT", "MISSION_OPEN_POSITIONS", "INVALID_MISSION_GOAL"}
                 code = str(error)
                 self.fixed(400, {"error": code if code in codes else "AUTOTRADE_INVALID"})
             return
