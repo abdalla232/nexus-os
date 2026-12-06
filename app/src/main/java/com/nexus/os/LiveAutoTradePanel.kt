@@ -28,6 +28,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextDirection
+import java.math.BigDecimal
+import java.math.MathContext
 import androidx.compose.ui.unit.LayoutDirection
 import kotlin.math.roundToInt
 import androidx.compose.ui.text.input.KeyboardType
@@ -290,34 +293,27 @@ private fun marketLabel(value: String, arabic: Boolean): String {
     }
     }
 
-    AutoCard {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text("NEXUS / AUTOTRADE", style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-                Text(tr("محطة التداول", "Trading terminal"), style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold)
+    Surface(Modifier.fillMaxWidth(),shape=MaterialTheme.shapes.medium,color=MaterialTheme.colorScheme.surface,
+        border=androidx.compose.foundation.BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)) {
+        Column(Modifier.padding(horizontal=10.dp,vertical=4.dp),verticalArrangement=Arrangement.spacedBy(2.dp)) {
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Text("NEXUS / AUTOTRADE",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.primary,fontWeight=FontWeight.Bold)
+                    Text(tr("ورقي فقط","Paper only")+" · "+(stream?.let(::label) ?: "—"),style=MaterialTheme.typography.labelSmall)
+                }
+                Text(if(bridgeReady)tr("استجاب الجسر","Bridge responded")else tr("الجسر غير جاهز","Bridge not ready"),
+                    color=if(bridgeReady)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,style=MaterialTheme.typography.labelSmall)
+                TextButton(onClick={refresh++},enabled=state.connected&&!busy,contentPadding=PaddingValues(horizontal=4.dp)) {
+                    Text(tr("تحديث","Refresh"),style=MaterialTheme.typography.labelMedium)
+                }
             }
-            AutoTag(tr("ورقي فقط", "PAPER ONLY"), MaterialTheme.colorScheme.primary)
-        }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            AutoTag(if (bridgeReady) tr("استجاب الجسر", "Bridge responded") else tr("الجسر غير جاهز", "Bridge not ready"),
-                if (bridgeReady) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
-            Spacer(Modifier.weight(1f))
-            TextButton(onClick = { refresh++ }, enabled = state.connected && !busy) {
-                Text(tr("تحديث", "Refresh"))
+            lastReadAt?.let { stamp ->
+                Text(tr("آخر رد محلي: ","Last local response: ")+java.text.SimpleDateFormat("HH:mm:ss",Locale.US).format(java.util.Date(stamp)),
+                    style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            if(error.isNotEmpty())Text(error,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.error)
+            if(!active && session?.optString("state")=="RECOVERED")Text(label("RECOVERED"),color=MaterialTheme.colorScheme.primary)
         }
-        if (!state.connected) NexusConnection(false, arabic)
-        if (error.isNotEmpty()) Text(error, style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.error)
-        lastReadAt?.let { stamp ->
-            Text(tr("آخر رد محلي: ", "Last local response: ") + java.text.SimpleDateFormat("HH:mm:ss", Locale.US).format(java.util.Date(stamp)),
-                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        if (stream != null) Text(label(stream), style = MaterialTheme.typography.labelMedium)
-        if (!active && session?.optString("state") == "RECOVERED")
-            Text(label("RECOVERED"), color = MaterialTheme.colorScheme.primary)
     }
 
     Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp),
@@ -343,7 +339,7 @@ private fun marketLabel(value: String, arabic: Boolean): String {
                 Column(Modifier.weight(1f)) {
                     Text(tr("المحفظة الورقية · USD", "Paper portfolio · USD"), style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(wallet?.usd("equity_cents") ?: "—", style = MaterialTheme.typography.headlineLarge,
+                    Text(wallet?.usd("equity_cents") ?: "—", style = MaterialTheme.typography.headlineMedium.copy(textDirection=TextDirection.Ltr),
                         fontWeight = FontWeight.Bold)
                 }
                 TextButton(onClick = { page = AutoPage.PORTFOLIO }) { Text(tr("التفاصيل", "Details")) }
@@ -353,12 +349,7 @@ private fun marketLabel(value: String, arabic: Boolean): String {
                 AutoMetric(tr("السيولة", "Cash"), wallet?.usd("cash_cents") ?: "—", Modifier.weight(1f))
                 AutoMetric(tr("المراكز", "Positions"), if (response == null) "—" else positions.size.toString(), Modifier.weight(1f))
             }
-            HorizontalDivider()
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AutoMetric(tr("المحقق", "Realized P&L"), wallet?.usd("realized_cents") ?: "—", Modifier.weight(1f), wallet?.value("realized_cents"))
-                AutoMetric(tr("أقصى تراجع", "Max drawdown"), wallet?.value("drawdown")?.let { marketNumber(100 * it) + "%" } ?: "—", Modifier.weight(1f))
-                AutoMetric(tr("الجلسة", "Session"), if (response == null) "—" else if(active) tr("نشطة","Active") else tr("متوقفة","Stopped"), Modifier.weight(1f))
-            }
+
         }
         AutoCard {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -380,7 +371,7 @@ private fun marketLabel(value: String, arabic: Boolean): String {
             }
             val chart = selected?.optJSONObject("chart")
             val recent = chart?.optJSONObject("forming") ?: chart?.rows("candles")?.lastOrNull()
-            Text(marketNumber(recent?.value("close")), style = MaterialTheme.typography.headlineSmall,
+            Text(autoPrice(recent?.value("close")), style = MaterialTheme.typography.headlineSmall.copy(textDirection=TextDirection.Ltr),
                 fontWeight = FontWeight.SemiBold)
             recent?.value("time")?.let { stamp ->
                 Text(tr("بداية الشمعة: ", "Candle start: ") + java.text.SimpleDateFormat("HH:mm:ss", Locale.US).format(java.util.Date(stamp.toLong())),
@@ -508,16 +499,16 @@ private fun marketLabel(value: String, arabic: Boolean): String {
             Text(label(evidence?.optString("regime", "UNKNOWN") ?: "UNKNOWN"),
                 color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleMedium)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AutoMetric(tr("الزخم البطيء %", "Slow change %"), marketNumber(evidence?.value("slow")), Modifier.weight(1f))
-                AutoMetric(tr("الزخم السريع %", "Fast change %"), marketNumber(evidence?.value("quick")), Modifier.weight(1f))
+                AutoMetric(tr("الزخم البطيء %", "Slow change %"), autoPercent(evidence?.value("slow")), Modifier.weight(1f))
+                AutoMetric(tr("الزخم السريع %", "Fast change %"), autoPercent(evidence?.value("quick")), Modifier.weight(1f))
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 AutoMetric(tr("صافي مشترين", "Net buyers"), marketNumber(evidence?.value("net_buyers")), Modifier.weight(1f))
                 AutoMetric(tr("بائعون فقط", "Sell only"), marketNumber(evidence?.value("sell_only")), Modifier.weight(1f))
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AutoMetric(tr("اتجاه المحافظ %", "Direction %"), marketNumber(evidence?.value("direction_pct")), Modifier.weight(1f))
-                AutoMetric(tr("تركيز التداول %", "Concentration %"), marketNumber(evidence?.value("wallet_concentration")?.times(100)), Modifier.weight(1f))
+                AutoMetric(tr("اتجاه المحافظ %", "Direction %"), autoPercent(evidence?.value("direction_pct")), Modifier.weight(1f))
+                AutoMetric(tr("تركيز التداول %", "Concentration %"), autoPercent(evidence?.value("wallet_concentration")?.times(100)), Modifier.weight(1f))
             }
             if (evidence?.optBoolean("risk") == true) Text(label("MARKET_RISK"), color = MaterialTheme.colorScheme.error)
         }
@@ -677,6 +668,9 @@ private fun marketLabel(value: String, arabic: Boolean): String {
     }
 }
 
+private fun autoPrice(value: Double?): String = value?.takeIf { it.isFinite() }?.let { BigDecimal.valueOf(it).round(MathContext(8)).stripTrailingZeros().toPlainString() } ?: "—"
+private fun autoPercent(value: Double?): String = value?.takeIf { it.isFinite() }?.let { String.format(Locale.US,"%.2f",it) } ?: "—"
+
 private fun autoShortMint(mint: String) = when {
     mint.isBlank() -> "—"
     mint.length > 14 -> mint.take(6) + "…" + mint.takeLast(4)
@@ -688,15 +682,15 @@ private fun autoShortMint(mint: String) = when {
     Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large,
         color = c.surface, tonalElevation = 0.dp,
         border = androidx.compose.foundation.BorderStroke(1.dp, if(hero)c.primary.copy(alpha=.35f) else c.outlineVariant)) {
-        Column(Modifier.fillMaxWidth().background(if(hero)Brush.linearGradient(listOf(c.surface,c.primaryContainer))else Brush.linearGradient(listOf(c.surface,c.surface))).padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
+        Column(Modifier.fillMaxWidth().background(if(hero)Brush.linearGradient(listOf(c.surface,c.primaryContainer))else Brush.linearGradient(listOf(c.surface,c.surface))).padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp), content = content)
     }
 }
 
 @Composable private fun AutoMetric(label: String, value: String, modifier: Modifier = Modifier, signed: Double? = null) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
+        Text(value, style = MaterialTheme.typography.bodyMedium.copy(textDirection=if(value.any{it.isDigit()})TextDirection.Ltr else TextDirection.Content), fontWeight = FontWeight.SemiBold,
             color = when { signed == null || signed == 0.0 -> MaterialTheme.colorScheme.onSurface; signed > 0 -> MaterialTheme.colorScheme.primary; else -> MaterialTheme.colorScheme.error },
             softWrap = true, overflow = TextOverflow.Clip)
     }
@@ -753,7 +747,7 @@ private fun autoShortMint(mint: String) = when {
     val maxVol = (rows.maxOfOrNull { it.value("volume_tokens") ?: 0.0 } ?: 0.0).coerceAtLeast(1e-18)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         listOf("open" to "O","high" to "H","low" to "L","close" to "C").forEach { (field,label) ->
-            AutoMetric(label, marketNumber(inspected?.value(field)), Modifier.weight(1f))
+            AutoMetric(label, autoPrice(inspected?.value(field)), Modifier.weight(1f))
         }
     }
     Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp),
@@ -764,7 +758,7 @@ private fun autoShortMint(mint: String) = when {
                     Text(if (arabic) "لا توجد شموع في هذه النافذة" else "No candles in this window")
                 }
             } else {
-                Text(marketNumber(high), style = MaterialTheme.typography.labelSmall, color = ink)
+                Text(autoPrice(high), style = MaterialTheme.typography.labelSmall.copy(textDirection=TextDirection.Ltr), color = ink)
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                     Canvas(Modifier.fillMaxWidth().height(260.dp)
                         .pointerInput(total, count, left, start, step) {
@@ -821,7 +815,7 @@ private fun autoShortMint(mint: String) = when {
                         }
                     }
                 }
-                Text(marketNumber(low), style = MaterialTheme.typography.labelSmall, color = ink)
+                Text(autoPrice(low), style = MaterialTheme.typography.labelSmall.copy(textDirection=TextDirection.Ltr), color = ink)
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = { visible=(count-10).coerceAtLeast(minOf(10,total)); offset=offset.coerceAtMost(total-visible) },
