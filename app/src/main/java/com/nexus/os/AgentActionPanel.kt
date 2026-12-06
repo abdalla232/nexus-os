@@ -2,6 +2,8 @@ package com.nexus.os
 
 import android.os.SystemClock
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -54,6 +56,7 @@ internal fun AgentActionPanel(state:NexusChatState,arabic:Boolean,scope:Coroutin
     val jobId=state.agentJob
     var detail by remember(jobId){mutableStateOf<JSONObject?>(null)}
     var inspect by remember(jobId){mutableStateOf(false)}
+    var showRaw by remember(jobId){mutableStateOf(false)}
     var remaining by remember(proposal){mutableStateOf(300L)}
     LaunchedEffect(proposal){
         if(proposal==null)return@LaunchedEffect
@@ -140,14 +143,28 @@ internal fun AgentActionPanel(state:NexusChatState,arabic:Boolean,scope:Coroutin
             "STOPPING"->tr("جارٍ الإيقاف","Stopping")
             else->tr("بانتظار النتيجة","Awaiting result")
         }
-        Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(
-            containerColor=if(status=="COMPLETED") MaterialTheme.colorScheme.secondaryContainer
-            else MaterialTheme.colorScheme.surfaceVariant)){
+        Card(Modifier.fillMaxWidth(),shape=MaterialTheme.shapes.large,border=BorderStroke(1.dp,
+            if(status=="COMPLETED") MaterialTheme.colorScheme.primary.copy(alpha=.45f) else MaterialTheme.colorScheme.outlineVariant),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)){
             Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
                 Text(tr("نتيجة التنفيذ الفعلية","Actual job result"),style=MaterialTheme.typography.labelMedium)
                 Text(task,style=MaterialTheme.typography.titleMedium)
-                Text(label,style=MaterialTheme.typography.bodyMedium)
+                Text(label,style=MaterialTheme.typography.bodyMedium,fontWeight=FontWeight.SemiBold,color=when(status){"COMPLETED"->MaterialTheme.colorScheme.primary;"FAILED","TIMEOUT"->MaterialTheme.colorScheme.error;else->MaterialTheme.colorScheme.onSurface})
                 if(status.isNotEmpty())TechnicalText(status+" · "+(detail?.optLong("elapsed_ms")?:0L)+" ms")
+                detail?.let { row ->
+                    val payload=remember(row.optString("log")){runCatching{JSONObject(row.optString("log"))}.getOrNull()}
+                    val result=payload?.optJSONObject("result")
+                    if(payload?.optString("provider")=="api-anything" && result!=null){
+                        HorizontalDivider()
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                            ProJobMetric("API Anything",payload.optString("version","—"),Modifier.weight(1f))
+                            ProJobMetric("MCP",if(payload.optBoolean("mcp_initialized"))tr("جاهز","Ready")else "—",Modifier.weight(1f))
+                        }
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                            ProJobMetric(tr("أدوات MCP","MCP tools"),payload.optString("upstream_tools_count","—"),Modifier.weight(1f))
+                            ProJobMetric(if(result.has("observed_count"))tr("النتائج","Results")else tr("المواقع","Sites"),result.optString(if(result.has("observed_count"))"observed_count" else "site_count","—"),Modifier.weight(1f))
+                        }
+                    }
+                }
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End,verticalAlignment=Alignment.CenterVertically){
                     TextButton(enabled=detail!=null,onClick={inspect=true}){Text(tr("التفاصيل","Details"))}
                     TextButton(onClick={state.agentJob=null}){Text(tr("إخفاء","Hide"))}
@@ -158,6 +175,43 @@ internal fun AgentActionPanel(state:NexusChatState,arabic:Boolean,scope:Coroutin
     if(inspect&&detail!=null)AlertDialog(onDismissRequest={inspect=false},title={Text(tr("سجل المهمة","Job log"))},
         text={Column(Modifier.heightIn(max=300.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
             TechnicalText(detail!!.optString("status")+" · "+detail!!.optLong("elapsed_ms")+" ms")
-            TechnicalText(detail!!.optString("log").take(4096))
+            val log=detail!!.optString("log").take(4096)
+            val parsed=remember(log){runCatching{JSONObject(log)}.getOrNull()}
+            if(parsed!=null){
+                TextButton(onClick={showRaw=!showRaw}){Text(if(showRaw)tr("عرض منظم","Structured view")else tr("JSON الخام","Raw JSON"))}
+            }
+            if(parsed==null||showRaw)TechnicalText(log) else ProJobDetails(parsed,arabic)
         }},confirmButton={TextButton(onClick={inspect=false}){Text(tr("إغلاق","Close"))}})
+}
+
+@Composable private fun ProJobMetric(label:String,value:String,modifier:Modifier=Modifier){
+    Surface(modifier,shape=MaterialTheme.shapes.small,color=MaterialTheme.colorScheme.surfaceVariant.copy(alpha=.65f)){
+        Column(Modifier.padding(9.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
+            Text(label,style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            TechnicalText(value,style=MaterialTheme.typography.titleMedium)
+        }
+    }
+}
+
+@Composable private fun ProJobDetails(payload:JSONObject,arabic:Boolean){
+    fun tr(a:String,e:String)=if(arabic)a else e
+    val entries=payload.keys().asSequence().filter{it!="result"}.toList()
+    entries.forEach{key->
+        ProJobMetric(key,payload.optString(key,"—"),Modifier.fillMaxWidth())
+    }
+    payload.optJSONObject("result")?.let{result->
+        HorizontalDivider()
+        Text(tr("بيانات العملية","Operation data"),style=MaterialTheme.typography.titleMedium)
+        result.keys().asSequence().toList().forEach{key->
+            val array=result.optJSONArray(key)
+            if(array!=null){
+                Text(key,style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                for(i in 0 until minOf(array.length(),15)){
+                    Surface(Modifier.fillMaxWidth(),shape=MaterialTheme.shapes.small,color=MaterialTheme.colorScheme.surfaceVariant.copy(alpha=.65f)){
+                        ConversationText(array.optString(i,"—"),Modifier.padding(10.dp),MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }else ProJobMetric(key,result.optString(key,"—"),Modifier.fillMaxWidth())
+        }
+    }
 }
