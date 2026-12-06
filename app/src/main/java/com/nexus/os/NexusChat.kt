@@ -80,6 +80,8 @@ internal class NexusChatState(context: Context) {
     var effort by mutableStateOf("")
     var fast by mutableStateOf(false)
     var stage by mutableStateOf("")
+    var toolTrace by mutableStateOf<List<String>>(emptyList())
+    var runningTool by mutableStateOf("")
     var restored by mutableStateOf(false)
     var requestId by mutableStateOf("")
     var stopping by mutableStateOf(false)
@@ -110,7 +112,7 @@ internal class NexusChatState(context: Context) {
         }
         prefs.edit().putString("sessions", a.toString()).apply()
     }
-    fun select(id: String) { proposal = null; agentJob = null; selected = id; sent = ""; reply = ""; prompt = ""; error = ""; stage = ""; firstMs = null; totalMs = null; restored = false }
+    fun select(id: String) { proposal = null; agentJob = null; selected = id; sent = ""; reply = ""; prompt = ""; error = ""; stage = ""; toolTrace = emptyList(); runningTool = ""; firstMs = null; totalMs = null; restored = false }
     fun newChat() {
         val s = ChatSession()
         sessions = (listOf(s) + sessions).take(8)
@@ -314,7 +316,7 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
         state.proposal = null
         state.agentJob = null
         state.requestId = request; state.sent = prompt; state.prompt = ""; state.reply = ""; state.error = ""
-        state.lastRoute=""; state.stage = "connecting"; state.restored = false; state.busy = true; state.firstMs = null; state.totalMs = null
+        state.toolTrace = emptyList(); state.runningTool = ""; state.lastRoute=""; state.stage = "connecting"; state.restored = false; state.busy = true; state.firstMs = null; state.totalMs = null
         val started = SystemClock.elapsedRealtime()
         scope.launch {
             try {
@@ -322,7 +324,17 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
                 val completed = LabBridge.chat(token, body) { e ->
                     withContext(Dispatchers.Main) {
                         when(e.optString("type")) {
-                            "stage" -> { state.stage = e.optString("stage"); state.restored = e.optBoolean("restored"); if(e.has("source"))state.lastRoute=e.optString("source") }
+                            "stage" -> {
+                                state.stage = e.optString("stage")
+                                if(e.has("restored")) state.restored = e.optBoolean("restored")
+                                if(e.has("source"))state.lastRoute=e.optString("source")
+                                if(state.stage=="tool_running") state.runningTool=e.optString("tool").take(80)
+                                if(state.stage=="tool_done"){
+                                    val name=e.optString("tool").take(80)
+                                    state.toolTrace=(state.toolTrace + ((if(e.optBoolean("success")) "✓ " else "✗ ")+name)).takeLast(8)
+                                    state.runningTool=""
+                                }
+                            }
                             "proposal" -> { candidate = AgentProposal.parse(e, state.selected, request) }
                             "delta" -> {
                                 if (state.firstMs == null) state.firstMs = SystemClock.elapsedRealtime()-started
@@ -336,7 +348,7 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
                 else { state.stage = "stopped"; state.prompt = prompt }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { state.error = e.message ?: "Bridge error"; state.prompt = prompt; state.stage = "failed" }
-            finally { state.busy = false; state.stopping = false }
+            finally { state.busy = false; state.stopping = false; state.runningTool = "" }
         }
     }
     val c = MaterialTheme.colorScheme
@@ -346,6 +358,8 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
         "starting" -> tr("تهيئة الطلب","Preparing request")
         "waiting" -> tr("جارٍ التفكير","Thinking")
         "receiving" -> tr("جارٍ الرد","Responding")
+        "tool_running" -> tr("جارٍ تنفيذ الأداة","Running tool") + ": " + state.runningTool
+        "tool_done" -> tr("جارٍ تحليل نتيجة الأداة","Analyzing tool result")
         "stopped" -> tr("تم الإيقاف","Stopped")
         "failed" -> tr("تعذر إكمال الطلب","Request failed")
         else -> ""
@@ -398,6 +412,15 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
             }
             if(state.sent.isNotBlank())item{
                 TurnCard(state.sent,state.reply.ifBlank{if(state.busy)status.ifBlank{tr("جارٍ المعالجة…","Working…")}else tr("لا يوجد رد مكتمل","No completed response")},arabic,streaming=state.busy,copyUser={clipboard.setText(AnnotatedString(state.sent))}){clipboard.setText(AnnotatedString(ChatPresentation.displayAnswer(state.reply,state.busy)))}
+            }
+            if(state.toolTrace.isNotEmpty() || state.runningTool.isNotBlank()) item(key="live-tool-trace"){
+                Column(Modifier.fillMaxWidth().padding(horizontal=14.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                    Text(tr("تنفيذ أدوات المحادثة","Chat tool execution"),style=MaterialTheme.typography.labelMedium,color=c.onSurfaceVariant)
+                    state.toolTrace.forEach { entry ->
+                        Text(entry,style=MaterialTheme.typography.bodySmall,color=if(entry.startsWith("✓"))c.onSurfaceVariant else c.error)
+                    }
+                    if(state.runningTool.isNotBlank()) Text(tr("جارٍ التنفيذ: ","Running: ")+state.runningTool,style=MaterialTheme.typography.bodySmall,color=c.primary)
+                }
             }
             state.chatMissionSnapshot?.let{mission->item(key="market-mission"){
                 AgentMissionCard(mission,arabic,state.agentBusy){
