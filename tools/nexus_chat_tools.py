@@ -5,6 +5,8 @@ The caller owns the bridge lock for the entire turn.
 """
 import json
 import time
+import shutil
+from pathlib import Path
 from nexus_gmgn import WEIGHT, FRAMES, valid_mint
 from nexus_market.providers import inspect_pool, quote_reserves
 from nexus_api import run as api_run
@@ -102,11 +104,17 @@ class MarketTools:
                     if not isinstance(quote, dict) or quote.get("mint") != mint:
                         quote = None
                     if monitor is None and quote is None:
-                        return response(False, {"error": "NO_OBSERVATION_FOR_MINT", "mint": mint})
+                        return response(False, {"error": "NO_OBSERVATION_FOR_MINT", "mint": mint,
+                            "active": snapshot.get("active"), "stream_state": snapshot.get("stream_state"),
+                            "failure": snapshot.get("failure") if not snapshot.get("monitors") and not snapshot.get("quote_monitor") else None,
+                            "node_present": shutil.which("node") is not None,
+                            "shrine_dependency_present": (Path(__file__).parent / "nexus_market/shrine/node_modules/socket.io-client/package.json").is_file(),
+                            "next_step": "Start an approved observe mission for an eligible PumpSwap mint and keep its screen open. No direct Shrine connection is started by this read."})
                     data = {"source": "NEXUS_MARKET", "mint": mint, "frame": args["frame"],
                             "snapshot_ms": int(time.time()*1000), "active": snapshot.get("active"),
                             "stream_state": snapshot.get("stream_state"), "monitor": monitor,
-                            "quote_monitor": quote, "price_currency": snapshot.get("price_currency")}
+                            "quote_monitor": quote, "price_currency": snapshot.get("price_currency"),
+                            "failure": snapshot.get("failure") if monitor is not None or quote is not None else None}
             elif name == "nexus_api_catalog":
                 if args:
                     raise ValueError()
@@ -142,3 +150,42 @@ class MarketTools:
             return response(code == 200, data)
         except (ValueError, TypeError, KeyError, OSError, RuntimeError, ArithmeticError, AttributeError, IndexError):
             return response(False, {"error": "TOOL_INPUT_OR_PROVIDER_UNAVAILABLE"})
+
+
+def chart_event(name, args, result):
+    """Emit real projected candle data, never parse model-written charts."""
+    if not result.get("success") or not isinstance(args, dict):
+        return None
+    data = json.loads(result["contentItems"][0]["text"])
+    if not isinstance(data, dict):
+        return None
+    if name == "nexus_gmgn_read" and args.get("action") == "candles":
+        if data.get("source") != "GMGN" or data.get("address") != args.get("address") or data.get("action") != "candles" or data.get("frame") != args.get("frame", "1m"):
+            return None
+        chart, source, mint = data, "GMGN", data["address"]
+        retrieved = data.get("retrieved_ms")
+        cached = data.get("cached")
+    elif name == "nexus_market_snapshot" and data.get("source") == "NEXUS_MARKET" and data.get("mint") == args.get("mint"):
+        monitor = data.get("monitor")
+        if not isinstance(monitor, dict) or monitor.get("mint") != args.get("mint"):
+            return None
+        chart, source, mint = monitor.get("chart"), "SHRINE", data["mint"]
+        retrieved = data.get("snapshot_ms")
+        cached = None
+        if not isinstance(chart, dict) or chart.get("frame") != str(args.get("frame"))+"s":
+            return None
+    else:
+        return None
+    rows = chart.get("candles")
+    if not valid_mint(mint) or not isinstance(rows, list) or not 1 <= len(rows) <= 60:
+        return None
+    keys = ("frame","step_ms","expected_count","window_start_ms","window_end_ms","missing_count","candles")
+    if any(k not in chart for k in keys):
+        return None
+    projected = {k:chart[k] for k in keys}
+    if source == "SHRINE":
+        projected["forming"] = chart.get("forming")
+    event = {"type":"chart","source":source,"mint":mint,"retrieved_ms":retrieved,"cached":cached,"data":projected}
+    if len(json.dumps(event, allow_nan=False).encode("utf-8")) > 24000:
+        return None
+    return event

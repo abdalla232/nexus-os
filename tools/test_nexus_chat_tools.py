@@ -6,7 +6,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from nexus_chat_tools import MarketTools, TOOLS, MAX_CALLS, response
+from nexus_chat_tools import MarketTools, TOOLS, MAX_CALLS, response, chart_event
 from nexus_gmgn import Engine as GmgnEngine
 
 MINT = "So11111111111111111111111111111111111111112"
@@ -108,6 +108,32 @@ class ChatToolTests(unittest.TestCase):
         result=self.call("nexus_gmgn_read",{"action":"info","address":MINT})
         self.assertFalse(result["success"])
         self.assertEqual(body(result),{"error":"GMGN_RATE_LIMIT"})
+
+class ChartEventTests(unittest.TestCase):
+    def setUp(self):
+        self.row={"time":60000,"open":1,"high":2,"low":0.5,"close":1.5,"volume_tokens":10}
+        self.data={"source":"GMGN","action":"candles","address":MINT,"frame":"1m",
+                   "step_ms":60000,"expected_count":1,"window_start_ms":60000,
+                   "window_end_ms":120000,"missing_count":0,"candles":[self.row],
+                   "retrieved_ms":121000,"cached":False}
+        self.args={"action":"candles","address":MINT,"frame":"1m"}
+    def test_native_chart_is_exact_provider_data(self):
+        event=chart_event("nexus_gmgn_read",self.args,response(True,self.data))
+        self.assertEqual(event["data"]["candles"],[self.row])
+        self.assertEqual(event["source"],"GMGN")
+        self.assertFalse(event["cached"])
+    def test_failed_or_wrong_mint_has_no_chart(self):
+        self.assertIsNone(chart_event("nexus_gmgn_read",self.args,response(False,{"error":"UNAVAILABLE"})))
+        self.assertIsNone(chart_event("nexus_gmgn_read",dict(self.args,address=OTHER),response(True,self.data)))
+        self.assertIsNone(chart_event("nexus_gmgn_read",self.args,response(True,dict(self.data,candles=[]))))
+    def test_shrine_not_mislabeled_as_gmgn(self):
+        chart={k:v for k,v in self.data.items() if k not in ("source","action","address","retrieved_ms","cached")}
+        chart.update(frame="1s",step_ms=1000,window_end_ms=61000)
+        data={"source":"NEXUS_MARKET","mint":MINT,"snapshot_ms":62000,"monitor":{"mint":MINT,"chart":chart}}
+        event=chart_event("nexus_market_snapshot",{"mint":MINT,"frame":1},response(True,data))
+        self.assertEqual(event["source"],"SHRINE")
+        self.assertEqual(event["data"]["frame"],"1s")
+        self.assertIsNone(chart_event("nexus_market_snapshot",{"mint":MINT,"frame":1},response(True,dict(data,monitor=None))))
 
 class ProtocolFixture(unittest.TestCase):
     def test_freeform_chat_tool_result_returns_to_same_turn(self):

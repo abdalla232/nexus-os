@@ -51,7 +51,7 @@ import java.net.URL
 import java.util.UUID
 
 private fun uid() = UUID.randomUUID().toString()
-internal data class ChatTurn(val user: String, val assistant: String, val tools: List<String> = emptyList())
+internal data class ChatTurn(val user: String, val assistant: String, val tools: List<String> = emptyList(), val chart: String? = null)
 internal data class ChatSession(val id: String = uid(), val turns: List<ChatTurn> = emptyList()) {
     val name get() = turns.firstOrNull()?.user?.take(32) ?: ""
 }
@@ -87,6 +87,7 @@ internal class NexusChatState(context: Context) {
     var fast by mutableStateOf(false)
     var stage by mutableStateOf("")
     var toolTrace by mutableStateOf<List<String>>(emptyList())
+    var latestChart by mutableStateOf<String?>(null)
     var runningTool by mutableStateOf("")
     var restored by mutableStateOf(false)
     var requestId by mutableStateOf("")
@@ -106,7 +107,7 @@ internal class NexusChatState(context: Context) {
             ChatSession(s.getString("id"), List(t.length()) { j ->
                 val v = t.getJSONObject(j)
                 val trace=v.optJSONArray("tools")
-                ChatTurn(v.getString("user"), v.getString("assistant"), if(trace==null) emptyList() else List(trace.length().coerceAtMost(8)){ k -> trace.optString(k).take(160) })
+                ChatTurn(v.getString("user"), v.getString("assistant"), if(trace==null) emptyList() else List(trace.length().coerceAtMost(8)){ k -> trace.optString(k).take(160) }, v.optString("chart").takeIf{it.length in 1..24000})
             }.takeLast(12))
         }.take(8).ifEmpty { listOf(ChatSession()) }
     }.getOrDefault(listOf(ChatSession()))
@@ -114,12 +115,12 @@ internal class NexusChatState(context: Context) {
         val a = JSONArray()
         sessions.forEach { s ->
             val t = JSONArray()
-            s.turns.forEach { turn -> val trace=JSONArray(); turn.tools.forEach { trace.put(it) }; t.put(JSONObject().put("user", turn.user).put("assistant", turn.assistant).put("tools", trace)) }
+            s.turns.forEach { turn -> val trace=JSONArray(); turn.tools.forEach { trace.put(it) }; t.put(JSONObject().put("user", turn.user).put("assistant", turn.assistant).put("tools", trace).put("chart", turn.chart ?: "")) }
             a.put(JSONObject().put("id", s.id).put("turns", t))
         }
         prefs.edit().putString("sessions", a.toString()).apply()
     }
-    fun select(id: String) { proposal = null; agentJob = null; selected = id; prefs.edit().putString("selected_session", id).apply(); sent = ""; reply = ""; prompt = ""; error = ""; stage = ""; toolTrace = emptyList(); runningTool = ""; firstMs = null; totalMs = null; restored = false }
+    fun select(id: String) { proposal = null; agentJob = null; selected = id; prefs.edit().putString("selected_session", id).apply(); sent = ""; reply = ""; prompt = ""; error = ""; stage = ""; toolTrace = emptyList(); latestChart=null; runningTool = ""; firstMs = null; totalMs = null; restored = false }
     fun newChat() {
         val s = ChatSession()
         sessions = (listOf(s) + sessions).take(8)
@@ -129,8 +130,8 @@ internal class NexusChatState(context: Context) {
         sessions = sessions.filterNot { it.id == selected }.ifEmpty { listOf(ChatSession()) }
         select(sessions.first().id); save()
     }
-    fun complete(user: String, answer: String, tools: List<String> = emptyList()) {
-        sessions = sessions.map { if (it.id == selected) it.copy(turns = (it.turns + ChatTurn(user, answer.take(8000), tools.takeLast(8))).takeLast(12)) else it }
+    fun complete(user: String, answer: String, tools: List<String> = emptyList(), chart: String? = null) {
+        sessions = sessions.map { if (it.id == selected) it.copy(turns = (it.turns + ChatTurn(user, answer.take(8000), tools.takeLast(8), chart?.takeIf{it.length<=24000})).takeLast(12)) else it }
         save()
     }
     fun reloadRecoveredChats() {
@@ -293,7 +294,7 @@ private object LabBridge {
                             "done" -> { flush(); return@withContext true }
                             "stopped" -> { flush(); return@withContext false }
                             "error" -> { flush(); error(e.optString("message")) }
-                            "stage", "proposal" -> event(e)
+                            "stage", "proposal", "chart" -> {flush();event(e)}
                         }
                     }
                 }
@@ -373,7 +374,7 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
         state.proposal = null
         state.agentJob = null
         state.requestId = request; state.sent = prompt; state.prompt = ""; state.reply = ""; state.error = ""
-        state.toolTrace = emptyList(); state.runningTool = ""; state.lastRoute=""; state.stage = "connecting"; state.restored = false; state.busy = true; state.firstMs = null; state.totalMs = null
+        state.toolTrace = emptyList(); state.latestChart=null; state.runningTool = ""; state.lastRoute=""; state.stage = "connecting"; state.restored = false; state.busy = true; state.firstMs = null; state.totalMs = null
         val started = SystemClock.elapsedRealtime()
         scope.launch {
             try {
@@ -381,6 +382,7 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
                 val completed = LabBridge.chat(token, body) { e ->
                     withContext(Dispatchers.Main) {
                         when(e.optString("type")) {
+                            "chart" -> { state.latestChart=e.toString().takeIf{it.length<=24000&&validatedChatChart(it)!=null} }
                             "stage" -> {
                                 state.stage = e.optString("stage")
                                 if(e.has("restored")) state.restored = e.optBoolean("restored")
@@ -403,7 +405,7 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
                     }
                 }
                 state.totalMs = SystemClock.elapsedRealtime()-started
-                if (completed) { state.complete(prompt, state.reply, state.toolTrace); state.toolTrace=emptyList(); state.proposal = candidate; state.sent = ""; state.reply = ""; state.stage = "done" }
+                if (completed) { state.complete(prompt, state.reply, state.toolTrace,state.latestChart); state.toolTrace=emptyList(); state.latestChart=null; state.proposal = candidate; state.sent = ""; state.reply = ""; state.stage = "done" }
                 else { state.stage = "stopped"; state.prompt = prompt }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { state.error = e.message ?: "Bridge error"; state.prompt = prompt; state.stage = "failed" }
@@ -469,6 +471,7 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
             itemsIndexed(state.current.turns){_,turn->
                 Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
                     TurnCard(turn.user,turn.assistant,arabic,copyUser={clipboard.setText(AnnotatedString(turn.user))}){clipboard.setText(AnnotatedString(ChatPresentation.displayAnswer(turn.assistant)))}
+                    turn.chart?.let{ChatCandleCard(it,arabic)}
                     if(turn.tools.isNotEmpty()) Column(Modifier.fillMaxWidth().padding(horizontal=14.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
                         Text(tr("الأدوات المستخدمة","Tools used"),style=MaterialTheme.typography.labelMedium,color=c.onSurfaceVariant)
                         turn.tools.forEach { entry ->
@@ -478,7 +481,10 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
                 }
             }
             if(state.sent.isNotBlank())item{
-                TurnCard(state.sent,state.reply.ifBlank{if(state.busy)status.ifBlank{tr("جارٍ المعالجة…","Working…")}else tr("لا يوجد رد مكتمل","No completed response")},arabic,streaming=state.busy,copyUser={clipboard.setText(AnnotatedString(state.sent))}){clipboard.setText(AnnotatedString(ChatPresentation.displayAnswer(state.reply,state.busy)))}
+                Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
+                    TurnCard(state.sent,state.reply.ifBlank{if(state.busy)status.ifBlank{tr("جارٍ المعالجة…","Working…")}else tr("لا يوجد رد مكتمل","No completed response")},arabic,streaming=state.busy,copyUser={clipboard.setText(AnnotatedString(state.sent))}){clipboard.setText(AnnotatedString(ChatPresentation.displayAnswer(state.reply,state.busy)))}
+                    state.latestChart?.let{ChatCandleCard(it,arabic)}
+                }
             }
             if(state.toolTrace.isNotEmpty() || state.runningTool.isNotBlank()) item(key="live-tool-trace"){
                 Column(Modifier.fillMaxWidth().padding(horizontal=14.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
