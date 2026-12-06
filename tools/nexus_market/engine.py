@@ -100,7 +100,7 @@ class MarketEngine:
         self.gmgn = gmgn
         self.guardian = guardian
         self.ledger = Ledger(directory / "autotrade.sqlite3")
-        self.social = SessionSocial(directory / "social-observations.sqlite3")
+        self.social = SessionSocial(directory / "social-observations.sqlite3", kol_read=lambda: self.gmgn.query(dict(action="kol", address="", approved=True)))
         self.enabled = os.environ.get("NEXUS_AUTOTRADE_ENABLED") == "1" if enabled is None else enabled
         self.lock = threading.RLock()
         self.worker = None
@@ -315,7 +315,7 @@ class MarketEngine:
             with self.lock:
                 self.gmgn_context[mint] = {
                     **{k: number(metrics.get(k), True) for k in (
-                        "liquidity", "holder_count", "market_cap", "top_10_holder_rate", "smart_wallets")},
+                        "liquidity", "holder_count", "market_cap", "top_10_holder_rate", "smart_wallets", "renowned_wallets")},
                     "retrieved_ms": row.get("retrieved_ms"), "pool": pool["pool"],
                     "social": token.get("social") or {},
                 }
