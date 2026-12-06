@@ -65,6 +65,7 @@ internal class NexusChatState(context: Context) {
         private set
     var keepAlive by mutableStateOf(prefs.getBoolean("background_connection", true))
         private set
+    private var useSavedConnection = savedPairing && wantsConnection
     private var preferCodex = prefs.getBoolean("resume_codex", false)
     var localOnly by mutableStateOf(true)
     var lastRoute by mutableStateOf("")
@@ -153,7 +154,7 @@ internal class NexusChatState(context: Context) {
         keepAlive=value;prefs.edit().putBoolean("background_connection",value).apply()
     }
     private fun setReconnect(value:Boolean){
-        wantsConnection=value;prefs.edit().putBoolean("auto_reconnect",value).apply()
+        wantsConnection=value;prefs.edit().putBoolean("auto_reconnect",value&&useSavedConnection).apply()
     }
     suspend fun pair(code:String, rememberCode:Boolean){
         val bearer=if(rememberCode) SavedBridgePairing.connect(code) else code
@@ -163,14 +164,14 @@ internal class NexusChatState(context: Context) {
             savedPairing=true
         }
         token=bearer; connected=true; localOnly=true; models=emptyList();model="";effort="";fast=false
-        setReconnect(true)
+        useSavedConnection=rememberCode;setReconnect(true)
         if(rememberCode && preferCodex) restoreCodex()
     }
     suspend fun reconnectSaved(){
         val key=withContext(Dispatchers.IO){vault.read()}?:error("Saved pairing missing")
         val bearer=SavedBridgePairing.connect(key)
         LabBridge.health(bearer)
-        token=bearer; connected=true; setReconnect(true)
+        token=bearer; connected=true; useSavedConnection=true; setReconnect(true)
         if(preferCodex) restoreCodex() else {localOnly=true;models=emptyList();model="";effort="";fast=false}
     }
     private suspend fun restoreCodex(){
@@ -198,9 +199,12 @@ internal class NexusChatState(context: Context) {
                 catch(e:CancellationException){throw e}
                 catch(_:Exception){connected=false;token="";localOnly=true;models=emptyList();model="";effort="";fast=false}
             }
-            if(!connected&&savedPairing){reconnectSaved()}
-            else if(connected&&preferCodex&&localOnly){restoreCodex()}
-            if(connected&&(!preferCodex||!localOnly))error=""
+            if(!connected&&useSavedConnection&&savedPairing){error="";reconnectSaved()}
+            else if(connected&&preferCodex&&localOnly){error="";restoreCodex()}
+            else if(!connected&&!useSavedConnection){
+                setReconnect(false)
+                error="Temporary pairing expired; use encrypted saved pairing."
+            }
         }catch(e:CancellationException){throw e}
         catch(_:Exception){error="Bridge unavailable; saved pairing retained. Start Termux bridge."}
         finally{busy=false}
