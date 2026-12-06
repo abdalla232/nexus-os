@@ -122,7 +122,16 @@ private fun mintShort(s:String)=if(s.length>14)s.take(6)+"…"+s.takeLast(4) els
     var clockSeconds by remember{mutableLongStateOf(System.currentTimeMillis()/1000)}
     LaunchedEffect(Unit){while(true){clockSeconds=System.currentTimeMillis()/1000;delay(15000)}}
     val labels=linkedMapOf("trending" to tr("رائج 5د","Trending 5m"),"trending24" to tr("رائج 24س","Trending 24h"),"new" to tr("جديدة","New"),"near" to tr("قرب الانتقال","Near migration"),"completed" to tr("منتقلة","Migrated"),
-        "info" to tr("نظرة عامة","Overview"),"candles" to tr("الشارت","Chart"),"security" to tr("الأمان","Security"),"pool" to tr("السيولة","Liquidity"),"holders" to tr("الملاك","Holders"),"traders" to tr("المتداولون","Traders"))
+        "info" to tr("نظرة عامة","Overview"),"candles" to tr("الشارت","Chart"),"security" to tr("الأمان","Security"),"pool" to tr("السيولة","Liquidity"),"holders" to tr("الملاك","Holders"),"traders" to tr("المتداولون","Traders"),
+        "smart_holders" to tr("الأموال الذكية","Smart holders"),
+        "smart_buy" to tr("شراء ذكي","Smart buy volume"),
+        "smart_sell" to tr("بيع ذكي","Smart sell volume"),
+        "dev_holders" to tr("المطور","Dev holders"),
+        "kol_holders" to tr("المؤثرون","KOL holders"),
+        "bundler_holders" to tr("الحزم","Bundlers"),
+        "insider_holders" to tr("متداولون مشتبه بهم","Rat traders"),
+        "sniper_holders" to tr("القناصون","Snipers"),
+        "fresh_holders" to tr("محافظ جديدة","Fresh wallets"))
     val enabled=state.connected&&!busy&&status?.optBoolean("enabled")==true&&status?.optBoolean("cli_present")==true
     fun request(action:String?){
         if(busy||!state.connected)return
@@ -317,6 +326,7 @@ private fun mintShort(s:String)=if(s.length>14)s.take(6)+"…"+s.takeLast(4) els
                         }
                         if(section=="security")Text(tr("هذا الفحص لا يضمن سلامة العقد أو قابلية البيع.","This check does not guarantee safety or sellability."),style=MaterialTheme.typography.bodySmall)
                     }
+                    if(r.has("holder_filter"))Text(tr("تصنيف GMGN ولقطة ترتيب المحافظ؛ ليست إشارة شراء أو بيع لحظية.","GMGN-tagged holder snapshot; not a live buy/sell signal."),style=MaterialTheme.typography.labelSmall)
                     r.optJSONArray("rows")?.let{a->
                         if(a.length()==0)Text(tr("لا نتائج","No results"))
                         for(i in 0 until a.length().coerceAtMost(15)){

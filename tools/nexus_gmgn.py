@@ -7,6 +7,19 @@ from pathlib import Path
 
 ALPHABET="123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 WEIGHT={"trending":1,"trending24":1,"new":3,"near":3,"completed":3,"info":1,"security":1,"pool":1,"candles":2,"holders":5,"traders":5}
+# Fixed, read-only holder intelligence routes; no arbitrary CLI arguments.
+HOLDER_INTEL={
+    "smart_holders":("smart_degen","amount_percentage"),
+    "smart_buy":("smart_degen","buy_volume_cur"),
+    "smart_sell":("smart_degen","sell_volume_cur"),
+    "dev_holders":("dev","amount_percentage"),
+    "kol_holders":("renowned","amount_percentage"),
+    "bundler_holders":("bundler","amount_percentage"),
+    "insider_holders":("rat_trader","amount_percentage"),
+    "sniper_holders":("sniper","amount_percentage"),
+    "fresh_holders":("fresh_wallet","amount_percentage"),
+}
+WEIGHT.update({route:5 for route in HOLDER_INTEL}) # local estimate, not verified account weight
 PLATFORMS={"Pump.fun","pool_pump_amm"}
 FRAMES={"30s":30,"1m":60,"5m":300,"15m":900,"1h":3600,"4h":14400,"1d":86400}
 CANDLE_COUNT=60
@@ -29,6 +42,9 @@ def command(action,address="",now=None,frame="1m"):
         step=FRAMES[frame]
         end=int(time.time() if now is None else now)//step*step
         return ["market","kline","--chain","sol","--address",address,"--resolution",frame,"--from",str(end-CANDLE_COUNT*step),"--to",str(end),"--raw"]
+    if action in HOLDER_INTEL:
+        tag,order=HOLDER_INTEL[action]
+        return ["token","holders","--chain","sol","--address",address,"--tag",tag,"--order-by",order,"--limit","10","--raw"]
     args=["token",action,"--chain","sol","--address",address]
     if action in ("holders","traders"):args+=["--limit","10"]
     return args+["--raw"]
@@ -165,7 +181,7 @@ def project(action,raw,address="",now=None,frame="1m"):
                 "expected_count":CANDLE_COUNT,"missing_count":CANDLE_COUNT-len(candles),"gaps":gaps,
                 "coverage_complete":len(candles)==CANDLE_COUNT and gaps==0 and candles[-1]["time"]==end-step,
                 "volume_unit":"base_token (provider documented; live schema not verified)"}
-    if action in ("holders","traders"):
+    if action in ("holders","traders") or action in HOLDER_INTEL:
         rows=data.get("list") if isinstance(data,dict) else data
         if not isinstance(rows,list):raise ValueError("Unsupported wallet list schema")
         out=[]
@@ -174,7 +190,13 @@ def project(action,raw,address="",now=None,frame="1m"):
             wallet=r.get("address")
             if not valid_mint(wallet):continue
             out.append({"address":wallet,**fields(r,("amount_percentage","profit","unrealized_profit","buy_volume_cur","sell_volume_cur"))})
-        return {"rows":out}
+        result={"rows":out}
+        if action in HOLDER_INTEL:
+            tag,order=HOLDER_INTEL[action]
+            result["holder_filter"]=tag
+            result["holder_order"]=order
+            result["schema_note"]="Provider-filtered holder snapshot; not a timed trade signal or proof of wallet identity."
+        return result
     if not isinstance(data,dict):raise ValueError("Unsupported token schema")
     if "address" in data and data["address"]!=address:raise ValueError("Address mismatch")
     if action=="security":

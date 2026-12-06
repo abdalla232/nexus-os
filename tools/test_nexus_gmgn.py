@@ -221,3 +221,28 @@ class DirectTests(unittest.TestCase):
         runner.assert_not_called()
         engine.next=0
         self.assertEqual(engine.query(req,fresh=True)[1]["error"],"GMGN_RATE_LIMIT")
+
+class HolderIntelligenceTests(unittest.TestCase):
+    def test_fixed_tagged_routes(self):
+        from nexus_gmgn import HOLDER_INTEL
+        for route,(tag,order) in HOLDER_INTEL.items():
+            args=command(route,MINT)
+            self.assertEqual(args,["token","holders","--chain","sol","--address",MINT,"--tag",tag,"--order-by",order,"--limit","10","--raw"])
+            with self.assertRaises(ValueError):command(route,MINT+";ls")
+    def test_projection_is_bounded_and_sanitized(self):
+        r=project("smart_sell",{"list":[{"address":MINT,"sell_volume_cur":"42","secret":"never-forward"},{"address":"bad"}]},address=MINT)
+        self.assertEqual(r["holder_filter"],"smart_degen")
+        self.assertEqual(r["holder_order"],"sell_volume_cur")
+        self.assertEqual(len(r["rows"]),1)
+        self.assertEqual(r["rows"][0]["sell_volume_cur"],42)
+        self.assertNotIn("secret",str(r))
+        with self.assertRaises(ValueError):project("dev_holders",{"unexpected":[]})
+    def test_intelligence_shares_throttle_and_cache(self):
+        guard=Mock();guard.lock=threading.RLock();guard.paused=False;guard.failed=False;guard.path="ready"
+        runner=Mock(return_value={"list":[]})
+        e=Engine(threading.Lock(),guard,runner,True)
+        req={"action":"smart_buy","address":MINT,"approved":True}
+        self.assertEqual(e.query(req)[0],200)
+        self.assertTrue(e.query(req)[1]["cached"])
+        self.assertEqual(e.query({**req,"action":"smart_sell"})[0],429)
+        self.assertEqual(runner.call_count,1)
