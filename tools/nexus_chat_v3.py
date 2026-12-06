@@ -15,6 +15,7 @@ from nexus_guardian import Guardian
 from nexus_supervisor import Supervisor, job_gate
 from nexus_forge import list_candidates
 from nexus_forge_dashboard import dashboard
+from nexus_forge_feedback import recommendations as forge_feedback
 from nexus_forge_control import ForgeControl
 from nexus_forge_ui_developer import Developer, preview as developer_preview
 from nexus_forge_ui_tester import Tester, preview as tester_preview
@@ -245,7 +246,7 @@ class Handler(base.Handler):
             self.fixed(200, {"service": "nexus-lab-v2"})
         elif self.path == "/forge/dashboard":
             try:
-                self.fixed(200, dashboard())
+                self.fixed(200, {**dashboard(), "feedback": forge_feedback(JOBS.list())})
             except (OSError, ValueError, RuntimeError):
                 self.fixed(503, {"error": "forge dashboard unavailable"})
         elif self.path == "/forge":
