@@ -1,4 +1,4 @@
-"""Built-in Nexus diagnostics. No user supplied code, filenames, or network."""
+"""Built-in Nexus diagnostics and fixed public API probes. No user supplied code or paths."""
 import json
 import os
 import platform
@@ -21,9 +21,22 @@ def run(name):
             p.write_text("NEXUS_WORKSPACE_OK", encoding="utf-8")
             return {"write_read": p.read_text(encoding="utf-8") == "NEXUS_WORKSPACE_OK",
                     "temporary_workspace": True}
+    if name in ("api_anything_check", "api_anything_read"):
+        # -I drops script directory; insert only this trusted repository directory.
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from nexus_api import run as api_run
+        return api_run(name)
     raise ValueError("unknown script")
 
 if __name__ == "__main__":
     if len(sys.argv) != 2:
         raise SystemExit(2)
-    print(json.dumps(run(sys.argv[1]), indent=2))
+    try:
+        print(json.dumps(run(sys.argv[1]), indent=2))
+    except Exception as exc:
+        if sys.argv[1] not in ("api_anything_check", "api_anything_read"):
+            raise
+        from nexus_api import ApiUnavailable
+        code = str(exc) if isinstance(exc, ApiUnavailable) else type(exc).__name__
+        print(json.dumps({"provider": "api-anything", "ok": False, "reason": code}))
+        raise SystemExit(1) from None
