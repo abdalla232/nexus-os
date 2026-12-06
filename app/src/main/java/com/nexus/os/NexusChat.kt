@@ -251,9 +251,19 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
     var rememberCode by remember { mutableStateOf(false) }
     var pairingInput by remember { mutableStateOf("") }
     LaunchedEffect(state.prompt) { if(state.prompt.isBlank()) editSnapshot=false }
-    LaunchedEffect(state.sent, state.selected, state.current.turns.size) {
-        val count = state.current.turns.size + if (state.sent.isNotBlank()) 1 else 0
-        if (count > 0) list.scrollToItem(count-1)
+    LaunchedEffect(state.sent,state.selected,state.current.turns.size,state.proposal,state.agentJob,state.agentBusy){
+        val count=state.current.turns.size+(if(state.sent.isNotBlank())1 else 0)+(if(state.connected&&(state.proposal!=null||state.agentJob!=null||state.agentBusy))1 else 0)
+        if(count>0)list.scrollToItem(count-1)
+    }
+    // Follow streaming only while the reader remains near the bottom.
+    LaunchedEffect(state.reply){
+        if(state.busy&&state.sent.isNotBlank()&&!list.isScrollInProgress){
+            val info=list.layoutInfo
+            val last=info.visibleItemsInfo.lastOrNull()
+            if(last!=null&&last.index==info.totalItemsCount-1&&last.offset+last.size-info.viewportEndOffset<240){
+                list.scrollToItem(last.index,(last.size-info.viewportSize.height).coerceAtLeast(0))
+            }
+        }
     }
     fun send() {
         val prompt = state.prompt.trim()
@@ -388,7 +398,7 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
                     enabled=idle,minLines=1,maxLines=5,cursorBrush=SolidColor(c.primary),
                     textStyle=MaterialTheme.typography.bodyLarge.copy(color=c.onSurface,textDirection=if(ChatPresentation.isCommand(state.prompt))TextDirection.Ltr else TextDirection.ContentOrLtr,fontFamily=if(ChatPresentation.isCommand(state.prompt))FontFamily.Monospace else FontFamily.Default),
                     decorationBox={inner->Box{if(state.prompt.isEmpty())Text(tr("اسأل Nexus","Ask Nexus"),style=MaterialTheme.typography.bodyLarge,color=c.onSurfaceVariant);inner()}})
-                if(state.busy&&state.connected&&state.requestId.isNotBlank()){
+                if(state.busy&&state.connected&&state.sent.isNotBlank()&&state.requestId.isNotBlank()){
                     FilledIconButton(modifier=Modifier.size(48.dp),enabled=!state.stopping&&state.stage!="connecting",onClick={
                         state.stopping=true;scope.launch{
                             try{if(!LabBridge.stop(state.token,state.requestId))state.error=tr("لم يعد الطلب نشطاً","Request no longer active")}
