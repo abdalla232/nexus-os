@@ -6,4 +6,17 @@ export CODEX_HOME="$HOME/nexus-builder/codex-lab"
 export NEXUS_AUTOTRADE_ENABLED=1
 export NEXUS_GMGN_ENABLED=1
 export NEXUS_PERSISTENT_PAIRING=1
-exec python3 tools/nexus_chat_v3.py
+export NEXUS_CHAT_MARKET_READS=1
+key="$HOME/nexus-builder/connection-data/pairing.key"
+if [[ ! -e "$key" ]]; then
+    python3 tools/nexus_pairing.py init
+fi
+# Explicit opt-in; Termux wake lock is shared by its sessions.
+if [[ "${NEXUS_TERMUX_WAKE_LOCK:-0}" == 1 ]]; then
+    if command -v termux-wake-lock >/dev/null && termux-wake-lock; then
+        printf '%s\n' "Termux wake lock acquired; release with termux-wake-unlock when finished."
+    else
+        printf '%s\n' "Termux wake lock unavailable; check battery settings." >&2
+    fi
+fi
+exec python3 -u tools/nexus_chat_v3.py
