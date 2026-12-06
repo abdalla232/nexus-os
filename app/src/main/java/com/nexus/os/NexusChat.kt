@@ -3,6 +3,11 @@ package com.nexus.os
 import android.content.Context
 import android.os.SystemClock
 import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Send
+import androidx.compose.material.icons.outlined.Stop
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -221,16 +226,28 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
         }
     }
     Column(modifier.padding(bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Surface(shape=MaterialTheme.shapes.large,color=MaterialTheme.colorScheme.surfaceContainerLow,modifier=Modifier.fillMaxWidth()) { Column(Modifier.padding(6.dp),verticalArrangement=Arrangement.spacedBy(2.dp)) {
-        Row(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.SpaceEvenly) {
-            TextButton(enabled = !state.busy && !state.agentBusy, onClick = { history = true }) { Text(tr("الجلسات", "Chats")) }
-            TextButton(enabled = !state.busy && !state.agentBusy && state.sessions.size < 8, onClick = { state.newChat() }) { Text(tr("+ جديدة", "+ New")) }
-            TextButton(enabled = !state.busy && !state.agentBusy && state.connected, onClick = { settings = true }) { Text(tr("النموذج", "Model")) }
-            if (state.connected) TextButton(enabled = !state.busy && !state.agentBusy, onClick = { state.connected = false; state.token = ""; state.proposal = null; state.agentJob = null }) { Text(tr("فصل", "Disconnect")) }
+        Surface(shape=MaterialTheme.shapes.medium,color=MaterialTheme.colorScheme.surface,modifier=Modifier.fillMaxWidth(),
+            border=androidx.compose.foundation.BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)){
+            Column(Modifier.padding(horizontal=10.dp,vertical=4.dp),verticalArrangement=Arrangement.spacedBy(2.dp)){
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                    Column(Modifier.weight(1f)){
+                        Text(if(state.connected)state.model else tr("محرك الوكيل المحلي","Local agent bridge"),
+                            style=MaterialTheme.typography.titleMedium,maxLines=1,overflow=TextOverflow.Ellipsis)
+                        Text(if(state.connected)state.effort+(if(state.fast)" · Fast" else "") else tr("يتطلب الربط","Pairing required"),
+                            style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    TextButton(enabled=!state.busy&&!state.agentBusy&&state.connected,onClick={settings=true}){Text(tr("النموذج","Model"))}
+                }
+                HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+                    TextButton(enabled=!state.busy&&!state.agentBusy,onClick={history=true}){Text(tr("الجلسات","Chats"))}
+                    TextButton(enabled=!state.busy&&!state.agentBusy&&state.sessions.size<8,onClick={state.newChat()}){Text(tr("جديدة +","+ New"))}
+                    if(state.connected) TextButton(enabled=!state.busy&&!state.agentBusy,onClick={
+                        state.connected=false;state.token="";state.proposal=null;state.agentJob=null
+                    }){Text(tr("فصل","Disconnect"))}
+                }
+            }
         }
-        if (state.connected) TechnicalText(state.model + " · " + state.effort + if (state.fast) " · Fast" else "", style = MaterialTheme.typography.labelMedium)
-        else Text(tr("غير متصل — مختبر محلي", "Disconnected — local lab"), style = MaterialTheme.typography.labelMedium)
-        }}
         if (!state.connected) {
             Text(tr("مختبر نصي فقط. لا تستخدم بيانات حساسة. المحادثات تحفظ محلياً.", "Text-only lab. No sensitive data. Chats are stored locally."), style = MaterialTheme.typography.bodySmall)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -264,21 +281,21 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
         if (status.isNotEmpty()) Text(status, style = MaterialTheme.typography.labelSmall)
         if (state.restored) Text(tr("استعيد سياق مختصر من السجل", "Bounded transcript restored"), style = MaterialTheme.typography.labelSmall)
         state.firstMs?.let { first ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Column(Modifier.weight(1f)) {
-                    Text(tr("أول نص", "First text"), style = MaterialTheme.typography.labelSmall)
-                    TechnicalText("$first ms", style = MaterialTheme.typography.labelSmall)
-                }
-                state.totalMs?.let { total ->
-                    Column(Modifier.weight(1f)) {
-                        Text(tr("المدة الكلية", "Total"), style = MaterialTheme.typography.labelSmall)
-                        TechnicalText("$total ms", style = MaterialTheme.typography.labelSmall)
-                    }
-                }
-            }
+            TechnicalText(tr("أول نص","First text")+" · "+first+" ms"+(state.totalMs?.let{"  |  "+tr("الإجمالي","Total")+" · "+it+" ms"}?:""),
+                style=MaterialTheme.typography.labelSmall)
         }
         if (state.error.isNotBlank()) Text(state.error, color = MaterialTheme.colorScheme.error)
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if(state.current.turns.isEmpty()&&state.sent.isBlank()) item {
+                Column(Modifier.fillMaxWidth().padding(vertical=28.dp,horizontal=12.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+                    Text("Nexus AI",style=MaterialTheme.typography.headlineMedium)
+                    Text(tr("مساحة للمحادثة والأبحاث وتنفيذ الأدوات المعتمدة.","Chat, research and approved tools."),
+                        style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    if(state.connected){
+                        OutlinedButton(onClick={state.prompt="/check api"},enabled=!state.busy&&!state.agentBusy){Text(tr("فحص API Anything","Check API Anything"))}
+                    }
+                }
+            }
             itemsIndexed(state.current.turns) { _, turn ->
                 TurnCard(turn.user, turn.assistant, arabic) { clipboard.setText(AnnotatedString(ChatPresentation.displayAnswer(turn.assistant))) }
             }
@@ -287,7 +304,8 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
             }
         }
         if (state.connected) AgentActionPanel(state, arabic, scope)
-        OutlinedTextField(state.prompt, { state.prompt = it.take(4000) }, modifier = Modifier.fillMaxWidth(),
+        Row(Modifier.fillMaxWidth().padding(vertical=4.dp),verticalAlignment=Alignment.Bottom,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+        OutlinedTextField(state.prompt, { state.prompt = it.take(4000) }, modifier = Modifier.weight(1f),
             textStyle = MaterialTheme.typography.bodyLarge.copy(
                 textDirection = if (ChatPresentation.isCommand(state.prompt)) TextDirection.Ltr else TextDirection.ContentOrLtr,
                 textAlign = if (ChatPresentation.isCommand(state.prompt)) TextAlign.Left else TextAlign.Start,
@@ -295,7 +313,7 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
             ),
             label = { Text(tr("رسالة", "Message")) }, minLines = 1, maxLines = 4, enabled = !state.busy && !state.agentBusy)
         if (state.busy && state.connected) {
-            OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !state.stopping && state.stage != "connecting", onClick = {
+            FilledTonalIconButton(modifier = Modifier.size(52.dp), enabled = !state.stopping && state.stage != "connecting", onClick = {
                 state.stopping = true
                 scope.launch {
                     try {
@@ -304,9 +322,10 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
                     catch (e: Exception) { state.error = e.message ?: "Stop failed" }
                     finally { state.stopping = false }
                 }
-            }) { Text(tr("إيقاف الرد", "Stop response")) }
-        } else Button(modifier = Modifier.fillMaxWidth(), enabled = state.connected && !state.busy && !state.agentBusy && state.prompt.isNotBlank(), onClick = { send() }) {
-            Text(if (state.stage == "failed" || state.stage == "stopped") tr("إعادة المحاولة", "Retry") else tr("إرسال", "Send"))
+            }) { Icon(Icons.Outlined.Stop,tr("إيقاف الرد","Stop response")) }
+        } else FilledIconButton(modifier=Modifier.size(52.dp),enabled=state.connected&&!state.busy&&!state.agentBusy&&state.prompt.isNotBlank(),onClick={send()}){
+            Icon(Icons.Outlined.Send,if(state.stage=="failed"||state.stage=="stopped")tr("إعادة المحاولة","Retry")else tr("إرسال","Send"))
+        }
         }
     }
     if (history) AlertDialog(onDismissRequest = { history = false },
@@ -344,14 +363,14 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
 private fun TurnCard(user: String, answer: String, arabic: Boolean, streaming: Boolean = false, copy: () -> Unit) {
     val visible = ChatPresentation.displayAnswer(answer, streaming)
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
+        Card(Modifier.fillMaxWidth(.90f).align(Alignment.End), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(if (arabic) "أنت" else "You", style = MaterialTheme.typography.labelMedium)
                 ConversationText(user)
             }
         }
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Surface(Modifier.fillMaxWidth(),color=MaterialTheme.colorScheme.background) {
+            Column(Modifier.padding(horizontal=8.dp,vertical=10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 TechnicalText("Nexus AI", style = MaterialTheme.typography.labelMedium)
                 ConversationText(visible.ifBlank { if (arabic) "اقتراح مهمة" else "Task proposal" })
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
