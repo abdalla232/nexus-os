@@ -293,8 +293,10 @@ class SessionSocial:
         self.worker=None
         self.cancel=threading.Event()
 
-    def snapshot(self,mint):
+    def snapshot(self,mint,session=None):
         with self.lock:
+            if session is not None and self.session != session:
+                return {"interest":"UNKNOWN","reason":"NOT_OBSERVED_IN_SESSION"}
             return dict(self.rows.get(mint,{"interest":"UNKNOWN","reason":"NOT_OBSERVED"}))
 
     def stop(self):
