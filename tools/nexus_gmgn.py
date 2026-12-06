@@ -456,7 +456,9 @@ class Engine:
                 "route_cooldowns":[{"action":k[0],"frame":k[2] if k[0]=="candles" else None,
                     "retry_seconds":max(0,math.ceil(v[0]-time.monotonic())),"error":v[1]}
                     for k,v in list(self.route_cooldowns.items()) if v[0]>time.monotonic()]}
-    def query(self,request,*,fresh=False):
+    def query(self,request,*,fresh=False,_shared_held=False):
+        # Private in-process chat path: caller owns bridge lock throughout the turn.
+        if type(_shared_held) is not bool or (_shared_held and not self.shared.locked()):raise ValueError("Bridge lock required")
         if not isinstance(request,dict) or set(request) not in ({"action","address","approved"},{"action","address","approved","frame"}) or request["approved"] is not True:raise ValueError("Explicit read approval required")
         action=request["action"];address=request["address"]
         if not isinstance(action,str) or not isinstance(address,str):raise ValueError("Invalid fields")
@@ -480,7 +482,7 @@ class Engine:
             blocked=self.route_cooldowns.get(key)
             if blocked and now<blocked[0]:return 409,{"error":blocked[1],"retry_seconds":math.ceil(blocked[0]-now),"scope":"route"}
             if now<self.next:return 429,{"error":"GMGN_LOCAL_INTERVAL","retry_seconds":math.ceil(self.next-now),"scope":"local"}
-            if not self.shared.acquire(False):return 409,{"error":"BRIDGE_BUSY"}
+            if not _shared_held and not self.shared.acquire(False):return 409,{"error":"BRIDGE_BUSY"}
             try:
                 self.next=now+3
                 self.calls+=1;self.weight+=WEIGHT[action]
@@ -513,5 +515,6 @@ class Engine:
                         self.route_cooldowns.move_to_end(key)
                         while len(self.route_cooldowns)>64:self.route_cooldowns.popitem(last=False)
                     return failure.status,{"error":failure.code,"retry_seconds":failure.wait,"scope":failure.scope,"action":action}
-            finally:self.shared.release()
+            finally:
+                if not _shared_held:self.shared.release()
         finally:self.lock.release()
