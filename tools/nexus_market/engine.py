@@ -23,6 +23,7 @@ from .market import FRAMES, MAX_AGE, STRATEGIES, candles, evidence, invalidation
 from .providers import liquidity_sample, reserves, usd_rate, verify_pool
 from .research import codex_brief, experiment
 from .review import session_report, review_brief
+from .mission import GOALS, security_check, mission_status, finalize_mission
 
 DATA = Path("~/nexus-builder/market-data").expanduser()
 STREAM = Path(__file__).parent / "shrine" / "stream.cjs"
@@ -118,6 +119,8 @@ class MarketEngine:
         self.owner = None
         self.lab_worker = None
         self.lab_error = None
+        self.mission_goal = None
+        self.mission_security = {}
 
     def lab_running(self):
         return self.lab_worker is not None and self.lab_worker.is_alive()
@@ -197,8 +200,15 @@ class MarketEngine:
             self.lab_error = None
             self.lab_worker = threading.Thread(target=self.run_lab, args=(session,), daemon=True)
             self.lab_worker.start()
-        elif action == "start" and set(body) == {"mints", "strategy", "approved"}:
-            mints, strategy = body["mints"], body["strategy"]
+        elif (action == "start" and set(body) == {"mints", "strategy", "approved"}) or (action == "mission" and set(body) == {"mint", "goal", "approved"}):
+            goal = None
+            if action == "mission":
+                goal = body["goal"]
+                if not isinstance(goal,str) or goal not in GOALS:
+                    raise ValueError("INVALID_MISSION_GOAL")
+                mints, strategy = [body["mint"]], GOALS[goal]
+            else:
+                mints, strategy = body["mints"], body["strategy"]
             if (not isinstance(mints, list) or not 1 <= len(mints) <= 2
                     or any(not valid_mint(mint) for mint in mints) or len(set(mints)) != len(mints)
                     or strategy not in STRATEGIES):
@@ -207,7 +217,9 @@ class MarketEngine:
                 raise ValueError("AUTOTRADE_BUSY")
             if not shutil.which("node") or not (STREAM.parent / "node_modules/socket.io-client/package.json").is_file():
                 return 503, {"error": "SHRINE_DEPENDENCY"}
-            session = self.ledger.start(mints, strategy, ms())
+            session = self.ledger.start(mints, strategy, ms(), goal=goal) if goal is not None else self.ledger.start(mints, strategy, ms())
+            self.mission_goal = goal
+            self.mission_security = {}
             self.stop.clear()
             self.deadline = time.monotonic()+LEASE_SECONDS
             self.paused = False
@@ -252,6 +264,8 @@ class MarketEngine:
         marks = {m: float(price) for m, (price, expires) in self.marks.items() if now <= expires}
         with self.ledger.transaction() as db:
             snapshot = self.ledger.snapshot(db, marks)
+            latest = snapshot.get("last_session")
+            snapshot["mission"] = mission_status(db, latest["id"]) if latest else None
             recent = db.execute("SELECT result FROM experiments ORDER BY rowid DESC LIMIT 1").fetchone()
             eligible = db.execute("""
                 SELECT id FROM sessions WHERE ended_ms-started_ms>=120000
@@ -331,6 +345,19 @@ class MarketEngine:
         try:
             pools = self.discover(mints, end)
             if pools and self.running(end):
+                if self.mission_goal is not None:
+                    # One bounded provider check, before streaming; never bypass existing risk checks.
+                    mint = mints[0]
+                    check = {"state":"UNKNOWN","reason":"SECURITY_READ_UNAVAILABLE"}
+                    try:
+                        code, raw = self.gmgn.query(dict(action="security",address=mint,approved=True))
+                        check = security_check(code,raw,mint)
+                    except (ValueError,TypeError,OSError,RuntimeError,KeyError):
+                        pass
+                    self.mission_security[mint] = check
+                    with self.ledger.transaction() as db:
+                        db.execute("UPDATE missions SET security=? WHERE session=?",
+                                   (json.dumps(check,allow_nan=False),session))
                 try:
                     self.social.start(session, self.gmgn_context, lambda: self.running(end) and job_gate())
                 except (RuntimeError, ValueError, OSError):
@@ -355,6 +382,10 @@ class MarketEngine:
                     self.market[mint] = (*item[:3], False)
                 try:
                     self.ledger.finish(session, outcome, ms())
+                    if self.mission_goal is not None:
+                        with self.ledger.transaction() as db:
+                            report=session_report(db,session)
+                            finalize_mission(db,session,report,{m:self.social.snapshot(m) for m in mints})
                 except (sqlite3.Error, OSError):
                     outcome = "STORAGE_UNAVAILABLE"
                 self.status = outcome
@@ -519,10 +550,16 @@ class MarketEngine:
                     joined is not None and now-joined >= WARMUP_MS and not cooling,
                     self.paused, mint in self.close_requests, locked,
                 )
+                if self.mission_goal is not None and position is None:
+                    if self.mission_goal == "observe" or self.mission_security.get(mint,{}).get("state") != "CHECKS_PASS":
+                        action,reason,next_pending="WAIT", "MISSION_OBSERVE_ONLY" if self.mission_goal=="observe" else "MISSION_SECURITY_UNCONFIRMED",None
                 proof = dict(features=summary, quote=asdict(mark) if mark else None, sol_usd=rate,
                              rpc=basis, entry_ready=joined is not None and now-joined >= WARMUP_MS,
                              fee=float(FEE), slippage=float(SLIPPAGE), signal=pending.get(mint),
                              next_signal=next_pending, source="SHRINE_PUMPSWAP")
+                if self.mission_goal is not None:
+                    proof["mission_security"]=self.mission_security.get(mint)
+                    proof["mission_goal"]=self.mission_goal
                 if action in {"ENTER", "EXIT"}:
                     filled = self.ledger.fill(db, session, mark, "BUY" if action == "ENTER" else "SELL",
                                               strategy, now, price, proof)
