@@ -59,7 +59,7 @@ def public_count(value):
     return None
 
 
-def anything_read(mint, post_id, *, profile=False):
+def anything_read(mint, post_id, *, profile=False, allowed=lambda: True):
     """Only known posts. No keyword search, no enumeration of participants."""
     if os.environ.get("NEXUS_X_ANYTHING_AUTHORIZED") != "1":
         raise SourceError("AUTHORIZED_SOURCE_REQUIRED")
@@ -80,6 +80,8 @@ def anything_read(mint, post_id, *, profile=False):
                 "author_profile":{"handle":handle,"verification":"UNKNOWN","identity":"REQUEST_BOUND_AUTHOR_HANDLE"},
                 "post_identity":"REQUEST_BOUND_ID_NOT_RETURNED"}
         if profile:
+            if not allowed():
+                raise SourceError("SOCIAL_CANCELLED")
             user=one_record(read_x("getUser",handle))
             uid=field(user,"rest_id")
             observed=field(user,"core.screen_name")
@@ -189,6 +191,8 @@ def evaluate(current,previous=None,elapsed=0):
         return {"interest":"UNKNOWN","reason":"LINK_NOT_CORROBORATED"}
     if previous is None or elapsed<30 or current["post_id"]!=previous["post_id"]:
         return {"interest":"OBSERVING","reason":"NEED_SECOND_SAMPLE"}
+    if previous.get("author_profile") and current.get("author_profile") and previous["author_profile"].get("handle")!=current["author_profile"].get("handle"):
+        return {"interest":"UNKNOWN","reason":"AUTHOR_CHANGED"}
     keys=METRICS[:3] if current.get("post_identity")=="REQUEST_BOUND_ID_NOT_RETURNED" and previous.get("post_identity")==current.get("post_identity") else METRICS[:4]
     a,b=previous["metrics"],current["metrics"]
     if any(a.get(k) is None or b.get(k) is None for k in keys):
@@ -206,6 +210,58 @@ def evaluate(current,previous=None,elapsed=0):
         interest="LOW_OR_MODERATE"
     return {"interest":interest,"reason":"UNVALIDATED_ACTIVITY_HEURISTIC","delta":delta,
             "interactions_per_minute":per_min,"interval_seconds":round(elapsed,1),"organic_verified":False,"metrics_compared":list(keys)}
+
+
+def repost_users(post_id):
+    """Optional separately authorized official endpoint; single bounded page."""
+    if not isinstance(post_id,str) or not POST.fullmatch(post_id):
+        raise SourceError("INVALID_TARGET")
+    token=os.environ.get("NEXUS_X_BEARER_TOKEN","")
+    if not token or len(token)>4096 or not token.isascii() or any(c.isspace() for c in token):
+        raise SourceError("AUTHORIZED_SOURCE_REQUIRED")
+    conn=http.client.HTTPSConnection("api.x.com",timeout=8)
+    try:
+        conn.request("GET","/2/tweets/"+post_id+"/retweeted_by?"+urlencode({"max_results":20,"user.fields":"username,verified,verified_type"}),headers={"Authorization":"Bearer "+token,"Accept":"application/json"})
+        response=conn.getresponse()
+        if response.status!=200:
+            raise SourceError("PARTICIPANTS_RATE_LIMIT" if response.status==429 else "PARTICIPANTS_UNAVAILABLE")
+        raw=response.read(262145)
+        if len(raw)>262144:
+            raise SourceError("SOURCE_OUTPUT_LIMIT")
+        obj=json.loads(raw)
+        if not isinstance(obj,dict) or obj.get("errors"):
+            raise SourceError("SOURCE_SCHEMA")
+        rows=obj.get("data")
+        if rows is None and (obj.get("meta") or {}).get("result_count")==0:
+            return []
+        if not isinstance(rows,list) or len(rows)>20:
+            raise SourceError("SOURCE_SCHEMA")
+        return rows
+    finally:
+        conn.close()
+
+
+def participant_summary(users,kol_rows,mint,now):
+    if not isinstance(users,list):
+        return {"state":"UNKNOWN","reason":"PARTICIPANT_LIST_UNAVAILABLE"}
+    known={}
+    for user in users[:20]:
+        if not isinstance(user,dict):
+            continue
+        uid,handle=user.get("id"),user.get("username")
+        if isinstance(uid,str) and POST.fullmatch(uid) and isinstance(handle,str) and HANDLE.fullmatch(handle):
+            known.setdefault(uid,user)
+    verified={u["username"].lower() for u in known.values() if u.get("verified") is True}
+    kol_handles=set()
+    if isinstance(kol_rows,list):
+        kol_handles={r["reported_x_handle"] for r in kol_rows[:15] if isinstance(r,dict)
+                     and r.get("address")==mint and type(r.get("timestamp")) is int
+                     and 0<=now-r["timestamp"]<=900 and isinstance(r.get("reported_x_handle"),str)}
+    return {"state":"SAMPLED","sample_reposters":len(known),
+            "verified_reposters":sum(u.get("verified") is True for u in known.values()),
+            "verification_unknown":sum(type(u.get("verified")) is not bool for u in known.values()),
+            "verified_kol_handle_matches":len(verified & kol_handles) if isinstance(kol_rows,list) else None,
+            "human_verified":False,"scope":"BOUNDED_OFFICIAL_REPOSTER_SAMPLE_NOT_FULL_AUDIENCE"}
 
 
 def kol_evidence(rows,mint,handle,now):
@@ -229,6 +285,7 @@ class SessionSocial:
         self.source=source or os.environ.get("NEXUS_SOCIAL_SOURCE","official")
         self.read=read or official_read
         self.kol_read=kol_read
+        self.participants_enabled=os.environ.get("NEXUS_X_PARTICIPANTS_ENABLED")=="1"
         self.enabled=os.environ.get("NEXUS_SOCIAL_AUTO_ENABLED")=="1" if enabled is None else enabled
         self.lock=threading.Lock()
         self.rows={}
@@ -278,6 +335,8 @@ class SessionSocial:
 
     def _run(self,session,contexts,running,cancel):
         first={}
+        participants={}
+        participants_blocked=False
         kol_rows=None
         kol_attempted=False
         # At most two post reads + one profile read per mint and one optional GMGN feed per session.
@@ -291,7 +350,7 @@ class SessionSocial:
                 pid=first[mint][0]["post_id"] if round_index else linked
                 try:
                     if self.source=="api_anything":
-                        current=project(anything_read(mint,pid,profile=round_index==0),mint,pid)
+                        current=project(anything_read(mint,pid,profile=round_index==0,allowed=lambda: not cancel.is_set() and running()),mint,pid)
                     elif self.source=="official":
                         current=project(self.read(mint,pid),mint,pid)
                     else:
@@ -305,6 +364,9 @@ class SessionSocial:
                         previous_profile=prior.get("author_profile") or {}
                         if (current.get("author_profile") or {}).get("handle")==previous_profile.get("handle"):
                             current["author_profile"]=previous_profile
+                            current["sample_verified_authors"]=prior["sample_verified_authors"]
+                            current["sample_authors"]=prior["sample_authors"]
+                            current["author_profile_cached"]=True
                     if current is not None and round_index==0:
                         first[mint]=(current,stamp)
                     if not kol_attempted and current is not None and self.kol_read is not None and not cancel.is_set() and running():
@@ -318,9 +380,18 @@ class SessionSocial:
                     if cancel.is_set() or not running():
                         return
                     kol=kol_evidence(kol_rows,mint,(current.get("author_profile") or {}).get("handle") if current else None,stamp//1000)
+                    if round_index==0 and self.participants_enabled and not participants_blocked and current is not None and not cancel.is_set() and running():
+                        try:
+                            users=repost_users(current["post_id"])
+                            participants[mint]=participant_summary(users,kol_rows,mint,int(time.time()))
+                        except (SourceError,OSError,ValueError,TypeError,AttributeError):
+                            participants[mint]={"state":"UNKNOWN","reason":"PARTICIPANTS_UNAVAILABLE"}
+                            participants_blocked=True
+                    if cancel.is_set() or not running():
+                        return
                     row={"source":"API_ANYTHING_X" if self.source=="api_anything" else "X_API_V2","observed_ms":stamp,"evidence":current,
                          "gmgn_kol_holder_count":context.get("renowned_wallets"),"gmgn_smart_holder_count":context.get("smart_wallets"),
-                         "participant_identity":"NOT_OBSERVED","kol_context":kol,
+                         "participants":participants.get(mint,{"state":"UNKNOWN","reason":"NOT_OBSERVED"}),"kol_context":kol,
                          "linked_post":linked is not None,**verdict}
                     self.save(session,mint,stamp,row)
                     self.publish(session,mint,row,cancel)
