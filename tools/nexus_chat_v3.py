@@ -27,6 +27,7 @@ from nexus_social import SocialEngine
 from nexus_forge_planner import Planner, metadata as forge_metadata, read_plan as forge_read_plan
 from nexus_agent import Proposals, instructions_for, local_answer
 from nexus_capabilities import allowed_ids
+from nexus_pairing import Pairing, load_key
 
 MAX_BODY = 768 * 1024
 MAX_HISTORY = 12
@@ -48,6 +49,7 @@ ACTIVE_LOCK = threading.Lock()
 ACTIVE = None
 ENGINE = None
 MODELS = []
+PAIRING = None
 
 class Stopped(Exception):
     pass
@@ -61,6 +63,8 @@ def validate(data):
     for key in ("id", "session"):
         if not identifier(data.get(key)):
             raise ValueError()
+    if "local_only" in data and type(data["local_only"]) is not bool:
+        raise ValueError()
     prompt = data.get("prompt")
     history = data.get("history", [])
     if not isinstance(prompt, str) or not 0 < len(prompt.strip()) <= 4000:
@@ -241,6 +245,15 @@ class Handler(base.Handler):
         return json.loads(self.rfile.read(n))
 
     def do_GET(self):
+        if self.path.startswith("/pair/challenge?nonce="):
+            if PAIRING is None:
+                self.fixed(404, {"error":"persistent pairing disabled"})
+                return
+            try:
+                self.fixed(200,PAIRING.challenge(self.path[len("/pair/challenge?nonce="):]))
+            except ValueError:
+                self.fixed(400,{"error":"invalid challenge"})
+            return
         if not self.auth():
             self.fixed(401, {"error": "unauthorized"})
             return
@@ -490,6 +503,8 @@ class Handler(base.Handler):
         try:
             offered = allowed_ids(GUARDIAN.snapshot())
             local = local_answer(d["prompt"], offered)
+            if local is None and d.get("local_only") is True:
+                local = "الوضع المحلي فقط: لا توجد مهمة محلية مطابقة. استخدم /tools أو فعّل Codex صراحة للتحليل الحر. لم يُرسل طلب للنموذج. / Local only: no matching built-in action; use /tools or explicitly enable Codex."
             if local is None:
                 available = next((m for m in models() if m["model"] == d["model"]), None)
                 if not available or d["effort"] not in available["efforts"] or d["tier"] not in ("default", "priority") or (d["tier"] == "priority" and not (available["fast"] and TIER_FIELD)):
@@ -502,7 +517,7 @@ class Handler(base.Handler):
             self.end_headers()
             streaming = True
             self.close_connection = True
-            emit({"type": "stage", "stage": "starting"})
+            emit({"type": "stage", "stage": "starting", "source":"local" if local is not None else "codex"})
             if local is not None:
                 if stop.is_set():
                     raise Stopped()
@@ -548,17 +563,27 @@ class Handler(base.Handler):
 
 
 def main():
+    global PAIRING
     expected = os.path.realpath(os.path.expanduser("~/nexus-builder/codex-lab"))
     actual = os.environ.get("CODEX_HOME")
     if not actual or os.path.realpath(actual) != expected or not os.path.isdir(expected):
         raise SystemExit("Use the dedicated Nexus lab profile.")
+    if os.environ.get("NEXUS_PERSISTENT_PAIRING")=="1":
+        try:
+            PAIRING=Pairing(load_key())
+            base.TOKEN=PAIRING.bearer
+        except (OSError,ValueError):
+            raise SystemExit("Persistent pairing unavailable. Initialize the private pairing key first.")
     with ThreadingHTTPServer((base.HOST, base.PORT), Handler) as server:
         directory = os.path.expanduser("~/nexus-builder/manager-data")
         JOBS.attach_ledger(directory)
         GUARDIAN.attach(directory)
         server.timeout = 1
         print("NEXUS V0.20 LAB BRIDGE: 127.0.0.1:18765", flush=True)
-        print("Temporary pairing token:", base.TOKEN, flush=True)
+        if PAIRING is None:
+            print("Temporary pairing token:", base.TOKEN, flush=True)
+        else:
+            print("Saved pairing enabled. Connect using Nexus app.", flush=True)
         print("Trusted local test only. Ctrl+C to stop.", flush=True)
         try:
             while True:
