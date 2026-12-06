@@ -71,6 +71,7 @@ private fun marketLabel(value: String, arabic: Boolean): String {
         "STOPPED" -> "متوقف" to "Stopped"
         "RECOVERED" -> "تمت استعادة الجلسة" to "Session recovered"
         "SESSION_EXPIRED" -> "انتهت مهلة الجلسة" to "Session expired"
+        "QUOTE_OBSERVING" -> "رصد عملة تسعير مختلفة · دون تنفيذ" to "Non-SOL quote observation · no execution"
         "DATA_UNAVAILABLE" -> "بيانات السوق غير متاحة" to "Market data unavailable"
         "GUARDIAN_PAUSED" -> "أوقف Guardian الجلسة" to "Guardian paused the session"
         "STORAGE_UNAVAILABLE", "AUTOTRADE_STORAGE" -> "التخزين غير متاح" to "Storage unavailable"
@@ -273,6 +274,10 @@ private fun marketLabel(value: String, arabic: Boolean): String {
         validSolanaMint(first.trim()) && chosen.distinct() == chosen && chosen.all(::validSolanaMint)
 
     val mission = response?.optJSONObject("mission")
+    val quoteMonitor=response?.optJSONObject("quote_monitor")
+    val failure=response?.optJSONObject("failure")?:mission?.optJSONObject("summary")?.optJSONObject("failure")
+    if(quoteMonitor!=null){QuoteObservationCard(quoteMonitor,arabic,active)}
+    if(failure!=null)Text(tr("سبب توقف البيانات: ","Data failure: ")+failure.optString("code"),color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodyMedium)
     AutoCard {
         Text(tr("Nexus Trading Agent · مهمة عملة","Nexus Trading Agent · Token mission"),style=MaterialTheme.typography.titleMedium)
         Text(tr("أرسل عنوان العقد وحدد الهدف. المحرك ينسق فحص GMGN ومراقبة السوق والرصد الاجتماعي المصرح به، ثم يحفظ التقرير.","Provide a mint and goal. The engine coordinates GMGN checks, market observation and authorized social reads, then saves a report."),style=MaterialTheme.typography.bodySmall)
@@ -393,7 +398,7 @@ private fun marketLabel(value: String, arabic: Boolean): String {
             }
 
         }
-        AutoCard {
+        if(quoteMonitor==null) AutoCard {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(tr("السعر المرصود / SOL", "Observed price / SOL"), style = MaterialTheme.typography.labelMedium)
@@ -879,7 +884,7 @@ private fun autoShortMint(mint: String) = when {
     }
 }
 
-@Composable private fun AutoCandleChart(chart: JSONObject, arabic: Boolean, vwap: Double?, idea:JSONObject?=null) {
+@Composable internal fun AutoCandleChart(chart: JSONObject, arabic: Boolean, vwap: Double?, idea:JSONObject?=null) {
     val start = chart.optLong("window_start_ms")
     val end = chart.optLong("window_end_ms")
     val step = chart.optLong("step_ms", 5000).coerceAtLeast(1)
