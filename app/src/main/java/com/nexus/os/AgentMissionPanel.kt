@@ -50,7 +50,7 @@ internal fun QuoteObservationCard(data:JSONObject,arabic:Boolean,active:Boolean)
                 HorizontalDivider()
                 Text(tr("شموع GMGN · 30 ثانية","GMGN candles · 30s"),style=MaterialTheme.typography.titleSmall)
                 Text(tr("سلسلة سعر العملة من GMGN؛ ليست بالضرورة شموع هذا المجمع أو وحدات التسعير أعلاه.","GMGN token price series; not necessarily this pool or the quote units above."),style=MaterialTheme.typography.bodySmall)
-                AutoCandleChart(chart,arabic,null)
+                AutoCandleChart(chart,arabic,null,providerSeries=true)
             }
             if(!data.isNull("chart_error"))TechnicalText(data.optString("chart_error"))
         }
@@ -66,6 +66,7 @@ internal fun AgentMissionCard(snapshot:JSONObject,arabic:Boolean,busy:Boolean,on
     val failure=snapshot.optJSONObject("failure")?:report?.optJSONObject("failure")
     val monitor=snapshot.optJSONArray("monitors")?.optJSONObject(0)
     val quote=snapshot.optJSONObject("quote_monitor")?:report?.optJSONObject("quote_observation")
+    val social=monitor?.optJSONObject("social")?:quote?.optJSONObject("social")
     Card(Modifier.fillMaxWidth()){
         Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Text("Nexus Trading Agent",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
@@ -88,6 +89,15 @@ internal fun AgentMissionCard(snapshot:JSONObject,arabic:Boolean,busy:Boolean,on
                     TechnicalText(tr("هدف مرصود: ","Observed target: ")+quoteNumber(idea,"target"))
                 }
             }else Text(tr("بانتظار بيانات المصدر أو تقرير المهمة","Waiting for source data or mission report"))
+            social?.let{
+                HorizontalDivider()
+                Text(tr("الرصد الاجتماعي","Social observation"),style=MaterialTheme.typography.titleSmall)
+                TechnicalText(it.optString("interest","UNKNOWN")+" · "+it.optString("reason"))
+                val evidence=it.optJSONObject("evidence")
+                val profile=evidence?.optJSONObject("author_profile")
+                if(profile!=null)TechnicalText("@"+profile.optString("handle")+" · "+profile.optString("verification","UNKNOWN"))
+                Text(tr("التفاعلات / دقيقة: ","Interactions/min: ")+quoteNumber(it,"interactions_per_minute"))
+            }
             if(report!=null)Text(tr("تقرير محفوظ · الصفقات المرصودة: ","Saved report · observed trades: ")+report.optInt("observed_trades"))
             if(active)OutlinedButton(onClick=onStop,enabled=!busy,modifier=Modifier.fillMaxWidth()){Text(tr("إيقاف المهمة","Stop mission"))}
         }
