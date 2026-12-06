@@ -208,11 +208,27 @@ def evaluate(current,previous=None,elapsed=0):
             "interactions_per_minute":per_min,"interval_seconds":round(elapsed,1),"organic_verified":False,"metrics_compared":list(keys)}
 
 
+def kol_evidence(rows,mint,handle,now):
+    if not isinstance(rows,list):
+        return {"state":"UNKNOWN","reason":"KOL_FEED_UNAVAILABLE"}
+    valid=[r for r in rows[:15] if isinstance(r,dict) and r.get("address")==mint
+           and type(r.get("timestamp")) is int and 0<=now-r["timestamp"]<=900
+           and isinstance(r.get("wallet"),str) and MINT.fullmatch(r["wallet"])
+           and r.get("side") in ("buy","sell")]
+    buyers={r["wallet"] for r in valid if r["side"]=="buy"}
+    sellers={r["wallet"] for r in valid if r["side"]=="sell"}
+    match=bool(handle and any(r.get("reported_x_handle")==handle for r in valid))
+    return {"state":"SAMPLED","unique_buy_wallets":len(buyers),"unique_sell_wallets":len(sellers),
+            "author_handle_match":match if handle else None,
+            "identity_verified":False,"scope":"GMGN_TAGGED_RECENT_FEED_SAMPLE_NOT_X_PARTICIPANTS"}
+
+
 class SessionSocial:
-    def __init__(self, path, read=None, enabled=None, source=None):
+    def __init__(self, path, read=None, enabled=None, source=None, kol_read=None):
         self.path=Path(path)
         self.source=source or os.environ.get("NEXUS_SOCIAL_SOURCE","official")
         self.read=read or official_read
+        self.kol_read=kol_read
         self.enabled=os.environ.get("NEXUS_SOCIAL_AUTO_ENABLED")=="1" if enabled is None else enabled
         self.lock=threading.Lock()
         self.rows={}
@@ -262,7 +278,9 @@ class SessionSocial:
 
     def _run(self,session,contexts,running,cancel):
         first={}
-        # At most two calls per mint per session. No pagination or retries.
+        kol_rows=None
+        kol_attempted=False
+        # At most two post reads + one profile read per mint and one optional GMGN feed per session.
         for round_index in range(2):
             for mint,context in list(contexts.items())[:2]:
                 if cancel.is_set() or not running():
@@ -289,9 +307,20 @@ class SessionSocial:
                             current["author_profile"]=previous_profile
                     if current is not None and round_index==0:
                         first[mint]=(current,stamp)
+                    if not kol_attempted and current is not None and self.kol_read is not None and not cancel.is_set() and running():
+                        kol_attempted=True
+                        try:
+                            code,feed=self.kol_read()
+                            if code==200 and isinstance(feed,dict) and feed.get("source")=="GMGN" and feed.get("action")=="kol":
+                                kol_rows=feed.get("rows")
+                        except (ValueError,TypeError,RuntimeError,OSError):
+                            pass
+                    if cancel.is_set() or not running():
+                        return
+                    kol=kol_evidence(kol_rows,mint,(current.get("author_profile") or {}).get("handle") if current else None,stamp//1000)
                     row={"source":"API_ANYTHING_X" if self.source=="api_anything" else "X_API_V2","observed_ms":stamp,"evidence":current,
                          "gmgn_kol_holder_count":context.get("renowned_wallets"),"gmgn_smart_holder_count":context.get("smart_wallets"),
-                         "participant_identity":"NOT_OBSERVED","kol_social_match":"UNVERIFIED",
+                         "participant_identity":"NOT_OBSERVED","kol_context":kol,
                          "linked_post":linked is not None,**verdict}
                     self.save(session,mint,stamp,row)
                     self.publish(session,mint,row,cancel)
