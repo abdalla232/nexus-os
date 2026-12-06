@@ -4,6 +4,7 @@ from collections import OrderedDict
 from urllib.parse import urlsplit, urlencode
 import http.client, ssl, uuid, stat
 from pathlib import Path
+from nexus_social_auto import social_links
 
 ALPHABET="123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 WEIGHT={"trending":1,"trending24":1,"new":3,"near":3,"completed":3,"info":1,"security":1,"pool":1,"candles":2,"holders":5,"traders":5}
@@ -213,7 +214,11 @@ def intel_project(action,data,address,now):
         key=(tx,mint,wallet,side)
         if key in seen:continue
         seen.add(key)
+        maker=r.get("maker_info")
+        handle=maker.get("twitter_username") if isinstance(maker,dict) else None
+        handle=handle.lstrip("@").lower() if isinstance(handle,str) and re.fullmatch(r"[A-Za-z0-9_]{1,15}",handle.lstrip("@")) else None
         out.append({"address":mint,"wallet":wallet,"symbol":label(tok.get("symbol")),"side":side,"timestamp":int(ts),
+                    **({"reported_x_handle":handle} if action=="kol" else {}),
                     "amount_usd":number(r.get("cost_usd" if action=="wallet_activity" else "amount_usd"),True),
                     "price_usd":number(r.get("price_usd"),True),"tx_hash":tx})
         if len(out)>=15:break
@@ -310,7 +315,7 @@ def project(action,raw,address="",now=None,frame="1m"):
         pool_address=pool.get("pool_address") or data.get("biggest_pool_address")
         stat=data.get("stat") if isinstance(data.get("stat"),dict) else {}
         tags=data.get("wallet_tags_stat") if isinstance(data.get("wallet_tags_stat"),dict) else {}
-        return {"identity_verified":data.get("address")==address,"token":{"platform":data.get("launchpad_platform") if data.get("launchpad_platform") in PLATFORMS else None,"name":label(data.get("name")),"symbol":label(data.get("symbol")),"logo":token_logo(data.get("logo")),"lifecycle":lifecycle(data,action,now),**({"pool_address":pool_address} if valid_mint(pool_address) else {})} if data.get("address")==address else None,"metrics":{"symbol":label(data.get("symbol")),**fields(data,("liquidity","holder_count","circulating_supply")),"market_cap":number(data.get("market_cap") if data.get("market_cap") is not None else data.get("usd_market_cap"),True),
+        return {"identity_verified":data.get("address")==address,"token":{"platform":data.get("launchpad_platform") if data.get("launchpad_platform") in PLATFORMS else None,"name":label(data.get("name")),"symbol":label(data.get("symbol")),"logo":token_logo(data.get("logo")),"lifecycle":lifecycle(data,action,now),"social":social_links(data),**({"pool_address":pool_address} if valid_mint(pool_address) else {})} if data.get("address")==address else None,"metrics":{"symbol":label(data.get("symbol")),**fields(data,("liquidity","holder_count","circulating_supply")),"market_cap":number(data.get("market_cap") if data.get("market_cap") is not None else data.get("usd_market_cap"),True),
             "volume_24h":number(p.get("volume_24h"),True),"volume_1h":number(p.get("volume_1h"),True),**fields(p,("price","volume_5m","buy_volume_5m","sell_volume_5m","buys_5m","sells_5m","price_change_percent_5m")),
             **fields(stat,("top_10_holder_rate",)),**fields(tags,("smart_wallets","renowned_wallets"))}}
     return {"metrics":fields(data,("liquidity","base_reserve","quote_reserve","base_reserve_value","quote_reserve_value"))}

@@ -1,11 +1,12 @@
 """Bounded Nexus adapter for the pinned API Anything MCP server.
 
 The local process is not an Android UID sandbox. Never expose its raw MCP
-catalog to an agent. Only the two fixed, approved operations below are routed.
+catalog to an agent. Only approved, typed operations below are routed.
 """
 import json
 import os
 import selectors
+import re
 import subprocess
 import tempfile
 import time
@@ -121,6 +122,9 @@ class Session:
             name, args = "call_operation", dict(PUBLIC_OPERATION)
         else:
             raise ApiUnavailable("OPERATION_NOT_ALLOWED")
+        return self.call_read(name, args)
+
+    def call_read(self, name, args):
         result = self.request("tools/call", {"name": name, "arguments": args})
         if result.get("isError") is True:
             raise ApiUnavailable("MCP_TOOL_FAILED")
@@ -190,6 +194,42 @@ def run(action):
             return {"provider": "api-anything", "version": VERSION,
                     "mcp_initialized": True, "upstream_tools_count": len(names),
                     "browser_enabled": False, "result": projected}
+        finally:
+            if process.poll() is None:
+                process.kill()
+            process.wait(timeout=1)
+            process.stdin.close()
+            process.stdout.close()
+
+
+def x_operation(operation, target):
+    """Typed public X reads only. Never accept arbitrary URLs/headers or cookies."""
+    if not isinstance(target, str):
+        raise ApiUnavailable("SOCIAL_INVALID_TARGET")
+    if operation == "getTweet" and re.fullmatch(r"[1-9][0-9]{0,19}", target):
+        args = {"tweetId": target}
+    elif operation in ("getProfile", "getUser") and re.fullmatch(r"[A-Za-z0-9_]{1,15}", target):
+        args = {"screen_name": target}
+    else:
+        raise ApiUnavailable("SOCIAL_INVALID_TARGET")
+    return {"site": "x", "op": operation, "args": args, "maxTier": 1}
+
+
+def read_x(operation, target):
+    args = x_operation(operation, target)
+    prefix = os.environ.get("PREFIX", "")
+    command = launch_command(prefix)
+    with tempfile.TemporaryDirectory(prefix="nexus-x-") as work:
+        process = subprocess.Popen(command, cwd=work, env=child_env(prefix, work),
+                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                   stderr=subprocess.DEVNULL)
+        try:
+            session = Session(process, time.monotonic() + 8)
+            session.initialize()
+            value = session.call_read("call_operation", args)
+            if not isinstance(value, dict) or value.get("ok") is not True or value.get("tier") != 1:
+                raise ApiUnavailable("SOCIAL_PUBLIC_READ_UNVERIFIED")
+            return value.get("data")
         finally:
             if process.poll() is None:
                 process.kill()
