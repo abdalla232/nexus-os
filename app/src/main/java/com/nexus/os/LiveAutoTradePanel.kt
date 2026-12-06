@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -149,6 +150,7 @@ private fun marketLabel(value: String, arabic: Boolean): String {
     var frame by remember { mutableIntStateOf(5) }
     var chartMint by remember { mutableStateOf("") }
     var response by remember(state.token) { mutableStateOf<JSONObject?>(null) }
+    var lastReadAt by remember(state.token) { mutableStateOf<Long?>(null) }
     var error by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var lease by remember { mutableStateOf(false) }
@@ -175,6 +177,7 @@ private fun marketLabel(value: String, arabic: Boolean): String {
         scope.launch {
             try {
                 response = send(action, data)
+                lastReadAt = System.currentTimeMillis()
                 if (action == "start") lease = foreground
                 if (action == "fund") {
                     funds = ""
@@ -220,6 +223,7 @@ private fun marketLabel(value: String, arabic: Boolean): String {
                 if (validSolanaMint(chartMint)) body.put("mint", chartMint)
                 val result = send("status", body)
                 response = result
+                lastReadAt = System.currentTimeMillis()
                 if (!busy) error = ""
                 if (lease && !result.optBoolean("active")) lease = false
                 delay(if (lease) 1000 else 2000)
@@ -263,7 +267,7 @@ private fun marketLabel(value: String, arabic: Boolean): String {
             AutoTag(tr("ورقي فقط", "PAPER ONLY"), MaterialTheme.colorScheme.primary)
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            AutoTag(if (bridgeReady) tr("الجسر متصل", "Bridge connected") else tr("الجسر غير جاهز", "Bridge not ready"),
+            AutoTag(if (bridgeReady) tr("استجاب الجسر", "Bridge responded") else tr("الجسر غير جاهز", "Bridge not ready"),
                 if (bridgeReady) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
             Spacer(Modifier.weight(1f))
             TextButton(onClick = { refresh++ }, enabled = state.connected && !busy) {
@@ -273,6 +277,10 @@ private fun marketLabel(value: String, arabic: Boolean): String {
         if (!state.connected) NexusConnection(false, arabic)
         if (error.isNotEmpty()) Text(error, style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.error)
+        lastReadAt?.let { stamp ->
+            Text(tr("آخر رد محلي: ", "Last local response: ") + java.text.SimpleDateFormat("HH:mm:ss", Locale.US).format(java.util.Date(stamp)),
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         if (stream != null) Text(label(stream), style = MaterialTheme.typography.labelMedium)
         if (!active && session?.optString("state") == "RECOVERED")
             Text(label("RECOVERED"), color = MaterialTheme.colorScheme.primary)
@@ -334,6 +342,10 @@ private fun marketLabel(value: String, arabic: Boolean): String {
             val recent = chart?.optJSONObject("forming") ?: chart?.rows("candles")?.lastOrNull()
             Text(marketNumber(recent?.value("close")), style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.SemiBold)
+            recent?.value("time")?.let { stamp ->
+                Text(tr("بداية الشمعة: ", "Candle start: ") + java.text.SimpleDateFormat("HH:mm:ss", Locale.US).format(java.util.Date(stamp.toLong())),
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf(1,5,15,30).forEach { seconds ->
@@ -358,9 +370,8 @@ private fun marketLabel(value: String, arabic: Boolean): String {
                     }
                 }
             }
-            if (!active || selected?.optBoolean("connected") != true || !bridgeReady)
-                Text(tr("عرض آخر بيانات مرصودة إن توفرت؛ ليست سعراً حياً مؤكداً.",
-                    "Last observed data if available; not a confirmed live quote."),
+            Text(tr("سعر رصد لا عرض تنفيذ. وقت الشمعة، لا وقت وصول آخر صفقة.",
+                    "Observed price, not an execution quote. Candle bucket time, not last trade arrival."),
                     style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 AutoMetric("CVD · SOL", marketNumber(evidence?.value("cvd")), Modifier.weight(1f))
@@ -703,13 +714,13 @@ private fun autoShortMint(mint: String) = when {
     val observed = (closed + listOfNotNull(live)).filter { candle ->
         listOf("open","high","low","close").all { (candle.value(it) ?: 0.0) > 0 }
     }
-    var visible by remember { mutableIntStateOf(total.coerceAtMost(60)) }
+    var visible by remember { mutableIntStateOf(total) }
     var offset by remember { mutableIntStateOf(0) }
     var selected by remember { mutableStateOf<Long?>(null) }
     val count = visible.coerceIn(minOf(10,total), total)
     val left = (total-count-offset).coerceIn(0,total-count)
     val rows = observed.filter { (it.optLong("time")-start)/step in left.toLong() until (left+count).toLong() }
-    val inspected = rows.firstOrNull { it.optLong("time") == selected } ?: rows.lastOrNull()
+    val inspected = if (selected == null) rows.lastOrNull() else rows.firstOrNull { it.optLong("time") == selected }
     val up = Color(0xff16845c)
     val down = Color(0xffc95165)
     val grid = MaterialTheme.colorScheme.outlineVariant
