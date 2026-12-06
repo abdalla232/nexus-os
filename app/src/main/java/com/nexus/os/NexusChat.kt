@@ -267,7 +267,7 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
             if(event==Lifecycle.Event.ON_STOP){foreground=false;state.chatMissionRenew=false}
         }
         lifecycle.addObserver(observer)
-        onDispose{lifecycle.removeObserver(observer);state.chatMissionRenew=false}
+        onDispose{lifecycle.removeObserver(observer);foreground=false;state.chatMissionRenew=false}
     }
     LaunchedEffect(state.chatMissionId,state.token,foreground,state.chatMissionRenew){
         val id=state.chatMissionId?:return@LaunchedEffect
