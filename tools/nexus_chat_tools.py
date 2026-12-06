@@ -32,6 +32,9 @@ TOOLS = [
          {"mint": ADDRESS, "pool": ADDRESS}, ["mint", "pool"]),
 ]
 TOOLS.append(spec("nexus_api_catalog", "Check the installed pinned API Anything MCP and list a bounded sample of its available sites. Does not call arbitrary sites or operations.", {}, []))
+TOOLS.append(spec("nexus_api_x_read", "Read public X token-related post or profile via the existing pinned API Anything adapter. Requires separate owner social opt-in and Guardian permission. No login, cookies, generic URLs or saved evidence.",
+                  {"mint": ADDRESS, "link": {"type": "string"}, "operation": {"type": "string", "enum": ["getTweet", "getProfile", "getUser"]}},
+                  ["mint", "link", "operation"]))
 NAMES = frozenset(t["name"] for t in TOOLS)
 
 def response(success, payload):
@@ -42,11 +45,13 @@ def response(success, payload):
 
 class MarketTools:
     def __init__(self, gmgn, market, guardian, cancel, *, clock=time.monotonic,
-                 inspect=inspect_pool, reserves=quote_reserves, admission=job_gate, api=api_run):
+                 inspect=inspect_pool, reserves=quote_reserves, admission=job_gate, api=api_run,
+                 social=None, social_enabled=False):
         self.gmgn, self.market, self.guardian = gmgn, market, guardian
         self.cancel, self.clock = cancel, clock
         self.inspect, self.reserves = inspect, reserves
         self.admission, self.api = admission, api
+        self.social, self.social_enabled = social, social_enabled
         self.calls = 0
 
     def allowed(self):
@@ -110,6 +115,17 @@ class MarketTools:
                         return response(False, {"error": "API_CATALOG_PERMISSION_REQUIRED"})
                 data = self.api("api_anything_check")
                 code = 200
+            elif name == "nexus_api_x_read":
+                if set(args) != {"mint", "link", "operation"} or not valid_mint(args["mint"]):
+                    raise ValueError()
+                if not self.social_enabled or self.social is None:
+                    return response(False, {"error": "CHAT_SOCIAL_DISABLED"})
+                with self.guardian.lock:
+                    if not self.guardian.allowed.get("api_anything_read", False):
+                        return response(False, {"error": "API_READ_PERMISSION_REQUIRED"})
+                code, data = self.social.query(dict(args, approved=True), _shared_held=True, _persist=False)
+                if code == 200:
+                    data = dict(data, persisted=False)
             else:
                 if set(args) != {"mint", "pool"} or not valid_mint(args["mint"]) or not valid_mint(args["pool"]):
                     raise ValueError()
