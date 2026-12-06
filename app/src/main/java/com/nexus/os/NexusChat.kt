@@ -298,6 +298,7 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
                     Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                         Text(tr("مساحة عمل الوكيل","Agent workspace"),style=MaterialTheme.typography.titleLarge)
                         Text(tr("اسأل الوكيل أو اطلب فحصاً مدعوماً. تنفيذ الأدوات يحتاج موافقتك.","Ask the agent or request a supported diagnostic. Tool execution requires your approval."),style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                        TextButton(onClick={state.prompt="/check environment"},enabled=state.connected&&!state.busy&&!state.agentBusy&&state.prompt.isBlank()){Text(tr("اختبار خطة متعددة الخطوات","Test multi-step plan"))}
                         TextButton(onClick={state.prompt="/tools"},enabled=state.connected&&!state.busy&&!state.agentBusy&&state.prompt.isBlank()){Text(tr("الأدوات المتاحة الآن","Available tools"))}
                         TextButton(onClick={state.prompt=tr("تعلم من جلسات التداول الورقي","learn from my paper sessions")},enabled=state.connected&&!state.busy&&!state.agentBusy&&state.prompt.isBlank()){Text(tr("Nexus Memory · التعلم","Nexus Memory · Learning"))}
                         TextButton(onClick={state.prompt=tr("حلل آخر جلسة تداول ورقي","review my latest paper session")},enabled=state.connected&&!state.busy&&!state.agentBusy&&state.prompt.isBlank()){Text(tr("Nexus Core · مراجعة جلسة","Nexus Core · Session research"))}

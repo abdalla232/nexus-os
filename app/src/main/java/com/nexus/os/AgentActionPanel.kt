@@ -19,17 +19,26 @@ import java.net.Proxy
 import java.net.URL
 import java.util.UUID
 
-internal data class AgentProposal(val ticket:String,val session:String,val request:String,val script:String,val expires:Long) {
+internal data class AgentProposal(val ticket:String,val session:String,val request:String,val script:String,val expires:Long,val steps:List<String> = emptyList()) {
     companion object {
         fun parse(e:JSONObject, session:String, request:String):AgentProposal? = runCatching {
             val ticket=e.getString("ticket")
             check(UUID.fromString(ticket).toString()==ticket)
             check(e.getString("session")==session && e.getString("request")==request)
             val script=e.getString("script")
-            check(script in setOf("python_check","tools_check","workspace_check","api_anything_check","api_anything_read","session_research","session_learn"))
+            val known=setOf("python_check","tools_check","workspace_check","api_anything_check","api_anything_read","session_research","session_learn")
+            val steps=if(script=="multi_step_plan"){
+                val a=e.getJSONArray("steps")
+                check(a.length() in 2..3)
+                List(a.length()){a.getString(it)}.also{items->
+                    check(items.distinct().size==items.size && items.all{it in known && it!="api_anything_read"})
+                    check("session_learn" !in items || items.last()=="session_learn")
+                    check(items.sumOf{if(it in setOf("session_research","session_learn"))25L else 10L}<=60L)
+                }
+            }else{check(script in known && !e.has("steps"));emptyList()}
             val ttl=e.getInt("expires_in")
             check(ttl in 1..300)
-            AgentProposal(ticket,session,request,script,SystemClock.elapsedRealtime()+ttl*1000L)
+            AgentProposal(ticket,session,request,script,SystemClock.elapsedRealtime()+ttl*1000L,steps)
         }.getOrNull()
     }
 }
@@ -103,6 +112,7 @@ internal fun AgentActionPanel(state:NexusChatState,arabic:Boolean,scope:Coroutin
             "api_anything_read"->tr("قراءة Hacker News العامة","Hacker News public read")
             "session_research"->tr("بحث الجلسة الورقية · Nexus Core","Paper session research · Nexus Core")
             "session_learn"->tr("ذاكرة الأبحاث · Nexus Memory","Research memory · Nexus Memory")
+            "multi_step_plan"->tr("خطة متعددة الخطوات","Multi-step plan")
             else->tr("اختبار مجلد مؤقت","Temporary workspace test")
         }
         Card(Modifier.fillMaxWidth()){
@@ -116,8 +126,13 @@ internal fun AgentActionPanel(state:NexusChatState,arabic:Boolean,scope:Coroutin
                     "api_anything_check"->tr("تشغيل MCP وقراءة الفهرس المحلي فقط.","Start MCP and read the local catalog only.")
                     "session_research"->tr("قراءة التسجيل المحلي ومقارنة محدودة وتقييم الأدلة. دون تغيير التداول أو إرسال البيانات إلى الشبكة.","Read local recording, bounded replay and evidence evaluation. No trading changes or network transmission.")
                     "session_learn"->tr("مراجعة التسجيل وحفظ أدلة مجمعة في ذاكرة أبحاث محلية مستقلة. لا تغيير لدفتر التداول أو الاستراتيجيات.","Review recording and save aggregate evidence in separate local research memory. No trading ledger or strategy changes.")
+                    "multi_step_plan"->tr("موافقة واحدة على الخطوات التالية بالترتيب. تتوقف الخطة عند الفشل أو رفض الصلاحية. لا أوامر مخصصة.","One approval for the following ordered steps. Stops on failure or denied permission. No custom commands.")
                     else->tr("فحص تشخيصي للقراءة","Read-only diagnostic")
                 },style=MaterialTheme.typography.bodySmall)
+                if(proposal.script=="multi_step_plan")proposal.steps.forEachIndexed{i,name->
+                    Text("${i+1}. "+planToolLabel(name,arabic),style=MaterialTheme.typography.bodyMedium)
+                    Text(planToolScope(name,arabic),style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
                     Button(enabled=!state.agentBusy&&remaining>0,onClick={decide(proposal,true)}){Text(tr("موافقة وتشغيل","Approve & run"))}
                     TextButton(enabled=!state.agentBusy,onClick={decide(proposal,false)}){Text(tr("رفض","Reject"))}
@@ -136,6 +151,7 @@ internal fun AgentActionPanel(state:NexusChatState,arabic:Boolean,scope:Coroutin
             "api_anything_read"->tr("قراءة Hacker News العامة","Hacker News public read")
             "session_research"->tr("بحث الجلسة الورقية · Nexus Core","Paper session research · Nexus Core")
             "session_learn"->tr("ذاكرة الأبحاث · Nexus Memory","Research memory · Nexus Memory")
+            "multi_step_plan"->tr("خطة متعددة الخطوات","Multi-step plan")
             else->tr("مهمة تشخيصية","Diagnostic job")
         }
         val label=when(status){
@@ -159,6 +175,26 @@ internal fun AgentActionPanel(state:NexusChatState,arabic:Boolean,scope:Coroutin
                 detail?.let { row ->
                     val payload=remember(row.optString("log")){runCatching{JSONObject(row.optString("log"))}.getOrNull()}
                     val result=payload?.optJSONObject("result")
+                    if(payload!=null && payload.optString("workflow")=="multi_step_v1"){
+                        val steps=payload.optJSONArray("steps")
+                        if(steps!=null)for(i in 0 until steps.length()){
+                            val step=steps.optJSONObject(i)?:continue
+                            Text("${i+1}. "+planToolLabel(step.optString("tool"),arabic)+" · "+step.optString("status"),style=MaterialTheme.typography.bodySmall)
+                        }
+                        if(status in setOf("FAILED","STOPPED","TIMEOUT","INTERRUPTED"))Text(tr("الخطوات المتبقية لم تكتمل. راجع السجل قبل أي إعادة تشغيل.","Remaining steps did not complete. Inspect the log before any retry."),style=MaterialTheme.typography.labelSmall)
+                        if(status in setOf("QUEUED","RUNNING")){
+                            TextButton(enabled=!state.agentBusy,onClick={
+                                val token=state.token
+                                state.agentBusy=true
+                                scope.launch{
+                                    try{agentRequest(token,"/jobs/stop",JSONObject().put("id",jobId))}
+                                    catch(e:CancellationException){throw e}
+                                    catch(e:Exception){state.error=e.message?:"Stop failed"}
+                                    finally{state.agentBusy=false}
+                                }
+                            }){Text(tr("إيقاف الخطة","Stop plan"))}
+                        }
+                    }
                     if(payload!=null && payload.optString("workflow")=="session_memory_v1"){
                         Text(if(payload.optString("state")=="SAVED")tr("ذاكرة الأبحاث","Research memory")else tr("تعذر التعلم من الجلسة","Session learning blocked"),style=MaterialTheme.typography.titleSmall)
                         if(result!=null){
@@ -285,4 +321,19 @@ internal fun AgentActionPanel(state:NexusChatState,arabic:Boolean,scope:Coroutin
             }else ProJobMetric(key,result.optString(key,"—"),Modifier.fillMaxWidth())
         }
     }
+}
+
+private fun planToolLabel(name:String,arabic:Boolean):String=when(name){
+    "python_check"->if(arabic)"اختبار Python" else "Python self-test"
+    "tools_check"->if(arabic)"فحص أدوات Termux" else "Termux tools check"
+    "workspace_check"->if(arabic)"اختبار مساحة العمل" else "Workspace test"
+    "api_anything_check"->if(arabic)"فحص فهرس API Anything" else "API Anything catalog"
+    "session_research"->if(arabic)"مراجعة جلسة ورقية" else "Paper session review"
+    "session_learn"->if(arabic)"حفظ معرفة الجلسة" else "Save research memory"
+    else->name
+}
+private fun planToolScope(name:String,arabic:Boolean):String=when(name){
+    "workspace_check"->if(arabic)"كتابة ملف مؤقت فقط" else "Disposable file write only"
+    "session_learn"->if(arabic)"قراءة السجل وحفظ ذاكرة الأبحاث محلياً؛ لا تداول" else "Read ledger and save local research memory; no trades"
+    else->if(arabic)"قراءة محلية فقط" else "Local read only"
 }

@@ -6,6 +6,7 @@ import threading
 import time
 from pathlib import Path
 from nexus_jobs import CATALOG
+from nexus_plan import PLAN_ID, valid_steps
 
 class Guardian:
     def __init__(self, registry, admission=None):
@@ -105,6 +106,46 @@ class Guardian:
                 return row
             except (OSError,ValueError):
                 return None
+
+    def start_plan(self, steps):
+        if not valid_steps(steps):
+            raise ValueError("Invalid plan")
+        with self.lock:
+            if self.path is None or self.failed:
+                return None
+            try:
+                if self.paused or any(not self.allowed[name] for name in steps):
+                    self._event("DENIED",PLAN_ID,"agent")
+                    return None
+                if self.admission is not None and not self.admission():
+                    self._event("RESOURCE_DENIED",PLAN_ID,"agent")
+                    return None
+                self._event("APPROVED",PLAN_ID,"agent")
+                row = self.registry.start_plan(steps, self.authorize_plan_step)
+                self._event("DISPATCHED" if row else "UNAVAILABLE",PLAN_ID,"agent",row["id"] if row else "")
+                return row
+            except (OSError,ValueError):
+                return None
+
+    def authorize_plan_step(self, name, job):
+        with self.lock:
+            if self.path is None or self.failed:
+                return False
+            try:
+                if self.paused or name not in CATALOG or not self.allowed[name]:
+                    self._event("DENIED",name,"plan",job)
+                    return False
+                if self.admission is not None and not self.admission():
+                    self._event("RESOURCE_DENIED",name,"plan",job)
+                    return False
+                self._event("PLAN_STEP_ALLOWED",name,"plan",job)
+                return True
+            except (OSError,ValueError):
+                return False
+
+    def reject_plan(self):
+        with self.lock:
+            self._event("REJECTED",PLAN_ID,"agent")
 
     def authorize_forge_prepare(self):
         with self.lock:
