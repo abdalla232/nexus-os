@@ -562,7 +562,13 @@ private fun marketLabel(value: String, arabic: Boolean): String {
                 Text(tr("عينة محافظ KOL — شراء / بيع: ","KOL wallet sample — buy / sell: ")+kol.optInt("unique_buy_wallets")+" / "+kol.optInt("unique_sell_wallets"),style=MaterialTheme.typography.bodySmall)
                 if(kol.optBoolean("author_handle_match"))Text(tr("تطابق اسم حساب الناشر مع حساب منسوب لمحفظة في GMGN؛ ليس إثبات هوية.","Author handle matches GMGN-reported wallet handle; not identity proof."),style=MaterialTheme.typography.bodySmall)
             }
-            Text(tr("هويات الأشخاص المتفاعلين غير مرصودة؛ توثيق الحساب لا يثبت أنه بشري أو متداول ناجح.","Participant identities not observed; account verification is not proof of a human or successful trader."),style=MaterialTheme.typography.bodySmall)
+            val participants=social?.optJSONObject("participants")
+            if(participants?.optString("state")=="SAMPLED"){
+                Text(tr("عينة الحسابات المعيدة للنشر: ","Reposter account sample: ")+participants.optInt("sample_reposters"),style=MaterialTheme.typography.bodySmall)
+                Text(tr("الحسابات الموثقة ضمن العينة: ","Verified accounts in sample: ")+participants.optInt("verified_reposters"),style=MaterialTheme.typography.bodySmall)
+                Text(tr("تطابق حسابات موثقة مع KOL في GMGN: ","Verified handle matches to GMGN KOL: ")+marketNumber(participants.value("verified_kol_handle_matches")),style=MaterialTheme.typography.bodySmall)
+            }else Text(tr("هوية الحسابات المعيدة للنشر غير متاحة من المصدر الحالي.","Reposter identities unavailable from current source."),style=MaterialTheme.typography.bodySmall)
+            Text(tr("التوثيق لا يثبت أن الحساب بشري أو متداول ناجح؛ العينة ليست كل المتفاعلين.","Verification does not prove a human or successful trader; sample is not the full audience."),style=MaterialTheme.typography.bodySmall)
             Text(tr("رصد اجتماعي بحثي منفصل. العتبات أولية وغير معايرة؛ لا إثبات لتفاعل بشري أو تأييد صاحب الحساب ولا تأثير على التداول.","Separate research observations. Uncalibrated thresholds; no proof of organic engagement or endorsement and no trading effect."),style=MaterialTheme.typography.bodySmall)
         }
         AutoCard {
@@ -716,8 +722,8 @@ private fun marketLabel(value: String, arabic: Boolean): String {
     if (confirmStart) AlertDialog(
         onDismissRequest = { confirmStart = false },
         title = { Text(tr("بدء المحاكاة الورقية؟", "Start paper simulation?")) },
-        text = { Text(tr("سيقرأ المحرك بيانات السوق للرموز المختارة ويجري محاكاة بأموال افتراضية. إذا فُعّل مصدر X المصرّح، يرصد المنشور تلقائياً مرتين لكل رمز ضمن الجلسة، وقد يقرأ ملف الناشر وعينة KOL من GMGN مرة واحدة.",
-            "The engine will read market data for selected mints and simulate trades with virtual funds. If an authorized X source is enabled, it observes one post twice per mint, may read the author profile, and reads one GMGN KOL feed sample.")) },
+        text = { Text(tr("سيقرأ المحرك بيانات السوق للرموز المختارة ويجري محاكاة بأموال افتراضية. إذا فُعّل مصدر X المصرّح، يرصد المنشور تلقائياً مرتين لكل رمز ضمن الجلسة، وقد يقرأ ملف الناشر وعينة KOL من GMGN مرة واحدة، وعينة معيدي النشر إن فُعّلت صلاحيتها.",
+            "The engine will read market data for selected mints and simulate trades with virtual funds. If an authorized X source is enabled, it observes one post twice per mint, may read the author profile, and reads one GMGN KOL feed sample and an optional authorized reposter sample.")) },
         confirmButton = { TextButton(onClick = {
             confirmStart = false
             request("start", JSONObject().put("approved", true).put("strategy", strategy).put("mints", JSONArray(chosen)))
