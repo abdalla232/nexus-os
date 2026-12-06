@@ -12,6 +12,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
@@ -107,9 +108,9 @@ private fun autoReason(reason:String,ar:Boolean):String=if(!ar)reason else when(
     val store=remember(context){AutoStore(context)}
     val scope=rememberCoroutineScope()
     var wallet by remember{mutableStateOf<AutoWallet?>(null)}
-    var first by remember{mutableStateOf(initialMint.takeIf{validSolanaMint(it)}.orEmpty())}
-    var second by remember{mutableStateOf("")}
-    var amount by remember{mutableStateOf("")}
+    var first by rememberSaveable{mutableStateOf(initialMint.takeIf{validSolanaMint(it)}.orEmpty())}
+    var second by rememberSaveable{mutableStateOf("")}
+    var amount by rememberSaveable{mutableStateOf("")}
     var running by remember{mutableStateOf(false)}
     var fundingBusy by remember{mutableStateOf(false)}
     var error by remember{mutableStateOf("")}
@@ -117,7 +118,7 @@ private fun autoReason(reason:String,ar:Boolean):String=if(!ar)reason else when(
     var quotes by remember{mutableStateOf<Map<String,AutoQuote>>(emptyMap())}
     var quoteNow by remember{mutableLongStateOf(System.currentTimeMillis())}
     val chart=remember{TradeChartState()}
-    var chartEnabled by remember{mutableStateOf(true)}
+    var chartEnabled by rememberSaveable{mutableStateOf(true)}
     LaunchedEffect(first,second){if(chart.mint !in listOf(first,second)||chart.mint.isBlank())chart.select(first,chart.frame)}
     LaunchedEffect(Unit){while(isActive){quoteNow=System.currentTimeMillis();delay(1000)}}
     val prefs=remember(context){context.getSharedPreferences("auto_selection_v1",Context.MODE_PRIVATE)}
