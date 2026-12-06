@@ -1,0 +1,131 @@
+"""Offline bridge and protocol fixtures; live providers and Android remain separate acceptance."""
+import json
+import threading
+import time
+import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+from nexus_chat_tools import MarketTools, TOOLS, MAX_CALLS, response
+from nexus_gmgn import Engine as GmgnEngine
+
+MINT = "So11111111111111111111111111111111111111112"
+OTHER = "11111111111111111111111111111111"
+
+def body(result):
+    return json.loads(result["contentItems"][0]["text"])
+
+class ChatToolTests(unittest.TestCase):
+    def setUp(self):
+        self.guardian = SimpleNamespace(lock=threading.RLock(), paused=False,
+                                        failed=False, path="ready", allowed={})
+        self.cancel = threading.Event()
+        self.gmgn = Mock()
+        self.market = Mock()
+        self.market.enabled = True
+        self.api = Mock(return_value={"provider":"api-anything","result":{"site_count":1}})
+        self.inspect = Mock(return_value={"mint":MINT,"pool":OTHER})
+        self.reserves = Mock(return_value={"quote_per_token":0.5,"slot":1})
+        self.tools = MarketTools(self.gmgn, self.market, self.guardian, self.cancel,
+                                 admission=lambda: True, api=self.api,
+                                 inspect=self.inspect, reserves=self.reserves)
+        self.deadline = time.monotonic()+20
+    def call(self, name, args):
+        return self.tools.dispatch(name,args,self.deadline)
+    def test_registered_tools_are_read_only(self):
+        self.assertEqual({t["name"] for t in TOOLS}, {"nexus_gmgn_read","nexus_market_snapshot",
+                         "nexus_solana_pool","nexus_api_catalog"})
+        self.assertTrue(all(not t["inputSchema"]["additionalProperties"] for t in TOOLS))
+        self.assertFalse(self.call("swap",{})["success"])
+        self.assertFalse(self.call([], {})["success"])
+        self.gmgn.query.assert_not_called()
+    def test_gmgn_result_is_returned_without_invention(self):
+        data={"source":"GMGN","action":"info","address":MINT,"retrieved_ms":123,"cached":False,"token":{"price":0.1}}
+        self.gmgn.query.return_value=(200,data)
+        result=self.call("nexus_gmgn_read",{"action":"info","address":MINT})
+        self.assertTrue(result["success"]); self.assertEqual(body(result),data)
+        self.gmgn.query.assert_called_once_with({"action":"info","address":MINT,"approved":True},_shared_held=True)
+    def test_rejects_unknown_route_and_identity_mismatch(self):
+        self.assertFalse(self.call("nexus_gmgn_read",{"action":"swap","address":MINT})["success"])
+        self.gmgn.query.assert_not_called()
+        self.gmgn.query.return_value=(200,{"source":"GMGN","action":"info","address":OTHER})
+        self.assertEqual(body(self.call("nexus_gmgn_read",{"action":"info","address":MINT}))["error"],"GMGN_IDENTITY")
+    def test_shared_lock_owned_by_chat_not_released(self):
+        shared=threading.Lock()
+        gmgn=GmgnEngine(shared,self.guardian,Mock(return_value={"code":0,"data":{}}),True)
+        req={"action":"security","address":MINT,"approved":True}
+        with self.assertRaises(ValueError): gmgn.query(req,_shared_held=True)
+        with shared:
+            self.assertEqual(gmgn.query(req,_shared_held=True)[0],200)
+            self.assertTrue(shared.locked())
+        self.assertFalse(shared.locked())
+    def test_existing_one_second_candles_exact_mint_only(self):
+        candle={"start_ms":1,"close":0.01}
+        self.market.handle.return_value=(200,{"active":True,"stream_state":"LIVE",
+            "monitors":[{"mint":OTHER,"chart":[{"close":99}]},{"mint":MINT,"chart":[candle]}],
+            "quote_monitor":None,"price_currency":"SOL"})
+        result=self.call("nexus_market_snapshot",{"mint":MINT,"frame":1})
+        self.assertTrue(result["success"]); self.assertEqual(body(result)["monitor"]["chart"],[candle])
+        self.market.handle.assert_called_once_with("status",{"mint":MINT,"frame":1})
+        self.market.handle.return_value=(200,{"monitors":[{"mint":OTHER}]})
+        self.assertEqual(body(self.call("nexus_market_snapshot",{"mint":MINT,"frame":1}))["error"],"NO_OBSERVATION_FOR_MINT")
+    def test_rpc_ratio_is_not_trade_price(self):
+        result=self.call("nexus_solana_pool",{"mint":MINT,"pool":OTHER})
+        self.assertTrue(result["success"])
+        self.assertEqual(body(result)["kind"],"NATIVE_RESERVE_RATIO_NOT_TRADE_PRICE")
+        self.inspect.assert_called_once_with(MINT,OTHER)
+    def test_catalog_requires_guardian_permission(self):
+        result=self.call("nexus_api_catalog",{})
+        self.assertEqual(body(result)["error"],"API_CATALOG_PERMISSION_REQUIRED")
+        self.api.assert_not_called()
+        self.guardian.allowed["api_anything_check"]=True
+        self.assertTrue(self.call("nexus_api_catalog",{})["success"])
+        self.api.assert_called_once_with("api_anything_check")
+    def test_pause_cancel_budget(self):
+        self.guardian.paused=True
+        self.assertEqual(body(self.call("nexus_gmgn_read",{"action":"info","address":MINT}))["error"],"GUARDIAN_PAUSED")
+        self.guardian.paused=False
+        self.cancel.set()
+        self.assertEqual(body(self.call("nexus_gmgn_read",{"action":"info","address":MINT}))["error"],"CANCELLED_OR_TIMEOUT")
+        self.cancel.clear()
+        self.tools.calls=MAX_CALLS
+        self.assertEqual(body(self.call("nexus_gmgn_read",{"action":"info","address":MINT}))["error"],"TOOL_CALL_BUDGET")
+        self.gmgn.query.assert_not_called()
+    def test_provider_failure_never_success(self):
+        self.gmgn.query.return_value=(429,{"error":"GMGN_RATE_LIMIT"})
+        result=self.call("nexus_gmgn_read",{"action":"info","address":MINT})
+        self.assertFalse(result["success"])
+        self.assertEqual(body(result),{"error":"GMGN_RATE_LIMIT"})
+
+class ProtocolFixture(unittest.TestCase):
+    def test_freeform_chat_tool_result_returns_to_same_turn(self):
+        import nexus_chat_v3 as bridge
+        engine=object.__new__(bridge.Engine)
+        engine.thread=engine.session=engine.model=engine.history=engine.offered=None
+        engine.experimental_api=True; engine.cancel=threading.Event()
+        engine.work=SimpleNamespace(name="/tmp"); engine.turns=0
+        engine.rpc=Mock(return_value={"thread":{"id":"fixture-thread","ephemeral":True}})
+        engine.request=Mock(return_value=4); engine.send=Mock()
+        engine.recv=Mock(side_effect=[
+            {"method":"item/started","params":{"threadId":"fixture-thread","item":{"type":"dynamicToolCall"}}},
+            {"id":5,"method":"item/tool/call","params":{"threadId":"fixture-thread","callId":"c1",
+             "tool":"nexus_gmgn_read","arguments":{"action":"info","address":MINT}}},
+            {"method":"item/agentMessage/delta","params":{"threadId":"fixture-thread","delta":"Provider evidence received."}},
+            {"method":"turn/completed","params":{"threadId":"fixture-thread","turn":{"status":"completed"}}},
+        ])
+        guardian=Mock(); guardian.snapshot.return_value={"ready":True,"paused":False,"allowed":{}}
+        market_tools=Mock()
+        actual=response(True,{"source":"GMGN","address":MINT,"action":"info","retrieved_ms":1})
+        market_tools.dispatch.return_value=actual
+        events=[]
+        with patch.object(bridge,"GUARDIAN",guardian), patch.object(bridge,"MarketTools",return_value=market_tools), patch.object(bridge,"PROPOSALS") as proposals:
+            proposals.issue.return_value=None
+            engine.run_chat({"id":"request","session":"session","model":"fixture","history":[],
+                             "prompt":"Why did "+MINT+" change price?","effort":"low","tier":"default"},events.append)
+        engine.send.assert_called_once_with({"id":5,"result":actual})
+        self.assertEqual(engine.rpc.call_args.args[1]["dynamicTools"],TOOLS)
+        self.assertTrue(any(e.get("stage")=="tool_done" and e.get("success") for e in events))
+        self.assertEqual(events[-1],{"type":"done"})
+
+if __name__=="__main__":
+    unittest.main()
