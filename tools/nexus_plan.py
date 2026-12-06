@@ -5,9 +5,34 @@ from nexus_capabilities import CATALOG
 
 PLAN_ID = "multi_step_plan"
 PLAN_MARKER = "NEXUS_PLAN:"
+ADAPT_MARKER = "NEXUS_ADAPT:"
+# A partial outcome can only trigger a read-only diagnostic, not a memory write.
+PARTIAL_TOOLS = frozenset({"python_check", "tools_check", "api_anything_check"})
 # Public-network reads remain single actions until shared persistent quota handling
 # is extended. Memory writes must be last, and are explicitly approved.
 PLAN_TOOLS = frozenset(CATALOG) - {"api_anything_read"}
+
+
+def valid_adaptive(steps):
+    return (isinstance(steps, (tuple, list)) and len(steps) == 3
+            and all(isinstance(s, str) and s in PLAN_TOOLS for s in steps)
+            and len(set(steps)) == 3 and steps[0] != "session_learn"
+            and steps[2] in PARTIAL_TOOLS
+            and CATALOG[steps[0]]["timeout_seconds"] + max(CATALOG[s]["timeout_seconds"] for s in steps[1:]) <= 60)
+
+
+def parse_adaptive(answer):
+    if (not isinstance(answer, str) or answer.count(ADAPT_MARKER) != 1
+            or PLAN_MARKER in answer or "NEXUS_ACTION:" in answer):
+        return None
+    lines = answer.rstrip().splitlines()
+    if not lines:
+        return None
+    match = re.fullmatch(r"NEXUS_ADAPT: ([a-z_]+,[a-z_]+,[a-z_]+)", lines[-1])
+    if not match:
+        return None
+    steps = tuple(match.group(1).split(","))
+    return steps if valid_adaptive(steps) else None
 
 
 def valid_steps(steps):
@@ -19,7 +44,7 @@ def valid_steps(steps):
 
 
 def parse_plan(answer):
-    if not isinstance(answer, str) or answer.count(PLAN_MARKER) != 1 or "NEXUS_ACTION:" in answer:
+    if not isinstance(answer, str) or answer.count(PLAN_MARKER) != 1 or "NEXUS_ACTION:" in answer or ADAPT_MARKER in answer:
         return None
     lines = answer.rstrip().splitlines()
     if not lines:
@@ -119,6 +144,63 @@ def execute_plan(steps, authorize, execute, stopped, checkpoint):
             break
     if stopped() and state == "COMPLETED":
         state = "STOPPED"
+    for row in rows:
+        if row["status"] == "PENDING":
+            row["status"] = "NOT_RUN"
+    return state, snapshot(state)
+
+
+def execute_adaptive(steps, authorize, execute, stopped, checkpoint):
+    """Select one of two pre-approved branches from the projected root result.
+
+    Failure, cancellation, timeout, invalid result, denial and storage failure
+    never trigger a fallback. Only a valid semantic PARTIAL result can do so.
+    """
+    if not valid_adaptive(steps):
+        raise ValueError("INVALID_ADAPTIVE_PLAN")
+    rows = [{"tool": name, "role": role, "status": "PENDING"}
+            for name, role in zip(steps, ("ROOT", "ON_SUCCESS", "ON_PARTIAL"))]
+    selected = None
+
+    def snapshot(state):
+        return {"workflow": "adaptive_v1", "state": state, "selected_branch": selected,
+                "steps": [dict(row) for row in rows]}
+
+    def run_step(i):
+        if stopped():
+            return "STOPPED"
+        if not authorize(steps[i]):
+            rows[i]["status"] = "DENIED"
+            return "DENIED"
+        if stopped():
+            return "STOPPED"
+        rows[i]["status"] = "RUNNING"
+        if not checkpoint(snapshot("RUNNING")):
+            rows[i]["status"] = "NOT_RUN_STORAGE"
+            return "STORAGE_FAILURE"
+        status, log = execute(steps[i])
+        rows[i] = dict(result_summary(steps[i], status, log), role=rows[i]["role"])
+        if not checkpoint(snapshot("RUNNING")):
+            return "STORAGE_FAILURE"
+        if stopped():
+            return "STOPPED"
+        return rows[i]["status"]
+
+    root = run_step(0)
+    if root in ("COMPLETED", "PARTIAL"):
+        selected = "ON_SUCCESS" if root == "COMPLETED" else "ON_PARTIAL"
+        chosen = 1 if root == "COMPLETED" else 2
+        rows[3-chosen]["status"] = "BRANCH_NOT_SELECTED"
+        outcome = run_step(chosen)
+        if outcome == "COMPLETED":
+            # A diagnostic fallback does not mean the original goal succeeded.
+            state = "COMPLETED" if chosen == 1 else "PARTIAL"
+        elif outcome in ("STOPPED", "TIMEOUT"):
+            state = outcome
+        else:
+            state = "FAILED"
+    else:
+        state = root if root in ("STOPPED", "TIMEOUT") else "FAILED"
     for row in rows:
         if row["status"] == "PENDING":
             row["status"] = "NOT_RUN"

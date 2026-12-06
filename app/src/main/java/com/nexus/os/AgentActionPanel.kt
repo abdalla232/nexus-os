@@ -19,7 +19,7 @@ import java.net.Proxy
 import java.net.URL
 import java.util.UUID
 
-internal data class AgentProposal(val ticket:String,val session:String,val request:String,val script:String,val expires:Long,val steps:List<String> = emptyList()) {
+internal data class AgentProposal(val ticket:String,val session:String,val request:String,val script:String,val expires:Long,val steps:List<String> = emptyList(),val adaptive:Boolean = false) {
     companion object {
         fun parse(e:JSONObject, session:String, request:String):AgentProposal? = runCatching {
             val ticket=e.getString("ticket")
@@ -27,18 +27,26 @@ internal data class AgentProposal(val ticket:String,val session:String,val reque
             check(e.getString("session")==session && e.getString("request")==request)
             val script=e.getString("script")
             val known=setOf("python_check","tools_check","workspace_check","api_anything_check","api_anything_read","session_research","session_learn")
+            val adaptive=e.optString("mode")=="adaptive"
+            check(!e.has("mode") || (adaptive && script=="multi_step_plan"))
             val steps=if(script=="multi_step_plan"){
                 val a=e.getJSONArray("steps")
                 check(a.length() in 2..3)
                 List(a.length()){a.getString(it)}.also{items->
                     check(items.distinct().size==items.size && items.all{it in known && it!="api_anything_read"})
-                    check("session_learn" !in items || items.last()=="session_learn")
-                    check(items.sumOf{if(it in setOf("session_research","session_learn"))25L else 10L}<=60L)
+                    fun seconds(name:String)=if(name in setOf("session_research","session_learn"))25L else 10L
+                    if(adaptive){
+                        check(items.size==3 && items.first()!="session_learn" && items.last() in setOf("python_check","tools_check","api_anything_check"))
+                        check(seconds(items[0])+maxOf(seconds(items[1]),seconds(items[2]))<=60L)
+                    }else{
+                        check("session_learn" !in items || items.last()=="session_learn")
+                        check(items.sumOf{seconds(it)}<=60L)
+                    }
                 }
             }else{check(script in known && !e.has("steps"));emptyList()}
             val ttl=e.getInt("expires_in")
             check(ttl in 1..300)
-            AgentProposal(ticket,session,request,script,SystemClock.elapsedRealtime()+ttl*1000L,steps)
+            AgentProposal(ticket,session,request,script,SystemClock.elapsedRealtime()+ttl*1000L,steps,adaptive)
         }.getOrNull()
     }
 }
@@ -112,7 +120,7 @@ internal fun AgentActionPanel(state:NexusChatState,arabic:Boolean,scope:Coroutin
             "api_anything_read"->tr("قراءة Hacker News العامة","Hacker News public read")
             "session_research"->tr("بحث الجلسة الورقية · Nexus Core","Paper session research · Nexus Core")
             "session_learn"->tr("ذاكرة الأبحاث · Nexus Memory","Research memory · Nexus Memory")
-            "multi_step_plan"->tr("خطة متعددة الخطوات","Multi-step plan")
+            "multi_step_plan"->if(proposal.adaptive)tr("خطة متكيفة","Adaptive plan")else tr("خطة متعددة الخطوات","Multi-step plan")
             else->tr("اختبار مجلد مؤقت","Temporary workspace test")
         }
         Card(Modifier.fillMaxWidth()){
@@ -126,11 +134,12 @@ internal fun AgentActionPanel(state:NexusChatState,arabic:Boolean,scope:Coroutin
                     "api_anything_check"->tr("تشغيل MCP وقراءة الفهرس المحلي فقط.","Start MCP and read the local catalog only.")
                     "session_research"->tr("قراءة التسجيل المحلي ومقارنة محدودة وتقييم الأدلة. دون تغيير التداول أو إرسال البيانات إلى الشبكة.","Read local recording, bounded replay and evidence evaluation. No trading changes or network transmission.")
                     "session_learn"->tr("مراجعة التسجيل وحفظ أدلة مجمعة في ذاكرة أبحاث محلية مستقلة. لا تغيير لدفتر التداول أو الاستراتيجيات.","Review recording and save aggregate evidence in separate local research memory. No trading ledger or strategy changes.")
-                    "multi_step_plan"->tr("موافقة واحدة على الخطوات التالية بالترتيب. تتوقف الخطة عند الفشل أو رفض الصلاحية. لا أوامر مخصصة.","One approval for the following ordered steps. Stops on failure or denied permission. No custom commands.")
+                    "multi_step_plan"->if(proposal.adaptive)tr("موافقة واحدة على الفحص والمسارين المحتملين. يُنفذ مسار واحد فقط وفق النتيجة؛ الفشل يوقف الخطة.","One approval for the root and both possible branches. Only one branch runs according to the result; failure stops the plan.")else tr("موافقة واحدة على الخطوات التالية بالترتيب. تتوقف الخطة عند الفشل أو رفض الصلاحية. لا أوامر مخصصة.","One approval for the following ordered steps. Stops on failure or denied permission. No custom commands.")
                     else->tr("فحص تشخيصي للقراءة","Read-only diagnostic")
                 },style=MaterialTheme.typography.bodySmall)
                 if(proposal.script=="multi_step_plan")proposal.steps.forEachIndexed{i,name->
-                    Text("${i+1}. "+planToolLabel(name,arabic),style=MaterialTheme.typography.bodyMedium)
+                    val role=if(proposal.adaptive)when(i){0->tr("الفحص الأول","Initial check");1->tr("عند النجاح","On success");else->tr("عند نتيجة جزئية","On partial")}else "${i+1}."
+                    Text(role+" · "+planToolLabel(name,arabic),style=MaterialTheme.typography.bodyMedium)
                     Text(planToolScope(name,arabic),style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
@@ -175,11 +184,16 @@ internal fun AgentActionPanel(state:NexusChatState,arabic:Boolean,scope:Coroutin
                 detail?.let { row ->
                     val payload=remember(row.optString("log")){runCatching{JSONObject(row.optString("log"))}.getOrNull()}
                     val result=payload?.optJSONObject("result")
-                    if(payload!=null && payload.optString("workflow")=="multi_step_v1"){
+                    if(payload!=null && payload.optString("workflow") in setOf("multi_step_v1","adaptive_v1")){
+                        if(payload.optString("workflow")=="adaptive_v1"){
+                            Text(tr("التخطيط المتكيف","Adaptive planning"),style=MaterialTheme.typography.titleSmall)
+                            Text(when(payload.optString("state")){"PARTIAL"->tr("اكتمل التشخيص، لكن الهدف الأصلي لم يتحقق بالكامل","Diagnostic complete; original goal remains partial");"COMPLETED"->tr("اكتمل مسار النجاح","Success branch complete");else->payload.optString("state")},style=MaterialTheme.typography.bodySmall)
+                        }
                         val steps=payload.optJSONArray("steps")
                         if(steps!=null)for(i in 0 until steps.length()){
                             val step=steps.optJSONObject(i)?:continue
-                            Text("${i+1}. "+planToolLabel(step.optString("tool"),arabic)+" · "+step.optString("status"),style=MaterialTheme.typography.bodySmall)
+                            val role=when(step.optString("role")){"ROOT"->tr("الفحص","Root");"ON_SUCCESS"->tr("نجاح","Success");"ON_PARTIAL"->tr("جزئي","Partial");else->"${i+1}."}
+                            Text(role+" · "+planToolLabel(step.optString("tool"),arabic)+" · "+step.optString("status"),style=MaterialTheme.typography.bodySmall)
                         }
                         if(status in setOf("FAILED","STOPPED","TIMEOUT","INTERRUPTED"))Text(tr("الخطوات المتبقية لم تكتمل. راجع السجل قبل أي إعادة تشغيل.","Remaining steps did not complete. Inspect the log before any retry."),style=MaterialTheme.typography.labelSmall)
                         if(status in setOf("QUEUED","RUNNING")){

@@ -4,15 +4,16 @@ import threading
 import time
 import uuid
 from nexus_capabilities import CATALOG, planner_context
-from nexus_plan import PLAN_ID, PLAN_MARKER, PLAN_TOOLS, parse_plan
+from nexus_plan import PLAN_ID, PLAN_MARKER, PLAN_TOOLS, parse_plan, ADAPT_MARKER, parse_adaptive
 
 MARKER = "NEXUS_ACTION:"
 INSTRUCTIONS = (
     "Answer in text; never use tools, execute commands, access files, or modify anything. "
     "Only if the current user explicitly requests an actual supported diagnostic, propose one action or one bounded ordered plan "
-    "by ending your reply with one plain line NEXUS_ACTION: <id>, or for a goal requiring multiple actions use NEXUS_PLAN: id,id[,id]. "
+    "by ending your reply with one plain line NEXUS_ACTION: <id>, or for a goal requiring multiple actions use NEXUS_PLAN: id,id[,id]. For a conditional plan use NEXUS_ADAPT: root,success,partial. "
     "Plans have two or three distinct allowed actions, no arguments, at most 60 seconds of declared step time; session_learn only as last step, api_anything_read only as a single action. "
-    "No automatic replanning or passing arbitrary outputs as arguments. Describe each step and effects before approval. "
+    "Adaptive plans execute root, then exactly one branch: success on COMPLETED, diagnostic on semantic PARTIAL. The partial branch must be python_check, tools_check or api_anything_check, never a write. Only success may use session_learn. All three distinct, eligible, no network read; no branch after failure, timeout, denial or cancellation. "
+    "No open-ended replanning or arbitrary arguments. Describe both branches and effects before approval. "
     "Choose only an action in the current trusted capability context; permission eligibility does not guarantee runtime success. "
     "Explain what the selected diagnostic does, and that the user must approve in the app. "
     "Do not claim it ran, report invented results, propose arbitrary commands, or use the marker for examples. "
@@ -21,7 +22,7 @@ INSTRUCTIONS = (
 )
 
 def parse_proposal(answer):
-    if not isinstance(answer, str) or PLAN_MARKER in answer:
+    if not isinstance(answer, str) or PLAN_MARKER in answer or ADAPT_MARKER in answer:
         return None
     lines = answer.rstrip().splitlines()
     if not lines or answer.count(MARKER) != 1:
@@ -61,6 +62,11 @@ def local_answer(prompt, offered=None):
         if offered is not None and any(name not in offered for name in steps):
             return "الخطة تحتاج إذن اختبار Python ومساحة العمل. لم تُنفذ أي مهمة."
         return "خطة فحص البيئة: اختبار Python ثم قراءة وكتابة ملف مؤقت. وافق مرة واحدة للتنفيذ المتسلسل.\n" + PLAN_MARKER + " " + ",".join(steps)
+    if normalized in ("/check adaptive", "افحص الادوات وتكيف مع النتيجة", "check tools adaptively"):
+        steps = ("tools_check", "workspace_check", "python_check")
+        if offered is not None and not set(steps) <= offered:
+            return "الخطة تحتاج صلاحيات فحص الأدوات ومساحة العمل وPython. لم تُنفذ أي مهمة."
+        return "خطة متكيفة: افحص الأدوات. عند اكتمالها اختبر مساحة العمل، وعند نقصها افحص Python فقط. عند الفشل توقف. وافق على المسارين مرة واحدة.\n" + ADAPT_MARKER + " " + ",".join(steps)
     script = ROUTES.get(normalized)
     if script is None:
         return None
@@ -85,7 +91,8 @@ class Proposals:
             self.pending = None
 
     def issue(self, answer, session, request, offered=None):
-        steps = parse_plan(answer)
+        adaptive = parse_adaptive(answer)
+        steps = adaptive or parse_plan(answer)
         name = PLAN_ID if steps else parse_proposal(answer)
         required = set(steps) if steps else {name}
         with self.lock:
@@ -96,8 +103,10 @@ class Proposals:
                    "request": request, "script": name}
             if steps:
                 row["steps"] = list(steps)
+                if adaptive:
+                    row["mode"] = "adaptive"
             self.pending = (row, self.clock()+300)
-            return {**row, "expires_in": 300}
+            return {**row, **({"steps": list(steps)} if steps else {}), "expires_in": 300}
 
     def decide(self, ticket, session, request, approved):
         with self.lock:
@@ -120,7 +129,10 @@ class Proposals:
                 return 400, {"error": "explicit decision required"}
             # Consume before dispatch; never retry automatically after uncertain network outcome.
             self.pending = None
-            job = self.registry.start_plan(tuple(row["steps"])) if row["script"] == PLAN_ID else self.registry.start(row["script"])
+            if row["script"] == PLAN_ID:
+                job = self.registry.start_plan(tuple(row["steps"]), adaptive=True) if row.get("mode") == "adaptive" else self.registry.start_plan(tuple(row["steps"]))
+            else:
+                job = self.registry.start(row["script"])
             if job is None:
                 return 409, {"error": "job unavailable; request a fresh proposal"}
             return 200, {"job": job}

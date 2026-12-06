@@ -6,7 +6,7 @@ import threading
 import time
 from pathlib import Path
 from nexus_jobs import CATALOG
-from nexus_plan import PLAN_ID, valid_steps
+from nexus_plan import PLAN_ID, valid_steps, valid_adaptive
 
 class Guardian:
     def __init__(self, registry, admission=None):
@@ -107,8 +107,8 @@ class Guardian:
             except (OSError,ValueError):
                 return None
 
-    def start_plan(self, steps):
-        if not valid_steps(steps):
+    def start_plan(self, steps, adaptive=False):
+        if not (valid_adaptive(steps) if adaptive else valid_steps(steps)):
             raise ValueError("Invalid plan")
         with self.lock:
             if self.path is None or self.failed:
@@ -121,7 +121,7 @@ class Guardian:
                     self._event("RESOURCE_DENIED",PLAN_ID,"agent")
                     return None
                 self._event("APPROVED",PLAN_ID,"agent")
-                row = self.registry.start_plan(steps, self.authorize_plan_step)
+                row = self.registry.start_plan(steps, self.authorize_plan_step, adaptive=True) if adaptive else self.registry.start_plan(steps, self.authorize_plan_step)
                 self._event("DISPATCHED" if row else "UNAVAILABLE",PLAN_ID,"agent",row["id"] if row else "")
                 return row
             except (OSError,ValueError):
