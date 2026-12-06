@@ -61,10 +61,15 @@ internal class NexusChatState(context: Context) {
     private val prefs = context.getSharedPreferences("nexus_chat_v3", Context.MODE_PRIVATE)
     private val vault = PairingVault(context)
     var savedPairing by mutableStateOf(vault.hasSaved())
+    var wantsConnection by mutableStateOf(prefs.getBoolean("auto_reconnect", savedPairing))
+        private set
+    var keepAlive by mutableStateOf(prefs.getBoolean("background_connection", true))
+        private set
+    private var preferCodex = prefs.getBoolean("resume_codex", false)
     var localOnly by mutableStateOf(true)
     var lastRoute by mutableStateOf("")
     var sessions by mutableStateOf(load())
-    var selected by mutableStateOf(sessions.first().id)
+    var selected by mutableStateOf(prefs.getString("selected_session", null)?.takeIf { id -> sessions.any { it.id==id } } ?: sessions.first().id)
     val current get() = sessions.first { it.id == selected }
     var token by mutableStateOf("")
     var prompt by mutableStateOf("")
@@ -113,7 +118,7 @@ internal class NexusChatState(context: Context) {
         }
         prefs.edit().putString("sessions", a.toString()).apply()
     }
-    fun select(id: String) { proposal = null; agentJob = null; selected = id; sent = ""; reply = ""; prompt = ""; error = ""; stage = ""; toolTrace = emptyList(); runningTool = ""; firstMs = null; totalMs = null; restored = false }
+    fun select(id: String) { proposal = null; agentJob = null; selected = id; prefs.edit().putString("selected_session", id).apply(); sent = ""; reply = ""; prompt = ""; error = ""; stage = ""; toolTrace = emptyList(); runningTool = ""; firstMs = null; totalMs = null; restored = false }
     fun newChat() {
         val s = ChatSession()
         sessions = (listOf(s) + sessions).take(8)
@@ -133,7 +138,23 @@ internal class NexusChatState(context: Context) {
         select(sessions.first().id)
         disconnect()
     }
-    fun choose(m: ChatModel) { model = m.id; effort = m.default; fast = false }
+    private fun saveModel(){
+        prefs.edit().putString("preferred_model",model).putString("preferred_effort",effort)
+            .putBoolean("preferred_fast",fast).apply()
+    }
+    fun choose(m: ChatModel) { model = m.id; effort = m.default; fast = false; saveModel() }
+    fun chooseEffort(value:String){effort=value;saveModel()}
+    fun chooseFast(value:Boolean){fast=value;saveModel()}
+    fun localMode(){
+        preferCodex=false; prefs.edit().putBoolean("resume_codex",false).apply()
+        localOnly=true;fast=false
+    }
+    fun setBackgroundEnabled(value:Boolean){
+        keepAlive=value;prefs.edit().putBoolean("background_connection",value).apply()
+    }
+    private fun setReconnect(value:Boolean){
+        wantsConnection=value;prefs.edit().putBoolean("auto_reconnect",value).apply()
+    }
     suspend fun pair(code:String, rememberCode:Boolean){
         val bearer=if(rememberCode) SavedBridgePairing.connect(code) else code
         LabBridge.health(bearer)
@@ -142,25 +163,56 @@ internal class NexusChatState(context: Context) {
             savedPairing=true
         }
         token=bearer; connected=true; localOnly=true; models=emptyList();model="";effort="";fast=false
+        setReconnect(true)
+        if(rememberCode && preferCodex) restoreCodex()
     }
     suspend fun reconnectSaved(){
-        val key=withContext(Dispatchers.IO){vault.read()}?:return
+        val key=withContext(Dispatchers.IO){vault.read()}?:error("Saved pairing missing")
         val bearer=SavedBridgePairing.connect(key)
         LabBridge.health(bearer)
-        token=bearer; connected=true; localOnly=true; models=emptyList();model="";effort="";fast=false
+        token=bearer; connected=true; setReconnect(true)
+        if(preferCodex) restoreCodex() else {localOnly=true;models=emptyList();model="";effort="";fast=false}
+    }
+    private suspend fun restoreCodex(){
+        localOnly=true
+        try{enableCodex()}catch(e:CancellationException){throw e}
+        catch(_:Exception){error="Codex not ready; saved connection retained."}
     }
     suspend fun enableCodex(){
         check(connected)
-        models=LabBridge.models(token)
-        choose(models.firstOrNull{it.preferred}?:models.first())
-        localOnly=false
+        val rows=LabBridge.models(token)
+        val chosen=rows.firstOrNull{it.id==prefs.getString("preferred_model",null)}
+            ?:rows.firstOrNull{it.preferred}?:rows.first()
+        models=rows;model=chosen.id
+        effort=prefs.getString("preferred_effort",null)?.takeIf{it in chosen.efforts}?:chosen.default
+        fast=chosen.fast&&prefs.getBoolean("preferred_fast",false)
+        localOnly=false;preferCodex=true;saveModel()
+        prefs.edit().putBoolean("resume_codex",true).apply()
+    }
+    suspend fun refreshConnection(){
+        if(!wantsConnection||busy||agentBusy)return
+        busy=true
+        try{
+            if(connected){
+                try{LabBridge.health(token)}
+                catch(e:CancellationException){throw e}
+                catch(_:Exception){connected=false;token="";localOnly=true;models=emptyList();model="";effort="";fast=false}
+            }
+            if(!connected&&savedPairing){reconnectSaved()}
+            else if(connected&&preferCodex&&localOnly){restoreCodex()}
+            if(connected&&(!preferCodex||!localOnly))error=""
+        }catch(e:CancellationException){throw e}
+        catch(_:Exception){error="Bridge unavailable; saved pairing retained. Start Termux bridge."}
+        finally{busy=false}
     }
     suspend fun forgetPairing(){
         disconnect()
+        preferCodex=false;prefs.edit().remove("resume_codex").apply()
         withContext(Dispatchers.IO){vault.forget()}
         savedPairing=false
     }
     fun disconnect(){
+        setReconnect(false)
         connected=false;token="";proposal=null;agentJob=null;localOnly=true
         chatMissionRenew=false;chatMissionId=null;chatMissionSnapshot=null;chatMissionMint=""
         models=emptyList();model="";effort="";fast=false
@@ -259,7 +311,7 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
     var history by remember { mutableStateOf(false) }
     var delete by remember { mutableStateOf(false) }
     var editSnapshot by remember(state.selected) { mutableStateOf(false) }
-    var rememberCode by remember { mutableStateOf(false) }
+    var rememberCode by remember { mutableStateOf(true) }
     var pairingInput by remember { mutableStateOf("") }
     var pendingMission by remember { mutableStateOf<TokenMissionCommand?>(null) }
     val lifecycle=LocalLifecycleOwner.current.lifecycle
@@ -369,7 +421,7 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
     }
     fun switchMode(){
         if(!idle || !state.connected)return
-        if(!state.localOnly){state.localOnly=true;state.fast=false;return}
+        if(!state.localOnly){state.localMode();return}
         state.busy=true;state.error=""
         scope.launch{
             try{state.enableCodex()}catch(e:CancellationException){throw e}
@@ -520,7 +572,7 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
             }else{
                 Text(tr("شغّل جسر Nexus في Termux، ثم أدخل الرمز الظاهر فيه.","Start Nexus bridge in Termux, then enter its pairing token."),style=MaterialTheme.typography.bodyMedium)
                 OutlinedTextField(pairingInput,{pairingInput=it.trim().take(128)},singleLine=true,enabled=idle,visualTransformation=PasswordVisualTransformation(),modifier=Modifier.fillMaxWidth(),label={Text(if(rememberCode)tr("رمز الإعداد","Setup code")else tr("رمز الربط","Pairing token"))},textStyle=MaterialTheme.typography.bodyMedium.copy(textDirection=TextDirection.Ltr))
-                Row(verticalAlignment=Alignment.CenterVertically){Checkbox(rememberCode,{rememberCode=it},enabled=idle);Text(tr("ربط محفوظ مشفر (اختياري)","Encrypted saved pairing (optional)"),style=MaterialTheme.typography.bodySmall)}
+                Row(verticalAlignment=Alignment.CenterVertically){Checkbox(rememberCode,{rememberCode=it},enabled=idle);Text(tr("ربط محفوظ مشفر (موصى به)","Encrypted saved pairing (optional)"),style=MaterialTheme.typography.bodySmall)}
                 Button(enabled=idle&&(if(rememberCode)Regex("[0-9a-f]{64}").matches(pairingInput)else pairingInput.length>=32),onClick={
                     state.busy=true;state.error="";scope.launch{
                         try{state.pair(pairingInput,rememberCode);pairingInput="";connectionDialog=false}
@@ -529,6 +581,7 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
                     }
                 },modifier=Modifier.fillMaxWidth()){Text(tr("ربط","Connect"))}
             }
+            Row(verticalAlignment=Alignment.CenterVertically){Checkbox(state.keepAlive,{state.setBackgroundEnabled(it)},enabled=idle);Text(tr("استمرار الاتصال بالخلفية","Keep connection in background"),style=MaterialTheme.typography.bodySmall)}
             if(state.savedPairing){
                 TextButton(enabled=idle&&!state.connected,onClick={state.busy=true;state.error="";scope.launch{
                     try{state.reconnectSaved();if(state.connected)connectionDialog=false}
@@ -579,10 +632,10 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
             }
             item { HorizontalDivider(); Text(tr("مستوى التفكير", "Reasoning effort")) }
             itemsIndexed(state.models.firstOrNull { it.id == state.model }?.efforts.orEmpty()) { _, e ->
-                Row { RadioButton(state.effort == e, { state.effort = e }); TextButton(onClick = { state.effort = e }) { TechnicalText(e) } }
+                Row { RadioButton(state.effort == e, { state.chooseEffort(e) }); TextButton(onClick = { state.chooseEffort(e) }) { TechnicalText(e) } }
             }
             item {
-                Row { Checkbox(state.fast, { state.fast = it }, enabled = state.models.firstOrNull { it.id == state.model }?.fast == true)
+                Row { Checkbox(state.fast, { state.chooseFast(it) }, enabled = state.models.firstOrNull { it.id == state.model }?.fast == true)
                     Text(tr("Fast — قد يزيد استهلاك الحصة", "Fast — may increase usage")) }
             }
         } },
