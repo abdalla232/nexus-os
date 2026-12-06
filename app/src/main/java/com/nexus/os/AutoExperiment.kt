@@ -53,16 +53,18 @@ internal object AutoExperiment{
         if(strategy!="FLOW")return false
         val v=listOf(p.price,p.liquidity,p.cap,p.volume,c.price,c.liquidity,c.cap,c.volume,c.buys,c.sells,c.buyUsd,c.sellUsd)
         if(v.any{it==null||!it.isFinite()||it<0})return false
-        val change=c.price!!/p.price!!-1
+        val previousPrice=p.price!!;val previousLiquidity=p.liquidity!!;val previousCap=p.cap!!;val previousVolume=p.volume!!
+        val currentPrice=c.price!!;val currentLiquidity=c.liquidity!!;val currentCap=c.cap!!;val currentVolume=c.volume!!
+        val change=currentPrice/previousPrice-1
         val count=c.buys!!+c.sells!!;val usd=c.buyUsd!!+c.sellUsd!!
-        return minOf(p.price,p.liquidity!!,p.cap!!,p.volume!!)>0&&c.liquidity!!>=maxOf(10000.0,p.liquidity)&&c.cap!!>p.cap&&
-            c.volume!!/p.volume>=1.05&&change in .005..0.08&&count>=10&&usd>0&&c.buys/count>=.65&&c.buyUsd/usd>=.65
+        return minOf(previousPrice,previousLiquidity,previousCap,previousVolume)>0&&currentLiquidity>=maxOf(10000.0,previousLiquidity)&&currentCap>previousCap&&
+            currentVolume/previousVolume>=1.05&&change in .005..0.08&&count>=10&&usd>0&&c.buys/count>=.65&&c.buyUsd/usd>=.65
     }
     fun security(j:JSONObject?,mint:String,now:Long):Boolean{
         if(j==null||j.optString("source")!="GMGN"||j.optString("action")!="security"||j.optString("address")!=mint||now-j.optLong("retrieved_ms") !in 0L..60000L)return false
         val m=j.optJSONObject("metrics")?:return false
         val concentration=m.optDouble("top_10_holder_rate",Double.NaN)
-        return m.opt("renounced_mint")==true&&m.opt("renounced_freeze_account")==true&&m.optString("is_honeypot")=="no"&&concentration in 0.0..0.50&&m.opt("is_wash_trading")!=true
+        return m.opt("renounced_mint")==true&&m.opt("renounced_freeze_account")==true&&m.optString("is_honeypot")=="no"&&concentration in 0.0..0.50&&m.opt("is_wash_trading")==false
     }
     fun quantity(cents:Long,price:Double):String{
         require(cents in 1..500&&price.isFinite()&&price>0)

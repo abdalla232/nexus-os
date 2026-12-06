@@ -97,7 +97,7 @@ private class AutoStore(context:Context):SQLiteOpenHelper(context,"nexus-auto-re
                 }else decision=AutoDecision("HOLD","AUTO_MONITOR")
             }else if(choice!=null&&choice.sample<e.time&&AutoExperiment.entry(strategy,p,e,now)){
                 val cost=minOf(500L,w.cash/20)
-                if(w.positions.size>=2||w.realized < -(w.funding/20)||cost<100)decision=AutoDecision("WAIT","AUTO_RISK_LIMIT")
+                if(w.positions.size>=2||w.realized <= -(w.funding/20)||cost<100)decision=AutoDecision("WAIT","AUTO_RISK_LIMIT")
                 else if(!AutoExperiment.security(security,e.mint,now))decision=AutoDecision("WAIT","AUTO_SECURITY")
                 else{
                     val qty=AutoExperiment.quantity(cost,e.price!!)
@@ -107,6 +107,7 @@ private class AutoStore(context:Context):SQLiteOpenHelper(context,"nexus-auto-re
                 }
             }
             val audit=JSONObject().put("current",snapshot).put("previous",p?.let{evidenceJson(it)}?:JSONObject.NULL)
+                .put("shadow_momentum_entry",AutoExperiment.entry("MOMENTUM",p,e,now)).put("shadow_flow_entry",AutoExperiment.entry("FLOW",p,e,now))
                 .put("strategy",strategy).put("advisor_model",choice?.model?:JSONObject.NULL).put("advisor_sample",choice?.sample?:JSONObject.NULL)
                 .put("security",security?:JSONObject.NULL).put("fee_per_side_pct",1).put("slippage_per_side_pct",0.5)
             val record=audit.toString();check(record.length<=16384)
@@ -115,7 +116,7 @@ private class AutoStore(context:Context):SQLiteOpenHelper(context,"nexus-auto-re
             return decision
         }finally{db.endTransaction()}
     }
-    fun append(session:String,mint:String,time:Long,decision:AutoDecision,evidence:JSONObject){
+    fun append(session:String,mint:String,time:Long,decision:AutoDecision,evidence:JSONObject,version:String=AutoPolicy.VERSION){
         require(validSolanaMint(mint))
         val db=writableDatabase
         db.beginTransaction()
@@ -123,7 +124,7 @@ private class AutoStore(context:Context):SQLiteOpenHelper(context,"nexus-auto-re
             val count=db.rawQuery("SELECT COUNT(*) FROM journal",null).use{check(it.moveToFirst());it.getInt(0)}
             check(count<20000){"Journal capacity reached"}
             db.execSQL("INSERT INTO journal(session,mint,time,action,reason,version,evidence) VALUES(?,?,?,?,?,?,?)",
-                arrayOf<Any>(session,mint,time,decision.action,decision.reason,AutoPolicy.VERSION,evidence.toString().take(16384)))
+                arrayOf<Any>(session,mint,time,decision.action,decision.reason,version,evidence.toString().take(16384)))
             db.setTransactionSuccessful()
         }finally{db.endTransaction()}
     }
@@ -229,8 +230,11 @@ private fun autoReason(reason:String,ar:Boolean):String=if(!ar)reason else when(
                         var decision=baseline
                         if(experimentMode&&e!=null){
                             // Only a later observed quote can execute; AI is advisory and never writes the ledger.
-                            val choice=choices[mint]
                             val active=wallet?.positions.orEmpty()
+                            val lastReview=reviewed[mint]
+                            // Re-review only on a fixed cadence while flat, never reactively after a loss.
+                            if(active.isEmpty()&&lastReview!=null&&tick-lastReview>=300000L)choices=choices-mint
+                            val choice=choices[mint]
                             val candidate=choice!=null&&AutoExperiment.entry(choice.name,prior,e,now)
                             if(candidate&&active.none{it.mint==mint}&&!AutoExperiment.security(security[mint],mint,now)){
                                 wallet=withContext(Dispatchers.IO){store.append(session,mint,now,AutoDecision("WAIT","AUTO_SECURITY"),j);store.read()}
@@ -256,7 +260,13 @@ private fun autoReason(reason:String,ar:Boolean):String=if(!ar)reason else when(
                                 try{
                                     val suggestion=autoAdvisor(token,prior,e)
                                     ensureActive()
-                                    if(running)choices=choices+(mint to suggestion)
+                                    if(running){
+                                        val record=JSONObject().put("previous",evidenceJson(prior)).put("current",evidenceJson(e))
+                                            .put("strategy",suggestion.name).put("model",suggestion.model).put("sample_ms",suggestion.sample)
+                                        store.append(session,mint,System.currentTimeMillis(),AutoDecision("ADVISOR",suggestion.name),record,AutoExperiment.VERSION)
+                                        choices=choices+(mint to suggestion)
+                                        wallet=withContext(Dispatchers.IO){store.read()}
+                                    }
                                 }catch(c:CancellationException){throw c}
                                 catch(ex:Exception){
                                     error=tr("تعذر تحليل Codex؛ لا دخول جديد","Codex review unavailable; no new entry")
@@ -294,6 +304,9 @@ private fun autoReason(reason:String,ar:Boolean):String=if(!ar)reason else when(
         Text(tr("ربح/خسارة محققة: ","Realized P&L: ")+(wallet?.let{autoMoney(it.realized)}?:"—")+" · "+tr("مغلقة: ","Closed: ")+(wallet?.closed?:0),style=MaterialTheme.typography.bodyMedium)
         wallet?.positions?.forEach{pos->
             Text(pos.mint.take(8)+"… · "+pos.strategy+" · "+autoMoney(pos.cost),style=MaterialTheme.typography.labelMedium)
+            val q=quotes[pos.mint]?.takeIf{running&&quoteNow-it.retrieved in 0L..15000L}
+            val marked=q?.let{runCatching{AutoExperiment.proceeds(pos.qty,it.price)-pos.cost}.getOrNull()}
+            Text(tr("ربح/خسارة تقديرية: ","Estimated P&L: ")+(marked?.let{autoMoney(it)}?:"—"),style=MaterialTheme.typography.labelSmall)
             if(!running)Text(tr("مركز ورقي معلق؛ أعد المراقبة بنفس العملة للإدارة.","Suspended paper position; resume with the same mint."),color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.labelSmall)
         }
         OutlinedTextField(amount,{amount=it.take(20)},label={Text(tr("تجديد الرصيد الافتراضي USD","Virtual top-up USD"))},singleLine=true,modifier=Modifier.fillMaxWidth(),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),enabled=!fundingBusy)
