@@ -1,5 +1,5 @@
 # Nexus OS engineering policy
-- Native Android UI, Kotlin and Compose, portrait-first lavender glass design, Arabic/English and RTL.
+- Native Android UI, Kotlin and Compose, portrait-first owner-approved Sage glass design (customizable accents), Arabic/English and RTL.
 - Preserve original Termux, its packages and projects. Owner approved hybrid architecture: use existing Termux as developer tools provider via a Nexus-specific workspace and explicit, bounded operations. Keep Nexus Runtime independent for isolated local tasks. Do not fork or rebuild Termux packages by default; no global installs, automatic permission changes, or access to unrelated projects. A workspace inside Termux is organizational separation, not an Android UID sandbox.
 - The Python HTTP prototype is a lab fixture, not production architecture.
 - No credential sharing, live trading, root, unrestricted shell endpoint or global installs.
@@ -28,3 +28,6 @@
 
 ## Owner-approved visual reference
 Use docs/NEXUS_DESIGN_SYSTEM.md for all new and revised native Compose screens. Preserve functional controls, accessible contrast, localization and existing storage. The visual mockups are style references, not evidence of live balances or implemented features. Paper and research screens should include actual chart data, not illustrative candles.
+
+## Owner-approved comprehensive roadmap (2026-12-06)
+Follow docs/NEXUS_MASTER_ROADMAP.md for incremental delivery. Owner delegates routine engineering choices within this scope; this does not authorize live trading, credential access, unrelated project changes, bypassing Guardian, or release without acceptance evidence. GitHub is the source of truth; retain the existing nexus-build workflow. Keep candidates isolated until reviewed; document test results and distinguish implemented code from verified behavior. Do not automatically start trading sessions, promote learned policies, or reset ledgers.

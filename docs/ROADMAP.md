@@ -13,3 +13,6 @@ Native PTY/ANSI and multiple terminal sessions are optional Runtime improvements
 
 ## Owner priority update (2026-12-05)
 Finish V0.16 bounded Forge Builder lab; then freeze internal development expansion except necessary fixes. Focus on daily-use modules: V0.17 Home, V0.18 Files/editor, V0.19 Terminal, V0.20 AI, V0.21 App Center, V0.22 Automation, V0.23 App Studio (isolated independent projects). These are proposed milestones, not delivered features. V1.0 requires real integration, performance, security and recovery evidence.
+
+## Owner-approved comprehensive trading and system roadmap (2026-12-06)
+See [Nexus Master Roadmap](NEXUS_MASTER_ROADMAP.md). Priority: validate the current Sage build and Codex AutoTrade candidate before expanding scope. Existing hybrid runtime and Forge safeguards remain in effect. The roadmap is not a release or activation.
