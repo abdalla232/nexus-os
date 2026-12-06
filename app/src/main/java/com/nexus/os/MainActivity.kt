@@ -82,9 +82,9 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
     ctx.getSharedPreferences("nexus",0).edit().putString("tasks",a.toString()).apply()
 }
 @Composable private fun Glass(modifier:Modifier=Modifier, content:@Composable ColumnScope.()->Unit) {
-    val shape=RoundedCornerShape(24.dp)
+    val shape=MaterialTheme.shapes.large
     Column(modifier.clip(shape)
-        .background(MaterialTheme.colorScheme.surface.copy(alpha=.94f))
+        .background(MaterialTheme.colorScheme.surface)
         .border(1.dp,MaterialTheme.colorScheme.outlineVariant,shape)
         .padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp),content=content)
 }
@@ -92,7 +92,7 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
     val ctx=LocalContext.current
     val prefs=remember { ctx.getSharedPreferences("nexus",0) }
     var arabic by remember { mutableStateOf(prefs.getBoolean("arabic",true)) }
-    var dark by remember { mutableStateOf(prefs.getBoolean("dark",false)) }
+    var dark by remember { mutableStateOf(prefs.getBoolean("dark",true)) }
     var screen by remember { mutableStateOf("home") }
     var accent by remember { mutableIntStateOf(prefs.getInt("experience_accent",2).coerceIn(0,3)) }
     var compact by remember { mutableStateOf(prefs.getBoolean("experience_compact",true)) }
@@ -132,61 +132,82 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
     val colors=nexusColors(dark,accent)
     MaterialTheme(colorScheme=colors,shapes=NexusShapes,typography=NexusTypography) {
         CompositionLocalProvider(LocalLayoutDirection provides if(arabic) LayoutDirection.Rtl else LayoutDirection.Ltr) {
-            val background=if(dark) listOf(colors.background,androidx.compose.ui.graphics.lerp(colors.background,colors.primary,.09f))
-            else listOf(androidx.compose.ui.graphics.lerp(colors.background,colors.primary,.13f),colors.surface,androidx.compose.ui.graphics.lerp(colors.background,colors.primary,.16f))
-            Column(Modifier.fillMaxSize().background(Brush.verticalGradient(background)).safeDrawingPadding().imePadding().padding(horizontal=if(compact)12.dp else 16.dp)) {
-                Row(Modifier.fillMaxWidth().padding(vertical=if(compact)6.dp else 12.dp),verticalAlignment=Alignment.CenterVertically) {
+            Column(Modifier.fillMaxSize().background(colors.background).safeDrawingPadding().imePadding().padding(horizontal=if(compact)12.dp else 16.dp)) {
+                Row(Modifier.fillMaxWidth().padding(vertical=8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
                     if(screen!="home") NexusHeaderAction(Icons.Outlined.Home,tr("الرئيسية","Home")){screen="home"}
-                    else Box(Modifier.size(42.dp).clip(RoundedCornerShape(14.dp)).background(colors.primary),contentAlignment=Alignment.Center){Text("N",fontSize=27.sp,fontWeight=FontWeight.Bold,color=colors.onPrimary)}
-                    Spacer(Modifier.width(10.dp))
+                    else Box(Modifier.size(42.dp).clip(MaterialTheme.shapes.medium).background(colors.primary),contentAlignment=Alignment.Center){
+                        Text("N",fontSize=24.sp,fontWeight=FontWeight.Bold,color=colors.onPrimary)
+                    }
                     Column(Modifier.weight(1f)) {
-                        Text(if(screen=="home") "Nexus OS" else if(screen=="tasks") tr("المهام","Tasks") else if(screen=="scripts") tr("السكربتات","Scripts") else if(screen=="jobs") tr("سجل التنفيذ","Jobs") else if(screen=="library") tr("مكتبتي","Library") else tiles.firstOrNull{it.id==screen}?.let{tr(it.ar,it.en)} ?: "Nexus OS",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
-                        if(!compact||screen=="home")Text(tr("مساحة عملك","Your workspace"),style=MaterialTheme.typography.labelMedium,color=colors.onSurfaceVariant)
+                        Text(when(screen){
+                            "home"->"Nexus OS"
+                            "ai"->"Nexus AI"
+                            "auto"->"AutoTrade"
+                            "paper"->tr("التداول اليدوي","Paper Trade")
+                            "gmgn"->tr("الأسواق","Markets")
+                            "trading"->"Meme Desk"
+                            "scripts"->tr("الأدوات التنفيذية","Scripts")
+                            "jobs"->tr("سجل التنفيذ","Jobs")
+                            "library"->tr("مكتبتي","Library")
+                            else->tiles.firstOrNull{it.id==screen}?.let{tr(it.ar,it.en)} ?: "Nexus OS"
+                        },style=MaterialTheme.typography.headlineSmall,maxLines=1,overflow=TextOverflow.Ellipsis)
+                        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){
+                            Box(Modifier.size(7.dp).clip(RoundedCornerShape(50)).background(if(bridge.connected)colors.tertiary else colors.onSurfaceVariant))
+                            Text(if(bridge.connected)tr("الجسر مرتبط","Bridge paired")else tr("الجسر غير مرتبط","Bridge unpaired"),
+                                style=MaterialTheme.typography.labelSmall,color=colors.onSurfaceVariant,maxLines=1)
+                        }
                     }
                     NexusHeaderAction(Icons.Outlined.Settings,tr("الإعدادات","Settings")){screen="settings"}
                 }
+                if(screen in listOf("gmgn","trading","paper","auto")) NexusMarketTabs(screen,arabic){screen=it}
                 if (screen == "ai") {
                     NexusChat(bridge, arabic, chatScope, Modifier.weight(1f).fillMaxWidth())
                 } else key(screen) { Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(if(compact)8.dp else 12.dp)) {
                     when(screen) {
                         "home" -> {
-                            if(showClock)Surface(Modifier.fillMaxWidth(),shape=RoundedCornerShape(26.dp),color=colors.primaryContainer){
-                                Column(Modifier.padding(18.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-                                    Text(tr("مساحة Nexus","Nexus workspace"),style=MaterialTheme.typography.labelMedium,color=colors.onPrimaryContainer)
-                                    Row(verticalAlignment=Alignment.CenterVertically){
-                                        Column(Modifier.weight(1f)){
-                                            Text(SimpleDateFormat("HH:mm",Locale.getDefault()).format(Date(now)),fontSize=44.sp,fontWeight=FontWeight.Bold,color=colors.onPrimaryContainer)
-                                            Text(SimpleDateFormat("EEE, d MMM",if(arabic) Locale.forLanguageTag("ar") else Locale.ENGLISH).format(Date(now)),style=MaterialTheme.typography.bodyMedium,color=colors.onPrimaryContainer)
-                                        }
-                                        Column(horizontalAlignment=Alignment.End){
-                                            Icon(Icons.Outlined.BatteryStd,null,tint=colors.onPrimaryContainer)
-                                            Text(battery?.let{"${it}%"}?:"—",style=MaterialTheme.typography.titleLarge,color=colors.onPrimaryContainer)
-                                        }
+                            if(showClock){
+                                Row(Modifier.fillMaxWidth().padding(vertical=4.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
+                                    Text(SimpleDateFormat("EEE, d MMM · HH:mm",if(arabic) Locale.forLanguageTag("ar") else Locale.ENGLISH).format(Date(now)),
+                                        style=MaterialTheme.typography.labelMedium,color=colors.onSurfaceVariant)
+                                    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)){
+                                        Icon(Icons.Outlined.BatteryStd,null,tint=colors.onSurfaceVariant,modifier=Modifier.size(18.dp))
+                                        Text(battery?.let{"${it}%"}?:"—",style=MaterialTheme.typography.labelMedium,color=colors.onSurfaceVariant)
                                     }
-                                    battery?.let{LinearProgressIndicator(progress={it.coerceIn(0,100)/100f},modifier=Modifier.fillMaxWidth().height(5.dp))}
                                 }
                             }
                             if(showWidgets){
-                                NexusSection(tr("نظرة سريعة","At a glance"))
-                                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                                    Glass(Modifier.weight(1f).clickable{screen="ai"}){
-                                        ModuleIcon("ai",Icons.Outlined.SmartToy,Modifier.size(40.dp))
-                                        Text("Codex",style=MaterialTheme.typography.titleMedium)
-                                        Text(if(bridge.connected)tr("متصل","Connected")else tr("غير متصل","Offline"),style=MaterialTheme.typography.labelMedium,color=colors.onSurfaceVariant)
-                                        Text(if(bridge.busy)tr("يعمل الآن","Working")else tr("فتح المحادثة","Open chat"),style=MaterialTheme.typography.labelSmall)
+                                Glass(Modifier.fillMaxWidth()){
+                                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
+                                        Text("MARKET WORKSPACE",style=MaterialTheme.typography.labelMedium,color=colors.primary)
+                                        Text(tr("محاكاة فقط","PAPER ONLY"),style=MaterialTheme.typography.labelSmall,color=colors.onSurfaceVariant)
                                     }
-                                    Glass(Modifier.weight(1f).clickable{screen="tasks"}){
-                                        ModuleIcon("tasks",Icons.Outlined.Checklist,Modifier.size(40.dp))
-                                        Text(tr("مهامي","My tasks"),style=MaterialTheme.typography.titleMedium)
-                                        Text("${tasks.count{it.done}} / ${tasks.size}",style=MaterialTheme.typography.titleSmall)
-                                        LinearProgressIndicator(progress={if(tasks.isEmpty())0f else tasks.count{it.done}.toFloat()/tasks.size},modifier=Modifier.fillMaxWidth())
+                                    Text(tr("مركز التداول","Trading terminal"),style=MaterialTheme.typography.headlineMedium)
+                                    Text("Solana · Pump.fun · PumpSwap",style=MaterialTheme.typography.bodyMedium,color=colors.onSurfaceVariant)
+                                    Text(tr("الأسعار والمحفظة داخل محركاتها؛ لا أرصدة تقديرية هنا.","Quotes and balances in their respective engines."),style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
+                                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                                        Button(onClick={screen="auto"},modifier=Modifier.weight(1f).heightIn(min=48.dp),shape=MaterialTheme.shapes.small){Text("AutoTrade",maxLines=1)}
+                                        OutlinedButton(onClick={screen="gmgn"},modifier=Modifier.weight(1f).heightIn(min=48.dp),shape=MaterialTheme.shapes.small){Text(tr("الأسواق","Markets"),maxLines=1)}
                                     }
                                 }
-                                ModuleRow("gmgn","Nexus Market","Pump.fun · PumpSwap · GMGN",Icons.Outlined.ShowChart){screen="gmgn"}
+                                NexusSection(tr("مساحة العمل","Workspace"))
+                                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                                    Glass(Modifier.weight(1f).clickable{screen="ai"}){
+                                        ModuleIcon("ai",Icons.Outlined.SmartToy,Modifier.size(36.dp))
+                                        Text("Nexus AI",style=MaterialTheme.typography.titleMedium)
+                                        Text(if(bridge.busy)tr("يعالج طلباً","Working")else if(bridge.connected)tr("مرتبط","Paired")else tr("غير مرتبط","Unpaired"),
+                                            style=MaterialTheme.typography.labelMedium,color=colors.onSurfaceVariant)
+                                    }
+                                    Glass(Modifier.weight(1f).clickable{screen="tasks"}){
+                                        ModuleIcon("tasks",Icons.Outlined.Checklist,Modifier.size(36.dp))
+                                        Text(tr("المهام","Tasks"),style=MaterialTheme.typography.titleMedium)
+                                        Text("${tasks.count{!it.done}} "+tr("متبقية","open"),style=MaterialTheme.typography.labelMedium,color=colors.onSurfaceVariant)
+                                    }
+                                }
+                                ModuleRow("paper",tr("المحفظة الورقية","Paper portfolio"),tr("الصفقات اليدوية والسجل","Manual positions and ledger"),Icons.Outlined.AccountBalanceWallet){screen="paper"}
                             }
                             OutlinedTextField(homeSearch,{homeSearch=it.take(80)},singleLine=true,label={Text(tr("ابحث عن وحدة","Find a module"))},leadingIcon={Icon(Icons.Outlined.Search,null)},modifier=Modifier.fillMaxWidth())
                             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                                Text(tr("التطبيقات","Modules"),Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
+                                Text(tr("الوحدات والاختصارات","Modules & shortcuts"),Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
                                 TextButton(onClick={customizePins=true}){Text(tr("تثبيت اختصارات","Pin shortcuts"))}
                             }
                             if(customizePins)AlertDialog(onDismissRequest={customizePins=false},title={Text(tr("اختصارات الرئيسية","Home shortcuts"))},text={Column(Modifier.heightIn(max=320.dp).verticalScroll(rememberScrollState())){
@@ -196,7 +217,7 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                                     line.forEach { tile ->
                                         Column(Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).clickable{screen=tile.id}.padding(vertical=6.dp),horizontalAlignment=Alignment.CenterHorizontally) {
-                                            ModuleIcon(tile.id,tile.icon,Modifier.size(if(compact)50.dp else 58.dp))
+                                            ModuleIcon(tile.id,tile.icon,Modifier.size(if(compact)42.dp else 48.dp))
                                             Spacer(Modifier.height(5.dp))
                                             Text(tr(tile.ar,tile.en),fontSize=12.sp,textAlign=TextAlign.Center,maxLines=2,overflow=TextOverflow.Ellipsis)
                                         }
@@ -228,7 +249,7 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                             NexusSection(tr("النظام","System"))
                             ModuleRow("system",tr("موارد الجهاز","Device resources"),tr("الذاكرة والمراقبة","Memory and monitoring"),Icons.Outlined.Memory){screen="system"}
                             ModuleRow("recovery",tr("النسخ والاستعادة","Backup and recovery"),tr("البيانات المدعومة","Supported data"),Icons.Outlined.Restore){screen="recovery"}
-                            ModuleRow("updates",tr("حول الإصدار","About this release"),"V0.20 · com.nexus.os.preview",Icons.Outlined.Info){screen="updates"}
+                            ModuleRow("updates",tr("حول الإصدار","About this release"),"V0.20.4 · com.nexus.os.preview",Icons.Outlined.Info){screen="updates"}
                         }
                         "tasks" -> {
                             Glass(Modifier.fillMaxWidth()) {
@@ -279,7 +300,7 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                         "skills", "scripts", "jobs" -> NexusManager(bridge, arabic, screen) { screen=it }
                         "recovery" -> RecoveryPanel(bridge, arabic) {
                             arabic=prefs.getBoolean("arabic",true)
-                            dark=prefs.getBoolean("dark",false)
+                            dark=prefs.getBoolean("dark",true)
                             tasks=loadTasks(ctx)
                             bridge.reloadRecoveredChats()
                         }
@@ -295,7 +316,7 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                             }else false
                         }
                         "updates" -> Glass(Modifier.fillMaxWidth()) {
-                            Text("V0.20 — Experience Update")
+                            Text("V0.20.4 — Professional Workspace")
                             Text(tr("التثبيت يدوي؛ لا تحديث تلقائي. استعمل الاستعادة للنسخ المدعومة.","Manual installation; no automatic updater. Use Recovery for supported backups."))
                             OutlinedButton(onClick={screen="recovery"}){Text(tr("الاستعادة","Recovery"))}
                         }
