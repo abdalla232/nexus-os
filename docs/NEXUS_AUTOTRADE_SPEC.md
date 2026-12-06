@@ -42,3 +42,13 @@ Additional candidate guardrails: security wash-trading flag must explicitly be f
 
 ## Hardening candidate (pre-device validation)
 Add explicit pause-new-entries and per-position owner close requests, evaluated only on a fresh identity-confirmed quote while running. Restored positions resume with entries paused. Stop/disconnect suspends open positions; no background execution. Check price-stop/owner-close on each received quote, independently of research cadence. Freshness max 2s since retrieval at transaction, fetch <=5s; provider age still unknown. Require explicit security identity (provider address); missing/unknown blocks entries, not exits. Enforce cash + held costs = contributions + realized P&L, re-entry cooldown 35s, choice age <=5min, reserve journal capacity for exits, recent closed history and persistent advisor error display. Account-wide quota not proven. No Android build or device run yet.
+
+## Isolated test results and device gate
+2026-12-06: copied pure AutoPolicy/AutoExperiment arithmetic and strategy source into local JVM harness; compiled with kotlinc and ran the 22-case fixture successfully. The security JSON/HTTP, Android database/Compose and Codex process were not included. Copied numeric advisor validator and mint validator into an isolated Python harness: four unittest methods passed. This is not a full repository run because local GitHub DNS is unavailable. Reproduce pure Kotlin test from repository root:
+```sh
+tmp=$(mktemp -d)
+kotlinc app/src/main/java/com/nexus/os/AutoPolicy.kt app/src/main/java/com/nexus/os/AutoStrategyCore.kt tools/auto_experiment_fixture.kt -include-runtime -d "$tmp/check.jar"
+java -jar "$tmp/check.jar"
+rm -rf "$tmp"
+```
+Run full Python suite via nexus-build. Device acceptance still requires build, authenticated bridge, live read-only security schema (provider address may be absent, which safely blocks entries), Codex JSON, migration/invariants, stop/resume and owner-close tests. No activation or stable release is authorized by the isolated test results.

@@ -57,6 +57,8 @@ class GmgnTests(unittest.TestCase):
         self.assertIsNone(project("trending",{"rank":[{**row,"volume_24h":"-1"}]})["rows"][0]["volume_24h"])
     def test_missing(self):
         self.assertIsNone(project("security",{})["metrics"]["rug_ratio"])
+        self.assertFalse(project("security",{},address=MINT)["identity_verified"])
+        self.assertTrue(project("security",{"address":MINT},address=MINT)["identity_verified"])
     def test_candles(self):
         row={"time":60000,"open":1,"high":2,"low":1,"close":2,"volume":5}
         r=project("candles",{"list":[row]},now=180)

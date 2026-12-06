@@ -102,7 +102,7 @@ private class AutoStore(context:Context):SQLiteOpenHelper(context,"nexus-auto-re
                 val cost=AutoExperiment.budget(w.cash,w.funding,w.realized,w.positions.size)
                 val lastClose=db.rawQuery("SELECT MAX(closed) FROM auto_closed WHERE mint=?",arrayOf(e.mint)).use{check(it.moveToFirst());if(it.isNull(0))0L else it.getLong(0)}
                 if(w.count>=19990||cost==0L||now-lastClose<35000L)decision=AutoDecision("WAIT","AUTO_RISK_LIMIT")
-                else if(!AutoExperiment.security(security,e.mint,now))decision=AutoDecision("WAIT","AUTO_SECURITY")
+                else if(!autoSecurity(security,e.mint,now))decision=AutoDecision("WAIT","AUTO_SECURITY")
                 else{
                     val qty=AutoExperiment.quantity(cost,e.price!!)
                     db.execSQL("INSERT INTO auto_positions VALUES(?,?,?,?,?,?)",arrayOf<Any>(e.mint,cost,qty,e.price,strategy,now))
@@ -219,6 +219,11 @@ private fun autoReason(reason:String,ar:Boolean):String=if(!ar)reason else when(
         val reviewed=mutableMapOf<String,Long>()
         val security=mutableMapOf<String,JSONObject>()
         val experimentMode=codexMode
+        try{
+            wallet=withContext(Dispatchers.IO){store.read()}
+            if(wallet?.positions.orEmpty().isNotEmpty())pauseEntries=true
+            if(wallet?.positions.orEmpty().any{it.mint !in mints}||wallet?.positions.orEmpty().isNotEmpty()&&!experimentMode){running=false;return@LaunchedEffect}
+        }catch(e:CancellationException){throw e}catch(e:Exception){error=tr("تعذر استعادة سجل المحفظة","Ledger recovery failed");running=false;return@LaunchedEffect}
         while(isActive&&running){
             for(mint in mints){
                 if(!isActive||!running)break
@@ -254,7 +259,7 @@ private fun autoReason(reason:String,ar:Boolean):String=if(!ar)reason else when(
                             if(active.isEmpty()&&lastReview!=null&&tick-lastReview>=300000L)choices=choices-mint
                             val choice=choices[mint]
                             val candidate=!pauseEntries&&choice!=null&&e.time-choice.sample in 1L..300000L&&AutoExperiment.entry(choice.name,prior,e,now)
-                            if(candidate&&active.none{it.mint==mint}&&!AutoExperiment.security(security[mint],mint,now)){
+                            if(candidate&&active.none{it.mint==mint}&&!autoSecurity(security[mint],mint,now)){
                                 wallet=withContext(Dispatchers.IO){store.append(session,mint,now,AutoDecision("WAIT","AUTO_SECURITY"),j);store.read()}
                                 delay(PRICE_POLL_DELAY_MS)
                                 ensureActive()
@@ -366,7 +371,7 @@ private fun autoReason(reason:String,ar:Boolean):String=if(!ar)reason else when(
                 prefs.edit().putString("first",first).putString("second",second).apply()
                 latest=emptyMap();quotes=emptyMap();choices=emptyMap();closeRequested=emptySet();advisorError="";if(held.isNotEmpty())pauseEntries=true;chart.clear();error="";running=true
             }
-        },Modifier.fillMaxWidth(),running||valid&&canResume&&state.connected&&wallet!=null&&!fundingBusy)
+        },Modifier.fillMaxWidth(),running||valid&&canResume&&state.connected&&wallet!=null&&!fundingBusy&&!advisorBusy)
         Text(tr("تحديث السعر: طلب واحد كل 3.5 ثوانٍ على الأقل بالإضافة لزمن الجلب، بالتناوب عند اختيار عملتين. التحليل كل 35 ثانية على الأقل لكل عملة. أوقف أي بوت يستخدم الحصة نفسها قبل البدء. لا تشغيل خلفي. الصفقات افتراضية عند تفعيل وضع Codex.","Price polling: one request at least 3.5s apart plus fetch time, alternating for two mints. Research sampling at least every 35s per mint. Stop other bots sharing this quota before starting. No background operation. Trades are simulated only when Codex mode is enabled."),style=MaterialTheme.typography.labelSmall)
         Text(tr("عمر السعر لدى المصدر غير معروف؛ العمر أدناه منذ الاستلام فقط.","Provider price age unknown; age below is since retrieval only."),style=MaterialTheme.typography.labelSmall)
         if(!running&&!state.connected)Text(tr("اربط جسر Termux لتفعيل المراقبة.","Pair Termux to enable monitoring."),color=MaterialTheme.colorScheme.error)
