@@ -46,7 +46,7 @@ class Guardian:
             else:
                 # Existing diagnostics remain available, but still require each approval.
                 self.paused = False
-                self.allowed = {name: not name.startswith("api_anything_") and name not in ("session_research", "session_learn") for name in CATALOG}
+                self.allowed = {name: CATALOG[name]["default_allowed"] for name in CATALOG}
             self.path = p
             self._event("BRIDGE_STARTED")
 
