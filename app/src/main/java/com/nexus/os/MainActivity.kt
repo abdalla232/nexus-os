@@ -145,7 +145,8 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
         CompositionLocalProvider(LocalLayoutDirection provides if(arabic) LayoutDirection.Rtl else LayoutDirection.Ltr, LocalContentColor provides colors.onBackground) {
             val background=if(dark) listOf(androidx.compose.ui.graphics.lerp(colors.background,colors.primary,.055f),colors.background,colors.background)
             else listOf(androidx.compose.ui.graphics.lerp(colors.background,colors.primary,.13f),colors.surface,androidx.compose.ui.graphics.lerp(colors.background,colors.primary,.16f))
-            Column(Modifier.fillMaxSize().background(if(screen=="ai")Brush.verticalGradient(listOf(colors.background,colors.background))else Brush.verticalGradient(background)).safeDrawingPadding().imePadding().padding(horizontal=if(compact)12.dp else 16.dp)) {
+            val chatBackground=if(dark) androidx.compose.ui.graphics.Color(0xff141414) else androidx.compose.ui.graphics.Color(0xfffcfcfc)
+            Column(Modifier.fillMaxSize().background(if(screen=="ai")Brush.verticalGradient(listOf(chatBackground,chatBackground))else Brush.verticalGradient(background)).safeDrawingPadding().imePadding().padding(horizontal=if(compact)12.dp else 16.dp)) {
                 if(screen!="ai") Row(Modifier.fillMaxWidth().padding(vertical=if(compact)6.dp else 12.dp),verticalAlignment=Alignment.CenterVertically) {
                     if(screen!="home") NexusHeaderAction(Icons.Outlined.Home,tr("الرئيسية","Home")){screen="home"}
                     else Surface(Modifier.size(46.dp),shape=MaterialTheme.shapes.medium,color=colors.primaryContainer,border=androidx.compose.foundation.BorderStroke(1.dp,colors.primary.copy(alpha=.45f))){Box(contentAlignment=Alignment.Center){Text("N",fontSize=27.sp,fontWeight=FontWeight.Bold,color=colors.primary)}}
@@ -157,7 +158,13 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                     NexusHeaderAction(Icons.Outlined.Settings,tr("الإعدادات","Settings")){screen="settings"}
                 }
                 if (screen == "ai") {
-                    NexusChat(bridge, arabic, chatScope, Modifier.weight(1f).fillMaxWidth(),onHome={screen="home"},onSettings={screen="settings"})
+                    val chatColors=colors.copy(background=chatBackground,surface=chatBackground,
+                        surfaceVariant=if(dark) androidx.compose.ui.graphics.Color(0xff292929) else androidx.compose.ui.graphics.Color(0xffeeeeee),
+                        onSurface=if(dark) androidx.compose.ui.graphics.Color(0xfff1f1f1) else androidx.compose.ui.graphics.Color(0xff181818),
+                        onSurfaceVariant=if(dark) androidx.compose.ui.graphics.Color(0xffb5b5b5) else androidx.compose.ui.graphics.Color(0xff565656))
+                    MaterialTheme(colorScheme=chatColors,shapes=NexusShapes,typography=NexusTypography){
+                        NexusChat(bridge, arabic, chatScope, Modifier.weight(1f).fillMaxWidth(),onHome={screen="home"},onSettings={screen="settings"})
+                    }
                 } else key(screen) { Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(if(compact)8.dp else 12.dp)) {
                     when(screen) {
                         "home" -> {
