@@ -1,6 +1,6 @@
 import unittest
 from unittest.mock import patch
-from nexus_social_auto import social_links, project, evaluate, official_read, SourceError
+from nexus_social_auto import social_links, project, evaluate, official_read, SourceError, anything_read, public_count, kol_evidence
 
 MINT="So11111111111111111111111111111111111111112"
 
@@ -40,6 +40,43 @@ class SocialAutoTests(unittest.TestCase):
             with self.assertRaisesRegex(SourceError,"AUTHORIZED_SOURCE_REQUIRED"):
                 official_read(MINT)
             conn.assert_not_called()
+
+class AnythingSourceTests(unittest.TestCase):
+    def test_requires_authorized_known_post(self):
+        with patch.dict("os.environ",{"NEXUS_X_ANYTHING_AUTHORIZED":"0"}),patch("nexus_api.read_x") as read:
+            with self.assertRaisesRegex(SourceError,"AUTHORIZED_SOURCE_REQUIRED"):
+                anything_read(MINT,"123")
+            read.assert_not_called()
+        with patch.dict("os.environ",{"NEXUS_X_ANYTHING_AUTHORIZED":"1"}),patch("nexus_api.read_x") as read:
+            with self.assertRaisesRegex(SourceError,"LINKED_POST_REQUIRED"):
+                anything_read(MINT,None)
+            read.assert_not_called()
+
+    def test_author_profile_and_missing_quote_counts(self):
+        tweet={"screen_name":"Example","text":MINT,"likes":"12","reposts":"2","replies":"1"}
+        user={"rest_id":"456","core":{"screen_name":"Example"},"privacy":{"protected":False},
+              "verification":{"is_blue_verified":True},"relationship_counts":{"followers":500}}
+        with patch.dict("os.environ",{"NEXUS_X_ANYTHING_AUTHORIZED":"1"}),patch("nexus_api.read_x",side_effect=[tweet,user]) as read:
+            current=project(anything_read(MINT,"123",profile=True),MINT,"123")
+        self.assertEqual(current["author_profile"]["verification"],"BLUE_REPORTED")
+        self.assertEqual(current["sample_verified_authors"],1)
+        self.assertIsNone(current["metrics"]["quote_count"])
+        self.assertEqual(evaluate(current,current,60)["interest"],"WEAK_OBSERVED")
+        self.assertEqual(read.call_count,2)
+
+    def test_rounded_counts_not_exact(self):
+        self.assertIsNone(public_count("1.2K"))
+        self.assertEqual(public_count("1,234"),1234)
+        self.assertIsNone(public_count(True))
+
+    def test_kol_match_is_not_identity_proof(self):
+        rows=[{"address":MINT,"wallet":MINT,"side":"buy","timestamp":1000,"reported_x_handle":"example"},
+              {"address":MINT,"wallet":MINT,"side":"buy","timestamp":1001,"reported_x_handle":"example"}]
+        result=kol_evidence(rows,MINT,"example",1010)
+        self.assertEqual(result["unique_buy_wallets"],1)
+        self.assertTrue(result["author_handle_match"])
+        self.assertFalse(result["identity_verified"])
+        self.assertEqual(kol_evidence(None,MINT,"example",1010)["state"],"UNKNOWN")
 
 if __name__=="__main__":
     unittest.main()
