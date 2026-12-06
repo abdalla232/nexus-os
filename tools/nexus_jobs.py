@@ -61,7 +61,26 @@ class Registry:
                         raise ValueError("Invalid job record")
                     ids.add(row["id"])
                     if row["status"] in ACTIVE:
-                        row.update(status="INTERRUPTED", log="Bridge restarted; prior outcome unknown. Not resumed.")
+                        if row["script"] == PLAN_ID:
+                            try:
+                                plan = json.loads(row["log"])
+                                if plan.get("workflow") != "multi_step_v1":
+                                    raise ValueError()
+                                plan["state"] = "INTERRUPTED"
+                                for step in plan["steps"]:
+                                    if step["status"] == "RUNNING":
+                                        step["status"] = "UNKNOWN_AFTER_RESTART"
+                                    elif step["status"] == "PENDING":
+                                        step["status"] = "NOT_RUN"
+                                plan["note"] = "Not resumed. A completed memory write may persist."
+                                log = json.dumps(plan, separators=(",", ":"), ensure_ascii=True)
+                                if len(log) > 4096:
+                                    raise ValueError()
+                            except (ValueError, TypeError, KeyError, AttributeError):
+                                log = "Bridge restarted; prior plan outcome unknown. Not resumed."
+                            row.update(status="INTERRUPTED", log=log)
+                        else:
+                            row.update(status="INTERRUPTED", log="Bridge restarted; prior outcome unknown. Not resumed.")
                 self.rows = data
                 self.api_read_last = max((r["started"] for r in data if r["script"] == "api_anything_read"), default=None)
             self.ledger = path
