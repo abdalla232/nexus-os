@@ -1,4 +1,4 @@
-"""Session-scoped social observations. Official X API only; no trading decisions."""
+"""Session-scoped social observations through explicitly selected authorized source; no trading decisions."""
 import http.client
 import json
 import os
@@ -50,13 +50,61 @@ class SourceError(RuntimeError):
     pass
 
 
+def public_count(value):
+    # Display abbreviations are rounded; never fabricate precise deltas.
+    if type(value) is int and 0 <= value <= 10**12:
+        return value
+    if isinstance(value,str) and re.fullmatch(r"(?:[0-9]{1,12}|[0-9]{1,3}(?:,[0-9]{3}){1,3})",value.strip()):
+        return int(value.replace(",","").strip())
+    return None
+
+
+def anything_read(mint, post_id, *, profile=False):
+    """Only known posts. No keyword search, no enumeration of participants."""
+    if os.environ.get("NEXUS_X_ANYTHING_AUTHORIZED") != "1":
+        raise SourceError("AUTHORIZED_SOURCE_REQUIRED")
+    if not isinstance(post_id,str) or not POST.fullmatch(post_id):
+        raise SourceError("LINKED_POST_REQUIRED")
+    from nexus_api import read_x, ApiUnavailable
+    from nexus_social import one_record, field
+    try:
+        row=one_record(read_x("getTweet",post_id))
+        handle=field(row,"screen_name")
+        text=field(row,"text")
+        if not isinstance(handle,str) or not HANDLE.fullmatch(handle.lstrip("@")) or not isinstance(text,str) or not text.strip():
+            raise SourceError("SOURCE_SCHEMA")
+        handle=handle.lstrip("@").lower()
+        result={"id":post_id,"text":text,"author_id":None,
+                "public_metrics":{k:public_count(field(row,v)) for k,v in
+                                  (("like_count","likes"),("retweet_count","reposts"),("reply_count","replies"))},
+                "author_profile":{"handle":handle,"verification":"UNKNOWN","identity":"REQUEST_BOUND_AUTHOR_HANDLE"},
+                "post_identity":"REQUEST_BOUND_ID_NOT_RETURNED"}
+        if profile:
+            user=one_record(read_x("getUser",handle))
+            uid=field(user,"rest_id")
+            observed=field(user,"core.screen_name")
+            if not isinstance(observed,str) or observed.lower()!=handle or field(user,"privacy.protected") is not False or not isinstance(uid,str) or not POST.fullmatch(uid):
+                raise SourceError("PROFILE_IDENTITY_UNVERIFIED")
+            blue=field(user,"verification.is_blue_verified")
+            kind=field(user,"verification.verified_type")
+            result["author_id"]=uid
+            result["author_profile"]={"handle":handle,
+                "verification": "BLUE_REPORTED" if blue is True else "TYPE_REPORTED" if kind in ("Business","Government") else "NO_BLUE_REPORTED" if blue is False else "UNKNOWN",
+                "verification_type":kind if kind in ("Business","Government") else None,
+                "followers":public_count(field(user,"relationship_counts.followers")),
+                "identity":"PROVIDER_MATCHED_PUBLIC_PROFILE"}
+        return [result]
+    except ApiUnavailable as exc:
+        raise SourceError("ANYTHING_READ_UNAVAILABLE") from exc
+
+
 def official_read(mint, post_id=None):
     if not MINT.fullmatch(mint) or (post_id is not None and not POST.fullmatch(post_id)):
         raise SourceError("INVALID_TARGET")
     token = os.environ.get("NEXUS_X_BEARER_TOKEN","")
     if not token or len(token)>4096 or not token.isascii() or any(c.isspace() for c in token):
         raise SourceError("AUTHORIZED_SOURCE_REQUIRED")
-    params = {"tweet.fields":"created_at,author_id,public_metrics"}
+    params = {"tweet.fields":"created_at,author_id,public_metrics","expansions":"author_id","user.fields":"username,verified,verified_type,public_metrics"}
     if post_id:
         path = "/2/tweets/"+post_id
     else:
@@ -80,11 +128,24 @@ def official_read(mint, post_id=None):
         if post_id:
             if not isinstance(data,dict) or data.get("id")!=post_id:
                 raise SourceError("POST_ID_UNVERIFIED")
-            return [data]
+            data=[data]
         if data is None and (obj.get("meta") or {}).get("result_count")==0:
             return []
         if not isinstance(data,list) or len(data)>10:
             raise SourceError("SOURCE_SCHEMA")
+        includes=obj.get("includes")
+        users=includes.get("users",[]) if isinstance(includes,dict) else []
+        profiles={u.get("id"):u for u in users[:20] if isinstance(u,dict) and isinstance(u.get("id"),str)}
+        for row in data:
+            if not isinstance(row,dict):
+                continue
+            user=profiles.get(row.get("author_id"))
+            if not user:
+                continue
+            handle=user.get("username")
+            if isinstance(handle,str) and HANDLE.fullmatch(handle):
+                pm=user.get("public_metrics")
+                row["author_profile"]={"handle":handle.lower(),"verification":"VERIFIED_REPORTED" if user.get("verified") is True else "NOT_VERIFIED_REPORTED" if user.get("verified") is False else "UNKNOWN","followers":public_count(pm.get("followers_count")) if isinstance(pm,dict) else None,"identity":"PROVIDER_MATCHED_PUBLIC_PROFILE"}
         return data
     finally:
         conn.close()
@@ -107,13 +168,15 @@ def project(rows,mint,linked=None):
         metrics=metrics if isinstance(metrics,dict) else {}
         values={k:metrics[k] if type(metrics.get(k)) is int and 0<=metrics[k]<=10**12 else None for k in METRICS}
         valid.append({"post_id":pid,"mint_mentioned":mention,"metrics":values,
-                      "author_id":author if isinstance(author,str) and POST.fullmatch(author) else None})
+                      "author_id":author if isinstance(author,str) and POST.fullmatch(author) else None,
+                      "author_profile":row.get("author_profile"),"post_identity":row.get("post_identity","RETURNED_ID")})
     if not valid:
         return None
     # Search sample is bounded, not a census. Prefer strongest observed engagement.
     chosen=max(valid,key=lambda r:sum(r["metrics"][k] or 0 for k in METRICS[:4]))
     chosen["sample_posts"]=len({r["post_id"] for r in valid})
     chosen["sample_authors"]=len({r["author_id"] for r in valid if r["author_id"]})
+    chosen["sample_verified_authors"]=len({r["author_id"] for r in valid if r["author_id"] and isinstance(r["author_profile"],dict) and r["author_profile"].get("verification") in ("BLUE_REPORTED","TYPE_REPORTED","VERIFIED_REPORTED")})
     chosen.pop("author_id")
     return chosen
 
@@ -126,7 +189,7 @@ def evaluate(current,previous=None,elapsed=0):
         return {"interest":"UNKNOWN","reason":"LINK_NOT_CORROBORATED"}
     if previous is None or elapsed<30 or current["post_id"]!=previous["post_id"]:
         return {"interest":"OBSERVING","reason":"NEED_SECOND_SAMPLE"}
-    keys=METRICS[:4]
+    keys=METRICS[:3] if current.get("post_identity")=="REQUEST_BOUND_ID_NOT_RETURNED" and previous.get("post_identity")==current.get("post_identity") else METRICS[:4]
     a,b=previous["metrics"],current["metrics"]
     if any(a.get(k) is None or b.get(k) is None for k in keys):
         return {"interest":"UNKNOWN","reason":"MISSING_METRICS"}
@@ -135,20 +198,21 @@ def evaluate(current,previous=None,elapsed=0):
         return {"interest":"UNKNOWN","reason":"COUNTER_DECREASE"}
     total=sum(delta.values())
     per_min=round(total*60/elapsed,2)
-    if per_min>=10 and delta["retweet_count"]+delta["reply_count"]+delta["quote_count"]>=2:
+    if per_min>=10 and delta["retweet_count"]+delta["reply_count"]+delta.get("quote_count",0)>=2:
         interest="ACTIVE"
     elif total==0:
         interest="WEAK_OBSERVED"
     else:
         interest="LOW_OR_MODERATE"
     return {"interest":interest,"reason":"UNVALIDATED_ACTIVITY_HEURISTIC","delta":delta,
-            "interactions_per_minute":per_min,"interval_seconds":round(elapsed,1),"organic_verified":False}
+            "interactions_per_minute":per_min,"interval_seconds":round(elapsed,1),"organic_verified":False,"metrics_compared":list(keys)}
 
 
 class SessionSocial:
-    def __init__(self, path, read=official_read, enabled=None):
+    def __init__(self, path, read=None, enabled=None, source=None):
         self.path=Path(path)
-        self.read=read
+        self.source=source or os.environ.get("NEXUS_SOCIAL_SOURCE","official")
+        self.read=read or official_read
         self.enabled=os.environ.get("NEXUS_SOCIAL_AUTO_ENABLED")=="1" if enabled is None else enabled
         self.lock=threading.Lock()
         self.rows={}
@@ -208,22 +272,33 @@ class SessionSocial:
                 linked=(context.get("social") or {}).get("post_id")
                 pid=first[mint][0]["post_id"] if round_index else linked
                 try:
-                    current=project(self.read(mint,pid),mint,pid)
+                    if self.source=="api_anything":
+                        current=project(anything_read(mint,pid,profile=round_index==0),mint,pid)
+                    elif self.source=="official":
+                        current=project(self.read(mint,pid),mint,pid)
+                    else:
+                        raise SourceError("INVALID_SOURCE")
                     stamp=int(time.time()*1000)
                     if cancel.is_set() or not running():
                         return
                     prior,previous_ms=first.get(mint,(None,0))
                     verdict=evaluate(current,prior,(stamp-previous_ms)/1000 if prior else 0)
+                    if current is not None and round_index and prior and self.source=="api_anything":
+                        previous_profile=prior.get("author_profile") or {}
+                        if (current.get("author_profile") or {}).get("handle")==previous_profile.get("handle"):
+                            current["author_profile"]=previous_profile
                     if current is not None and round_index==0:
                         first[mint]=(current,stamp)
-                    row={"source":"X_API_V2","observed_ms":stamp,"evidence":current,
+                    row={"source":"API_ANYTHING_X" if self.source=="api_anything" else "X_API_V2","observed_ms":stamp,"evidence":current,
+                         "gmgn_kol_holder_count":context.get("renowned_wallets"),"gmgn_smart_holder_count":context.get("smart_wallets"),
+                         "participant_identity":"NOT_OBSERVED","kol_social_match":"UNVERIFIED",
                          "linked_post":linked is not None,**verdict}
                     self.save(session,mint,stamp,row)
                     self.publish(session,mint,row,cancel)
                 except (SourceError,OSError,ValueError,TypeError,KeyError,AttributeError,sqlite3.Error) as exc:
                     code=str(exc) if isinstance(exc,SourceError) else "SOCIAL_UNAVAILABLE"
                     self.publish(session,mint,{"interest":"UNKNOWN","reason":code},cancel)
-                    if isinstance(exc,SourceError):
+                    if isinstance(exc,SourceError) and str(exc)!="LINKED_POST_REQUIRED":
                         return
             if round_index==0:
                 for _ in range(INTERVAL):
