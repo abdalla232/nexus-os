@@ -34,7 +34,7 @@ class ChatToolTests(unittest.TestCase):
         return self.tools.dispatch(name,args,self.deadline)
     def test_registered_tools_are_read_only(self):
         self.assertEqual({t["name"] for t in TOOLS}, {"nexus_gmgn_read","nexus_market_snapshot",
-                         "nexus_solana_pool","nexus_api_catalog"})
+                         "nexus_solana_pool","nexus_api_catalog","nexus_api_x_read"})
         self.assertTrue(all(not t["inputSchema"]["additionalProperties"] for t in TOOLS))
         self.assertFalse(self.call("swap",{})["success"])
         self.assertFalse(self.call([], {})["success"])
@@ -81,6 +81,18 @@ class ChatToolTests(unittest.TestCase):
         self.guardian.allowed["api_anything_check"]=True
         self.assertTrue(self.call("nexus_api_catalog",{})["success"])
         self.api.assert_called_once_with("api_anything_check")
+    def test_social_requires_explicit_opt_in_and_does_not_save(self):
+        args={"mint":MINT,"link":"https://x.com/example","operation":"getProfile"}
+        self.assertEqual(body(self.call("nexus_api_x_read",args))["error"],"CHAT_SOCIAL_DISABLED")
+        self.tools.social_enabled=True
+        self.tools.social=Mock()
+        self.assertEqual(body(self.call("nexus_api_x_read",args))["error"],"API_READ_PERMISSION_REQUIRED")
+        self.tools.social.query.assert_not_called()
+        self.guardian.allowed["api_anything_read"]=True
+        self.tools.social.query.return_value=(200,{"source":"API Anything / X public tier 1"})
+        result=self.call("nexus_api_x_read",args)
+        self.assertTrue(result["success"]); self.assertFalse(body(result)["persisted"])
+        self.tools.social.query.assert_called_once_with(dict(args,approved=True),_shared_held=True,_persist=False)
     def test_pause_cancel_budget(self):
         self.guardian.paused=True
         self.assertEqual(body(self.call("nexus_gmgn_read",{"action":"info","address":MINT}))["error"],"GUARDIAN_PAUSED")
