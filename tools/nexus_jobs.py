@@ -11,15 +11,8 @@ import time
 import uuid
 from pathlib import Path
 
-CATALOG = {
-    "session_learn": {"id": "session_learn", "en": "Learn from paper sessions", "ar": "التعلم من جلسات التداول الورقي", "scope": "local-read and research-memory-write (no trading changes)"},
-    "session_research": {"id": "session_research", "en": "Review latest paper session", "ar": "بحث ومراجعة آخر جلسة ورقية", "scope": "local-read-only (paper ledger; bounded replay)"},
-    "python_check": {"id": "python_check", "en": "Python self-test", "ar": "اختبار Python", "scope": "read-only"},
-    "tools_check": {"id": "tools_check", "en": "Tool availability", "ar": "فحص الأدوات", "scope": "read-only"},
-    "workspace_check": {"id": "workspace_check", "en": "Temporary workspace test", "ar": "اختبار مساحة عمل مؤقتة", "scope": "temporary-write"},
-    "api_anything_check": {"id": "api_anything_check", "en": "API Anything MCP catalog test", "ar": "اختبار MCP وفهرس API Anything", "scope": "local-read-only"},
-    "api_anything_read": {"id": "api_anything_read", "en": "API Anything public HTTP test", "ar": "اختبار قراءة HTTP عامة", "scope": "public-network-read (Hacker News front page)"},
-}
+from nexus_capabilities import CATALOG, capability_rows
+
 SKILLS = ("nexus-codex-integration", "nexus-forge-workflow", "nexus-mobile-qa",
           "nexus-release-guardian", "nexus-runtime-compat")
 ROOT = Path(__file__).resolve().parent.parent
@@ -102,8 +95,8 @@ class Registry:
             # Expose persistence failure; refuse subsequent jobs until repair/restart.
             self.ledger_error = True
 
-    def catalog(self):
-        return {"scripts": list(CATALOG.values()), "skills": [
+    def catalog(self, policy=None):
+        return {"scripts": capability_rows(policy or {}), "skills": [
             {"id": name, "present": (ROOT / ".agents" / "skills" / name / "SKILL.md").is_file()}
             for name in SKILLS]}
 
@@ -203,7 +196,7 @@ class Registry:
                 p = subprocess.Popen([sys.executable, "-I", str(ROOT / "tools" / "nexus_job_tasks.py"), row["script"]],
                                      cwd=work, env=env, stdin=subprocess.DEVNULL,
                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
-                limit = 25 if row["script"] in ("session_research", "session_learn") else 10
+                limit = CATALOG[row["script"]]["timeout_seconds"]
                 deadline = time.monotonic() + limit
                 while True:
                     if stop.is_set():
