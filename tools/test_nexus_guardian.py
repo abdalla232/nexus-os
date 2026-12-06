@@ -18,6 +18,8 @@ class GuardianTests(unittest.TestCase):
         self.assertFalse(self.guard.snapshot()["allowed"]["api_anything_check"])
         self.assertFalse(self.guard.snapshot()["allowed"]["api_anything_read"])
         self.assertFalse(self.guard.snapshot()["allowed"]["session_research"])
+        self.assertFalse(self.guard.snapshot()["allowed"]["session_learn"])
+        self.assertIsNone(self.guard.start("session_learn"))
         self.assertIsNone(self.guard.start("session_research"))
         self.assertIsNone(self.guard.start("api_anything_read"))
         self.jobs.start.assert_not_called()
@@ -33,6 +35,7 @@ class GuardianTests(unittest.TestCase):
         self.assertFalse(restored.snapshot()["allowed"]["python_check"])
         self.assertFalse(restored.snapshot()["allowed"]["api_anything_read"])
         self.assertFalse(restored.snapshot()["allowed"]["session_research"])
+        self.assertFalse(restored.snapshot()["allowed"]["session_learn"])
     def test_approved(self):
         self.assertEqual(self.guard.start("python_check")["id"],"test-job")
         self.assertEqual(self.guard.snapshot()["audit"][0]["event"],"DISPATCHED")
