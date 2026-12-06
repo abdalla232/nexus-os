@@ -7,10 +7,11 @@ import json
 import time
 from nexus_gmgn import WEIGHT, FRAMES, valid_mint
 from nexus_market.providers import inspect_pool, quote_reserves
+from nexus_api import run as api_run
 
 MAX_CALLS = 8
 MAX_RESULT = 64000
-MARKET_FRAMES = (1, 5, 15, 30, 60, 300)
+MARKET_FRAMES = (1, 5, 15, 30)
 
 def spec(name, description, properties, required):
     return {"name": name, "description": description,
@@ -29,6 +30,7 @@ TOOLS = [
     spec("nexus_solana_pool", "Verify a PumpSwap pool against the token mint using public Solana RPC and read both native vault balances. Reserve ratio is not a trade price. Obtain the pool address from actual GMGN evidence first.",
          {"mint": ADDRESS, "pool": ADDRESS}, ["mint", "pool"]),
 ]
+TOOLS.append(spec("nexus_api_catalog", "Check the installed pinned API Anything MCP and list a bounded sample of its available sites. Does not call arbitrary sites or operations.", {}, []))
 NAMES = frozenset(t["name"] for t in TOOLS)
 
 def response(success, payload):
@@ -57,7 +59,7 @@ class MarketTools:
             return response(False, {"error": "CANCELLED_OR_TIMEOUT"})
         if not self.allowed():
             return response(False, {"error": "GUARDIAN_PAUSED"})
-        if name not in NAMES or not isinstance(args, dict):
+        if not isinstance(name, str) or name not in NAMES or not isinstance(args, dict):
             return response(False, {"error": "TOOL_NOT_ALLOWED"})
         try:
             if name == "nexus_gmgn_read":
@@ -96,6 +98,11 @@ class MarketTools:
                             "snapshot_ms": int(time.time()*1000), "active": snapshot.get("active"),
                             "stream_state": snapshot.get("stream_state"), "monitor": monitor,
                             "quote_monitor": quote, "price_currency": snapshot.get("price_currency")}
+            elif name == "nexus_api_catalog":
+                if args:
+                    raise ValueError()
+                data = api_run("api_anything_check")
+                code = 200
             else:
                 if set(args) != {"mint", "pool"} or not valid_mint(args["mint"]) or not valid_mint(args["pool"]):
                     raise ValueError()
