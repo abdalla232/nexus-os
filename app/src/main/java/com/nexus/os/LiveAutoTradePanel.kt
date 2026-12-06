@@ -884,7 +884,7 @@ private fun autoShortMint(mint: String) = when {
     }
 }
 
-@Composable internal fun AutoCandleChart(chart: JSONObject, arabic: Boolean, vwap: Double?, idea:JSONObject?=null) {
+@Composable internal fun AutoCandleChart(chart: JSONObject, arabic: Boolean, vwap: Double?, idea:JSONObject?=null, providerSeries:Boolean=false) {
     val start = chart.optLong("window_start_ms")
     val end = chart.optLong("window_end_ms")
     val step = chart.optLong("step_ms", 5000).coerceAtLeast(1)
@@ -1007,7 +1007,8 @@ private fun autoShortMint(mint: String) = when {
     Text((if (arabic) "شموع مغلقة " else "Closed candles ") + closed.size + "/" + (total-1) +
         (if (arabic) " · فجوات " else " · gaps ") + chart.optInt("missing_count", total-1-closed.size),
         style = MaterialTheme.typography.labelSmall)
-    Text(if (arabic) "SOL · حجم بالرمز · الشمعة الحالية مؤقتة · الخط المتقطع VWAP إن توفر"
+    Text(if(providerSeries) { if(arabic) "سلسلة GMGN · شموع مغلقة · وحدة السعر حسب المصدر" else "GMGN series · closed candles · provider price unit" }
+        else if (arabic) "SOL · حجم بالرمز · الشمعة الحالية مؤقتة · الخط المتقطع VWAP إن توفر"
         else "SOL · token volume · forming candle provisional · dashed VWAP when in range",
         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
