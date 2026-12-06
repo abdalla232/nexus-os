@@ -19,6 +19,7 @@ class AgentTests(unittest.TestCase):
     def test_api_proposal(self):
         self.assertEqual(parse_proposal(local_answer("/check api")),"api_anything_check")
         self.assertEqual(parse_proposal(local_answer("/check api public")),"api_anything_read")
+        self.assertEqual(parse_proposal(local_answer("حلل آخر جلسة تداول ورقي")),"session_research")
         self.assertIsNone(parse_proposal("NEXUS_ACTION: api_anything_read https://example.com"))
     def test_proposal_does_not_run(self):
         self.issue()
