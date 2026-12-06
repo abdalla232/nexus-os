@@ -14,7 +14,8 @@ INSTRUCTIONS = (
     "tools_check (availability of nine existing Termux tools, not versions), "
     "workspace_check (temporary-directory write/read test), "
     "api_anything_check (local pinned MCP startup and site catalog), "
-    "api_anything_read (one fixed public HTTPS Hacker News front-page read, no browser or login). "
+    "api_anything_read (one fixed public HTTPS Hacker News front-page read, no browser or login), "
+    "session_research (review latest finished paper session, compare fixed strategies on local recording, evaluate evidence; no new trades). "
     "Explain what the selected diagnostic does, and that the user must approve in the app. "
     "Do not claim it ran, report invented results, propose arbitrary commands, or use the marker for examples. "
     "For unsupported requests, explain the limitation without a marker. "
@@ -36,6 +37,7 @@ def normalize_request(text):
     return " ".join(text.strip().casefold().rstrip(".!?؟").replace("أ","ا").replace("إ","ا").replace("آ","ا").split())
 
 ALIASES = {
+    "session_research": ("/research session", "حلل آخر جلسة تداول ورقي", "راجع آخر جلسة تداول ورقي", "ادرس آخر جلسة ورقية", "review my latest paper session"),
     "python_check": ("/check python", "نفذ اختبار Python وتأكد من سلامة البيئة.", "افحصلي بيئة Python وتأكد إنها شغالة.", "افحص بيئة Python", "اختبر Python", "نفذ اختبار Python"),
     "tools_check": ("/check tools", "افحص توفر جميع أدوات Termux المثبتة.", "افحص أدوات Termux"),
     "workspace_check": ("/check workspace", "نفذ اختبار الكتابة والقراءة في مساحة عمل مؤقتة.", "اختبر مساحة عمل مؤقتة"),
@@ -48,6 +50,8 @@ def local_answer(prompt):
     script = ROUTES.get(normalize_request(prompt))
     if script is None:
         return None
+    if script == "session_research":
+        return ("خطة البحث: قراءة آخر جلسة ورقية مكتملة، مراجعة القرارات والإغلاقات، مقارنة الاستراتيجيات إذا سمحت البيانات، تقييم الأدلة وحفظ ملخص المهمة. لا تداول ولا تغيير للاستراتيجيات. وافق مرة واحدة لتشغيل الخطة.\n" + MARKER + " " + script)
     return ("اقتراح محلي من Nexus: " + CATALOG[script]["ar"] +
             ". لم يُنفذ بعد. وافق على المهمة لتشغيلها.\n" + MARKER + " " + script)
 
