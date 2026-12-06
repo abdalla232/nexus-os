@@ -153,7 +153,7 @@ internal fun AgentActionPanel(state:NexusChatState,arabic:Boolean,scope:Coroutin
                 detail?.let { row ->
                     val payload=remember(row.optString("log")){runCatching{JSONObject(row.optString("log"))}.getOrNull()}
                     val result=payload?.optJSONObject("result")
-                    if(payload?.optString("provider")=="api-anything" && result!=null){
+                    if(payload!=null && payload.optString("provider")=="api-anything" && result!=null){
                         HorizontalDivider()
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
                             ProJobMetric("API Anything",payload.optString("version","—"),Modifier.weight(1f))
