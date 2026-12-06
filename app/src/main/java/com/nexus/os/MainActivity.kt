@@ -262,7 +262,11 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                         "gmgn" -> GmgnPanel(bridge,arabic,{brief->
                             if(!bridge.busy&&!bridge.agentBusy&&bridge.prompt.isBlank()){bridge.prompt=brief;screen="ai";true}else false
                         },{mint->dexMint=mint;screen="trading"},{mint->paperMint=mint;screen="paper"},{mint->autoMint=mint;screen="auto"})
-                        "auto" -> AutoTradePanel(bridge,arabic,autoMint){screen="gmgn"}
+                        "auto" -> AutoTradeWorkspace(bridge,arabic,autoMint,{screen="gmgn"}){brief->
+                            if(!bridge.busy&&!bridge.agentBusy&&bridge.prompt.isBlank()){
+                                bridge.prompt=brief.take(4000);screen="ai";true
+                            }else false
+                        }
                         "paper" -> PaperPanel(bridge,arabic,paperMint){screen="gmgn"}
                         "trading" -> NexusMemeDesk(arabic,dexMint){brief->
                             if(!bridge.busy&&!bridge.agentBusy&&bridge.prompt.isBlank()){

@@ -61,9 +61,15 @@ internal fun gmgnMessage(e:Exception,arabic:Boolean):String{
     return message+if(e.retry>0)tr(" انتظر "+e.retry+" ثانية"+if(e.restriction=="route")" لهذا الطلب فقط." else "."," Wait "+e.retry+" s"+if(e.restriction=="route")" for this request only." else ".") else ""
 }
 
-internal suspend fun gmgnRequest(token:String,path:String,data:JSONObject):JSONObject=withContext(Dispatchers.IO){
+internal suspend fun gmgnRequest(token:String,path:String,data:JSONObject):JSONObject {
     check(path in listOf("status","read"))
-    val c=URL("http://127.0.0.1:18765/gmgn/"+path).openConnection(Proxy.NO_PROXY) as HttpURLConnection
+    return marketBridgeRequest(token,"gmgn/"+path,data)
+}
+
+internal suspend fun marketBridgeRequest(token:String,path:String,data:JSONObject):JSONObject=withContext(Dispatchers.IO){
+    check(path in listOf("gmgn/status","gmgn/read","market/status","market/start","market/stop",
+        "market/pause","market/resume","market/close","market/fund","market/lab","market/audit"))
+    val c=URL("http://127.0.0.1:18765/"+path).openConnection(Proxy.NO_PROXY) as HttpURLConnection
     try{
         c.instanceFollowRedirects=false;c.useCaches=false;c.connectTimeout=3000;c.readTimeout=35000
         c.requestMethod="POST";c.doOutput=true;c.setRequestProperty("Authorization","Bearer "+token)
@@ -467,20 +473,28 @@ private fun ageLabel(stamp:Long,now:Long):String{
     val source=if(r.optBoolean("cached")){if(arabic)"مخزّن مؤقتاً" else "Cached"}else{if(arabic)"وقت الجلب" else "Retrieved"}
     Text("GMGN · "+time+" · "+source+latency,style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
 }
-@Composable internal fun MarketChart(r:JSONObject,arabic:Boolean,estimate:SampleCandle?=null,entry:Double?=null){
+@Composable internal fun MarketChart(r:JSONObject,arabic:Boolean,estimate:SampleCandle?=null,entry:Double?=null,shrine:Boolean=false){
     val a=r.optJSONArray("candles")?:return
     val rows=List(a.length().coerceAtMost(200)){a.getJSONObject(it)}
     val count=r.optInt("expected_count",60).coerceIn(1,200)
     Text(r.optString("frame","1m")+" · "+rows.size+"/"+count+" · "+(if(arabic)"مفقودة " else "Missing ")+r.optInt("missing_count",count-rows.size),style=MaterialTheme.typography.labelMedium)
-    if(rows.isEmpty()){Text(if(arabic)"لا توجد شموع مغلقة في الفترة المطلوبة" else "No closed candles in this window");return}
     val end=r.optLong("window_end_ms")
     val live=estimate?.takeIf{it.bucket==end}
+    if(rows.isEmpty() && (!shrine || live==null)){
+        Text(if(arabic)"لا توجد شموع مغلقة في الفترة المطلوبة" else "No closed candles in this window")
+        return
+    }
     val entryLine=entry?.takeIf{it.isFinite()&&it>0}
-    val low=minOf(rows.minOf{it.getDouble("low")},live?.low?:Double.POSITIVE_INFINITY,entryLine?:Double.POSITIVE_INFINITY)
-    val high=maxOf(rows.maxOf{it.getDouble("high")},live?.high?:0.0,entryLine?:0.0)
+    val low=minOf((rows.minOfOrNull{it.getDouble("low")} ?: Double.POSITIVE_INFINITY),live?.low?:Double.POSITIVE_INFINITY,entryLine?:Double.POSITIVE_INFINITY)
+    val high=maxOf((rows.maxOfOrNull{it.getDouble("high")} ?: 0.0),live?.high?:0.0,entryLine?:0.0)
     val grid=MaterialTheme.colorScheme.outlineVariant
-    val origin=r.optLong("window_start_ms",rows.first().getLong("time"));val interval=r.optLong("step_ms",60000).coerceAtLeast(1L)
-    val last=rows.last()
+    val origin=r.optLong("window_start_ms",rows.firstOrNull()?.getLong("time") ?: end);val interval=r.optLong("step_ms",60000).coerceAtLeast(1L)
+    val last=rows.lastOrNull() ?: JSONObject().apply {
+        put("open", live!!.open)
+        put("high", live.high)
+        put("low", live.low)
+        put("close", live.close)
+    }
     Row(Modifier.fillMaxWidth()){MarketStat("O",marketNumber(last.metric("open")),Modifier.weight(1f));MarketStat("H",marketNumber(last.metric("high")),Modifier.weight(1f));MarketStat("L",marketNumber(last.metric("low")),Modifier.weight(1f));MarketStat("C",marketNumber(last.metric("close")),Modifier.weight(1f))}
     val chartBg=MaterialTheme.colorScheme.surfaceVariant
     val axisColor=MaterialTheme.colorScheme.onSurfaceVariant
@@ -489,7 +503,7 @@ private fun ageLabel(stamp:Long,now:Long):String{
         val span=(high-low).takeIf{it>0}?:high.coerceAtLeast(1e-18)
         val step=size.width/(count+if(live!=null)1 else 0)
         val h=size.height*.78f
-        val maxV=rows.maxOf{it.metric("volume_tokens")?:0.0}.coerceAtLeast(1e-18)
+        val maxV=(rows.maxOfOrNull{it.metric("volume_tokens")?:0.0} ?: 0.0).coerceAtLeast(1e-18)
         fun y(price:Double)=if(high==low)h/2 else (8f+(high-price)/span*(h-16f)).toFloat().coerceIn(0f,h)
         for(i in 1..4)drawLine(grid.copy(alpha=.30f),Offset(0f,h*i/4),Offset(size.width,h*i/4))
         rows.forEach{v->
@@ -513,5 +527,10 @@ private fun ageLabel(stamp:Long,now:Long):String{
         }
     }
     if(entryLine!=null)Text((if(arabic)"خط الدخول الورقي: " else "Paper entry: ")+marketNumber(entryLine),color=Color(0xff607db5),style=MaterialTheme.typography.labelSmall)
-    Text(if(arabic)"الشموع الرسمية مغلقة؛ الفجوات فارغة. الحجم بوحدات العملة وليس USD." else "Official closed candles; gaps stay blank. Volume in token units, not USD.",style=MaterialTheme.typography.labelSmall)
+    val caption = if (shrine) {
+        if (arabic) "صفقات Shrine المرصودة · السعر بـ SOL والحجم بوحدات الرمز"
+        else "Observed Shrine trades · price in SOL, volume in token units"
+    } else if (arabic) "الشموع الرسمية مغلقة؛ الفجوات فارغة. الحجم بوحدات العملة وليس USD."
+    else "Official closed candles; gaps stay blank. Volume in token units, not USD."
+    Text(caption,style=MaterialTheme.typography.labelSmall)
 }
