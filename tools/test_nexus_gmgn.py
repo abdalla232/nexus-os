@@ -1,7 +1,7 @@
 import unittest,threading,json
 from urllib.parse import urlsplit,parse_qs
 from unittest.mock import Mock
-from nexus_gmgn import valid_mint,command,project,Engine,ReadFailure,classify_failure,token_logo,lifecycle,DirectInfo
+from nexus_gmgn import valid_mint,command,project,Engine,ReadFailure,classify_failure,token_logo,lifecycle,DirectInfo,direct_params
 MINT="So11111111111111111111111111111111111111112"
 
 class GmgnTests(unittest.TestCase):
@@ -221,3 +221,54 @@ class DirectTests(unittest.TestCase):
         runner.assert_not_called()
         engine.next=0
         self.assertEqual(engine.query(req,fresh=True)[1]["error"],"GMGN_RATE_LIMIT")
+
+class IntelligenceTests(unittest.TestCase):
+    def test_fixed_direct_routes(self):
+        for a,path in [("smart_holders","/v1/market/token_top_holders"),("dev_history","/v1/user/created_tokens"),("wallet_activity","/v1/user/wallet_activity"),("smartmoney","/v1/user/smartmoney")]:
+            route,params=direct_params(a,"" if a=="smartmoney" else MINT,1785974400)
+            self.assertEqual(route,path)
+            self.assertEqual(params["chain"],"sol")
+        self.assertEqual(direct_params("smart_holders",MINT,1785974400)[1]["tag"],"smart_degen")
+        self.assertEqual(direct_params("dev_holders",MINT,1785974400)[1]["tag"],"dev")
+        self.assertEqual(direct_params("candles",MINT,1785974400,"30s")[1]["resolution"],"30s")
+        with self.assertRaises(ValueError):direct_params("swap",MINT,1785974400)
+    def test_feed_filters_and_dedup(self):
+        now=1785974400
+        row={"maker":MINT,"base_address":MINT,"base_token":{"launchpad":"pump"},"side":"buy","timestamp":now-1,"transaction_hash":"1"*88,"amount_usd":"10"}
+        result=project("smartmoney",{"list":[row,row,{**row,"base_token":{}},{**row,"timestamp":now+1},{**row,"side":"transfer"}]},now=now)
+        self.assertEqual(len(result["rows"]),1)
+        self.assertEqual(result["rows"][0]["amount_usd"],10)
+        self.assertEqual(result["omitted_rows"],4)
+    def test_wallet_stats_identity_and_unknowns(self):
+        r=project("wallet_stats",{"wallet_address":MINT,"realized_profit":"-2","winrate":"2"},MINT)
+        self.assertEqual(r["metrics"]["realized_profit"],-2)
+        self.assertIsNone(r["metrics"]["winrate"])
+        with self.assertRaises(ValueError):project("wallet_stats",{"wallet_address":"other","winrate":.5},MINT)
+    def test_dev_history_not_sample_total(self):
+        r=project("dev_history",{"tokens":[],"inner_count":40,"open_count":10},MINT)
+        self.assertEqual(r["metrics"]["open_count"],10)
+        self.assertEqual(r["platform_scope"],"SOLANA_ALL_UNVERIFIED")
+
+class CombinedHolderTests(unittest.TestCase):
+    def test_fixed_cli_filters(self):
+        from nexus_gmgn import HOLDER_INTEL
+        for route,(tag,order) in HOLDER_INTEL.items():
+            self.assertEqual(command(route,MINT),["token","holders","--chain","sol","--address",MINT,"--tag",tag,"--order-by",order,"--limit","10","--raw"])
+            with self.assertRaises(ValueError):command(route,MINT+";ls")
+    def test_tagged_projection(self):
+        for route in ("smart_holders","dev_holders","smart_traders","smart_sell"):
+            r=project(route,{"list":[{"address":MINT,"sell_volume_cur":"42","secret":"never-forward"},{"address":"bad"}]},address=MINT)
+            self.assertEqual(len(r["rows"]),1)
+            self.assertEqual(r["rows"][0]["sell_volume_cur"],42)
+            self.assertNotIn("secret",str(r))
+            self.assertIn("holder_filter",r)
+            with self.assertRaises(ValueError):project(route,{"unexpected":[]})
+    def test_intelligence_shared_throttle(self):
+        guard=Mock();guard.lock=threading.RLock();guard.paused=False;guard.failed=False;guard.path="ready"
+        runner=Mock(return_value={"list":[]})
+        e=Engine(threading.Lock(),guard,runner,True)
+        req={"action":"smart_buy","address":MINT,"approved":True}
+        self.assertEqual(e.query(req)[0],200)
+        self.assertTrue(e.query(req)[1]["cached"])
+        self.assertEqual(e.query({**req,"action":"smart_sell"})[0],429)
+        self.assertEqual(runner.call_count,1)

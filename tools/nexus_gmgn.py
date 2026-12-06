@@ -7,6 +7,27 @@ from pathlib import Path
 
 ALPHABET="123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 WEIGHT={"trending":1,"trending24":1,"new":3,"near":3,"completed":3,"info":1,"security":1,"pool":1,"candles":2,"holders":5,"traders":5}
+INTEL_WEIGHTS={"smart_holders":5,"dev_holders":5,"smart_traders":5,"wallet_activity":3,"wallet_stats":3,"dev_history":2,"smartmoney":1,"kol":1}
+WEIGHT.update(INTEL_WEIGHTS)
+# Additional explicit holder filters from PR #6; use CLI for unverified direct ordering.
+HOLDER_INTEL={
+    "smart_buy":("smart_degen","buy_volume_cur"),
+    "smart_sell":("smart_degen","sell_volume_cur"),
+    "kol_holders":("renowned","amount_percentage"),
+    "bundler_holders":("bundler","amount_percentage"),
+    "insider_holders":("rat_trader","amount_percentage"),
+    "sniper_holders":("sniper","amount_percentage"),
+    "fresh_holders":("fresh_wallet","amount_percentage"),
+}
+WEIGHT.update({route:5 for route in HOLDER_INTEL})
+FEEDS={"smartmoney","kol"}
+WALLET_ROUTES={"wallet_activity","wallet_stats","dev_history"}
+TAGGED={"smart_holders":("holders","smart_degen"),"dev_holders":("holders","dev"),"smart_traders":("traders","smart_degen")}
+DIRECT_ROUTES={"info":"/v1/token/info","security":"/v1/token/security","pool":"/v1/token/pool_info",
+    "candles":"/v1/market/token_kline","holders":"/v1/market/token_top_holders","traders":"/v1/market/token_top_traders",
+    "smart_holders":"/v1/market/token_top_holders","dev_holders":"/v1/market/token_top_holders","smart_traders":"/v1/market/token_top_traders",
+    "wallet_activity":"/v1/user/wallet_activity","wallet_stats":"/v1/user/wallet_stats","dev_history":"/v1/user/created_tokens",
+    "smartmoney":"/v1/user/smartmoney","kol":"/v1/user/kol"}
 PLATFORMS={"Pump.fun","pool_pump_amm"}
 FRAMES={"30s":30,"1m":60,"5m":300,"15m":900,"1h":3600,"4h":14400,"1d":86400}
 CANDLE_COUNT=60
@@ -23,7 +44,22 @@ def command(action,address="",now=None,frame="1m"):
         if action in ("trending","trending24"):return ["market","trending","--chain","sol","--interval","24h" if action=="trending24" else "5m","--platform","Pump.fun","--platform","pool_pump_amm","--order-by","volume","--limit","15","--raw"]
         kind={"new":"new_creation","near":"near_completion","completed":"completed"}[action]
         return ["market","trenches","--chain","sol","--type",kind,"--launchpad-platform","Pump.fun","--limit","15","--raw"]
+    if action in FEEDS:
+        if address!="":raise ValueError("Unexpected address")
+        return ["track",action,"--chain","sol","--limit","15","--raw"]
     if not valid_mint(address):raise ValueError("Invalid address")
+    if action in WALLET_ROUTES:
+        sub={"wallet_activity":"activity","wallet_stats":"stats","dev_history":"created-tokens"}[action]
+        args=["portfolio",sub,"--chain","sol","--wallet",address]
+        if action=="wallet_stats":args+=["--period","7d"]
+        if action=="wallet_activity":args+=["--limit","15"]
+        return args+["--raw"]
+    if action in HOLDER_INTEL:
+        tag,order=HOLDER_INTEL[action]
+        return ["token","holders","--chain","sol","--address",address,"--tag",tag,"--order-by",order,"--limit","10","--raw"]
+    if action in TAGGED:
+        sub,tag=TAGGED[action]
+        return ["token",sub,"--chain","sol","--address",address,"--limit","10","--tag",tag,"--raw"]
     if action=="candles":
         if not isinstance(frame,str) or frame not in FRAMES:raise ValueError("Unsupported timeframe")
         step=FRAMES[frame]
@@ -111,8 +147,84 @@ def unwrap(raw):
         return raw.get("data")
     return raw
 
+def direct_params(action,address,now,frame="1m"):
+    command(action,address,now=now,frame=frame)
+    if action not in DIRECT_ROUTES:raise ValueError("Unsupported direct route")
+    params={"chain":"sol"}
+    if action in FEEDS:params["limit"]=15
+    elif action in WALLET_ROUTES:
+        params["wallet_address"]=address
+        if action=="wallet_stats":params["period"]="7d"
+        if action=="wallet_activity":params["limit"]=15
+    else:
+        params["address"]=address
+        if action in ("holders","traders") or action in TAGGED:params["limit"]=10
+        if action in TAGGED:params["tag"]=TAGGED[action][1]
+        if action=="candles":
+            step=FRAMES[frame];end=int(now)//step*step
+            params.update(resolution=frame,**{"from":end-CANDLE_COUNT*step,"to":end})
+    return DIRECT_ROUTES[action],params
+
+
+def intel_project(action,data,address,now):
+    if action=="wallet_stats":
+        if isinstance(data,list):
+            if len(data)!=1 or not isinstance(data[0],dict):raise ValueError("Wallet stats shape")
+            data=data[0]
+        if not isinstance(data,dict):raise ValueError("Wallet stats shape")
+        if "wallet_address" in data and data["wallet_address"]!=address:raise ValueError("Wallet mismatch")
+        if not any(k in data for k in ("realized_profit","winrate","buy_count","sell_count")):raise ValueError("Wallet stats fields")
+        out=fields(data,("realized_profit","unrealized_profit","winrate","total_cost","buy_count","sell_count","pnl"))
+        if out["winrate"] is not None and not 0<=out["winrate"]<=1:out["winrate"]=None
+        common=data.get("common")
+        out["created_token_count"]=number(common.get("created_token_count"),True) if isinstance(common,dict) else None
+        return {"metrics":out,"period":"7d","identity_verified":data.get("wallet_address")==address}
+    if not isinstance(data,dict):raise ValueError("Unsupported intelligence schema")
+    if action=="dev_history":
+        rows=data.get("tokens")
+        if not isinstance(rows,list):raise ValueError("Developer history shape")
+        out=[]
+        for r in rows[:15]:
+            if not isinstance(r,dict) or not valid_mint(r.get("token_address")):continue
+            if r.get("chain","sol")!="sol" or ("creator" in r and r["creator"]!=address):continue
+            out.append({"address":r["token_address"],"symbol":label(r.get("token_symbol")),
+                        "pool_liquidity":number(r.get("pool_liquidity"),True),
+                        "is_open":r.get("is_open") if type(r.get("is_open")) is bool else None})
+        summary={k:number(data.get(k),True) for k in ("inner_count","open_count","open_ratio")}
+        if summary["open_ratio"] is not None and summary["open_ratio"]>1:summary["open_ratio"]=None
+        return {"rows":out,"metrics":summary,"sample_limited":True,"platform_scope":"SOLANA_ALL_UNVERIFIED"}
+    rows=data.get("activities" if action=="wallet_activity" else "list")
+    if not isinstance(rows,list):raise ValueError("Activity shape")
+    out=[];seen=set()
+    for r in rows[:100]:
+        if not isinstance(r,dict):continue
+        wallet=address if action=="wallet_activity" else r.get("maker")
+        if action=="wallet_activity" and "wallet_address" in r and r["wallet_address"]!=address:continue
+        tok=r.get("token" if action=="wallet_activity" else "base_token")
+        tok=tok if isinstance(tok,dict) else {}
+        mint=tok.get("address") if action=="wallet_activity" else r.get("base_address")
+        side=r.get("event_type",r.get("type")) if action=="wallet_activity" else r.get("side")
+        ts=number(r.get("timestamp"),True)
+        if not valid_mint(wallet) or not valid_mint(mint) or side not in ("buy","sell") or ts is None or ts!=int(ts) or not 1_000_000_000<=ts<=now:continue
+        if r.get("chain","sol")!="sol":continue
+        if r.get("launchpad_platform") not in PLATFORMS and tok.get("launchpad")!="pump":continue
+        tx=r.get("tx_hash" if action=="wallet_activity" else "transaction_hash")
+        if not isinstance(tx,str) or not 64<=len(tx)<=88 or any(c not in ALPHABET for c in tx):continue
+        key=(tx,mint,wallet,side)
+        if key in seen:continue
+        seen.add(key)
+        out.append({"address":mint,"wallet":wallet,"symbol":label(tok.get("symbol")),"side":side,"timestamp":int(ts),
+                    "amount_usd":number(r.get("cost_usd" if action=="wallet_activity" else "amount_usd"),True),
+                    "price_usd":number(r.get("price_usd"),True),"tx_hash":tx})
+        if len(out)>=15:break
+    return {"rows":out,"sample_limited":True,"platform_scope":"EXPLICIT_PUMP_ONLY",
+            "omitted_rows":len(rows)-len(out)}
+
+
 def project(action,raw,address="",now=None,frame="1m"):
     data=unwrap(raw);now=int(time.time() if now is None else now)
+    if action in WALLET_ROUTES or action in FEEDS:return intel_project(action,data,address,now)
+    if action in TAGGED:action=TAGGED[action][0]
     if action in ("trending","trending24","new","near","completed"):
         if action in ("trending","trending24"):rows=data.get("rank") if isinstance(data,dict) else data
         else:
@@ -165,7 +277,7 @@ def project(action,raw,address="",now=None,frame="1m"):
                 "expected_count":CANDLE_COUNT,"missing_count":CANDLE_COUNT-len(candles),"gaps":gaps,
                 "coverage_complete":len(candles)==CANDLE_COUNT and gaps==0 and candles[-1]["time"]==end-step,
                 "volume_unit":"base_token (provider documented; live schema not verified)"}
-    if action in ("holders","traders"):
+    if action in ("holders","traders") or action in TAGGED or action in HOLDER_INTEL:
         rows=data.get("list") if isinstance(data,dict) else data
         if not isinstance(rows,list):raise ValueError("Unsupported wallet list schema")
         out=[]
@@ -174,7 +286,14 @@ def project(action,raw,address="",now=None,frame="1m"):
             wallet=r.get("address")
             if not valid_mint(wallet):continue
             out.append({"address":wallet,**fields(r,("amount_percentage","profit","unrealized_profit","buy_volume_cur","sell_volume_cur"))})
-        return {"rows":out}
+        result={"rows":out}
+        if action in HOLDER_INTEL:
+            tag,order=HOLDER_INTEL[action]
+            result.update(holder_filter=tag,holder_order=order)
+        elif action in TAGGED:
+            result["holder_filter"]=TAGGED[action][1]
+        if "holder_filter" in result:result["schema_note"]="Provider-tagged ranked snapshot; not a timed trade signal or proof of wallet identity."
+        return result
     if not isinstance(data,dict):raise ValueError("Unsupported token schema")
     if "address" in data and data["address"]!=address:raise ValueError("Address mismatch")
     if action=="security":
@@ -269,11 +388,14 @@ class DirectInfo:
             self.conn=None
 
     def __call__(self,address):
-        if not valid_mint(address):raise ValueError("Invalid address")
+        return self.read("info",address,int(time.time()))
+
+    def read(self,action,address,now,frame="1m"):
+        route,params=direct_params(action,address,now,frame)
         try:
             key=self.key_loader()
             if self.conn is None:self.conn=self.factory()
-            path="/v1/token/info?"+urlencode({"chain":"sol","address":address,"timestamp":int(time.time()),"client_id":str(uuid.uuid4())})
+            path=route+"?"+urlencode({**params,"timestamp":int(time.time()),"client_id":str(uuid.uuid4())})
             self.conn.request("GET",path,headers={"X-APIKEY":key,"Accept":"application/json","User-Agent":"NexusOS/0.20","Cache-Control":"no-cache"})
             response=self.conn.getresponse()
             status=response.status
@@ -298,7 +420,7 @@ class DirectInfo:
                     raise ReadFailure("GMGN_RATE_LIMIT",wait,"account",429)
                 if re.fullmatch(r"[0-9]{10}",reset):evidence+=" X-RateLimit-Reset: "+reset
                 raise classify_failure(evidence)
-            if not isinstance(data.get("data"),dict):raise ReadFailure("GMGN_SCHEMA",0,"route",502)
+            if not isinstance(data.get("data"),(dict,list)):raise ReadFailure("GMGN_SCHEMA",0,"route",502)
             return data
         except ReadFailure:
             self.close()
@@ -323,6 +445,7 @@ class Engine:
                 "last_ms":self.last_ms,"cooldown_s":max(0,int(self.cooldown-time.monotonic()+.999)),
                 "account_quota_verified":False,"price_cache_seconds":2,"last_error":self.last_error,
                 "info_transport":"DIRECT_HTTPS" if self.direct is not None else "CLI",
+                "direct_routes":sorted(DIRECT_ROUTES) if self.direct is not None else [],
                 "route_cooldowns":[{"action":k[0],"frame":k[2] if k[0]=="candles" else None,
                     "retry_seconds":max(0,math.ceil(v[0]-time.monotonic())),"error":v[1]}
                     for k,v in list(self.route_cooldowns.items()) if v[0]>time.monotonic()]}
@@ -357,8 +480,8 @@ class Engine:
                 try:
                     request_time=int(time.time())
                     args=command(action,address,now=request_time,frame=frame)
-                    direct=action=="info" and self.direct is not None
-                    raw=self.direct(address) if direct else self.runner(args)
+                    direct=action in DIRECT_ROUTES and self.direct is not None
+                    raw=(self.direct(address) if action=="info" else self.direct.read(action,address,request_time,frame)) if direct else self.runner(args)
                     try:result=project(action,raw,address,now=request_time,frame=frame)
                     except (ValueError,TypeError,KeyError,OverflowError):
                         raise ReadFailure("GMGN_SCHEMA",0,"route",502) from None
