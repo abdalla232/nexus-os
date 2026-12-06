@@ -202,7 +202,12 @@ class Engine(base.WarmCodex):
                     label += ":" + action
                 emit({"type": "stage", "stage": "tool_running", "tool": label})
                 result = market_tools.dispatch(name, args, deadline)
-                emit({"type": "stage", "stage": "tool_done", "tool": label, "success": result["success"]})
+                trace = {"type": "stage", "stage": "tool_done", "tool": label, "success": result["success"]}
+                if not result["success"]:
+                    failure = json.loads(result["contentItems"][0]["text"]).get("error")
+                    if isinstance(failure, str) and len(failure) <= 64 and failure.isascii() and failure.replace("_", "").isalnum():
+                        trace["error"] = failure
+                emit(trace)
                 print("CHAT_TOOL %s success=%s" % (label, result["success"]), flush=True)
                 self.send({"id": m["id"], "result": result})
                 continue
