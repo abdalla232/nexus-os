@@ -469,6 +469,7 @@ class MarketEngine:
             known={"GMGN_DISCOVERY","GMGN_IDENTITY","POOL_IDENTITY","POOL_OWNER","POOL_LAYOUT","POOL_MINT","POOL_VAULTS","POOL_DUPLICATE","RECOVERED_POOL_MISMATCH","PROVIDER_HTTP","PROVIDER_TIMEOUT","RPC_SCHEMA","RPC_SLOT","SHRINE_DEPENDENCY","STREAM_ENDED","STREAM_FRAME","STREAM_BACKPRESSURE","MEMORY_PRESSURE","OBSERVATION_LIMIT","QUOTE_RESERVES_UNAVAILABLE"}
             if self.failure is None:
                 self.failure={"stage":self.status,"code":str(exc) if isinstance(exc,ValueError) and str(exc) in known else type(exc).__name__}
+            print("MARKET_FAILURE stage=%s code=%s" % (self.failure["stage"],self.failure["code"]),flush=True)
         finally:
             self.social.stop()
             with self.lock:

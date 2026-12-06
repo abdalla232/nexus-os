@@ -19,6 +19,8 @@ import androidx.compose.material.icons.outlined.SmartToy
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.activity.compose.BackHandler
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.geometry.Offset
@@ -128,7 +130,8 @@ private fun marketLabel(value: String, arabic: Boolean): String {
     openMarket: () -> Unit,
     openResearch: (String) -> Boolean
 ) {
-    var legacy by remember { mutableStateOf(false) }
+    var legacy by rememberSaveable { mutableStateOf(false) }
+    BackHandler(legacy){legacy=false}
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         FilterChip(!legacy, { legacy = false }, { Text(if (arabic) "التداول الورقي" else "Paper engine") },
             modifier = Modifier.weight(1f).heightIn(min = 48.dp))
@@ -154,11 +157,11 @@ private fun marketLabel(value: String, arabic: Boolean): String {
     var foreground by remember(lifecycle) {
         mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
     }
-    var first by remember(initialMint) { mutableStateOf(initialMint) }
-    var second by remember { mutableStateOf("") }
-    var strategy by remember { mutableStateOf(strategies.first()) }
-    var frame by remember { mutableIntStateOf(5) }
-    var chartMint by remember { mutableStateOf("") }
+    var first by rememberSaveable(initialMint) { mutableStateOf(initialMint) }
+    var second by rememberSaveable { mutableStateOf("") }
+    var strategy by rememberSaveable { mutableStateOf(strategies.first()) }
+    var frame by rememberSaveable { mutableIntStateOf(5) }
+    var chartMint by rememberSaveable { mutableStateOf("") }
     var response by remember(state.token) { mutableStateOf<JSONObject?>(null) }
     var lastReadAt by remember(state.token) { mutableStateOf<Long?>(null) }
     var error by remember { mutableStateOf("") }
@@ -167,9 +170,12 @@ private fun marketLabel(value: String, arabic: Boolean): String {
     var confirmStart by remember { mutableStateOf(false) }
     var missionDialog by remember { mutableStateOf(false) }
     var missionConfirm by remember { mutableStateOf(false) }
-    var missionMint by remember(initialMint) { mutableStateOf(initialMint) }
-    var missionGoal by remember { mutableStateOf("observe") }
-    var page by remember { mutableStateOf(AutoPage.TERMINAL) }
+    var missionMint by rememberSaveable(initialMint) { mutableStateOf(initialMint) }
+    var missionGoal by rememberSaveable { mutableStateOf("observe") }
+    var pages by rememberSaveable { mutableStateOf(arrayListOf(AutoPage.TERMINAL.name)) }
+    val page=AutoPage.valueOf(pages.last())
+    fun openPage(target:AutoPage){pages=NexusNavigation.push(pages,target.name,AutoPage.TERMINAL.name)}
+    BackHandler(pages.size>1){pages=NexusNavigation.back(pages,AutoPage.TERMINAL.name)}
     var setup by remember { mutableStateOf(false) }
     var funding by remember { mutableStateOf(false) }
     var reviewResponse by remember(state.token) { mutableStateOf<JSONObject?>(null) }
@@ -262,6 +268,10 @@ private fun marketLabel(value: String, arabic: Boolean): String {
     val selected = monitors.firstOrNull { it.optString("mint") == chartMint }
         ?: monitors.firstOrNull()
     val selectedMint = selected?.optString("mint").orEmpty()
+    val fallbackMint=selectedMint.ifBlank{first.trim()}
+    var fallback by remember(state.token,fallbackMint){mutableStateOf<JSONObject?>(null)}
+    var fallbackBusy by remember(state.token,fallbackMint){mutableStateOf(false)}
+    var fallbackError by remember(state.token,fallbackMint){mutableStateOf("")}
     val evidence = selected?.optJSONObject("evidence")
     val rpc = selected?.optJSONObject("rpc")
     val gmgn = selected?.optJSONObject("gmgn")
@@ -277,7 +287,7 @@ private fun marketLabel(value: String, arabic: Boolean): String {
     val quoteMonitor=response?.optJSONObject("quote_monitor")
     val failure=response?.optJSONObject("failure")?:mission?.optJSONObject("summary")?.optJSONObject("failure")
     if(quoteMonitor!=null){QuoteObservationCard(quoteMonitor,arabic,active)}
-    if(failure!=null)Text(tr("سبب توقف البيانات: ","Data failure: ")+failure.optString("code"),color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodyMedium)
+    if(failure!=null)Text(tr("سبب توقف البيانات: ","Data failure: ")+listOf(failure.optString("stage"),failure.optString("code")).filter{it.isNotBlank()&&it!="null"}.joinToString(" · "),color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodyMedium)
     AutoCard {
         Text(tr("Nexus Trading Agent · مهمة عملة","Nexus Trading Agent · Token mission"),style=MaterialTheme.typography.titleMedium)
         Text(tr("أرسل عنوان العقد وحدد الهدف. المحرك ينسق فحص GMGN ومراقبة السوق والرصد الاجتماعي المصرح به، ثم يحفظ التقرير.","Provide a mint and goal. The engine coordinates GMGN checks, market observation and authorized social reads, then saves a report."),style=MaterialTheme.typography.bodySmall)
@@ -374,7 +384,7 @@ private fun marketLabel(value: String, arabic: Boolean): String {
                 AutoPage.LAB to tr("المختبر", "Lab"),
                 AutoPage.RISK to tr("المخاطر", "Risk")
             ).forEach { (target, title) ->
-                FilterChip(page == target, { page = target }, { Text(title) },
+                FilterChip(page == target, { openPage(target) }, { Text(title) },
                     modifier = Modifier.heightIn(min = 48.dp))
             }
         }
@@ -389,7 +399,7 @@ private fun marketLabel(value: String, arabic: Boolean): String {
                     Text(wallet?.usd("equity_cents") ?: "—", style = MaterialTheme.typography.headlineMedium.copy(textDirection=TextDirection.Ltr),
                         fontWeight = FontWeight.Bold)
                 }
-                TextButton(onClick = { page = AutoPage.PORTFOLIO }) { Text(tr("التفاصيل", "Details")) }
+                TextButton(onClick = { openPage(AutoPage.PORTFOLIO) }) { Text(tr("التفاصيل", "Details")) }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 AutoMetric(tr("الصافي", "Net P&L"), wallet?.usd("pnl_cents") ?: "—", Modifier.weight(1f), wallet?.value("pnl_cents"))
@@ -446,7 +456,28 @@ private fun marketLabel(value: String, arabic: Boolean): String {
                         Text(tr("اختر رمزاً وابدأ جلسة ورقية، أو استخدم مراقب GMGN للقراءة دون تداول.",
                             "Select a mint and start a paper session, or use the GMGN monitor for read-only quotes."),
                             style = MaterialTheme.typography.bodySmall)
+                        if(failure!=null)Text(listOf(failure.optString("stage"),failure.optString("code")).filter{it.isNotBlank()&&it!="null"}.joinToString(" · "),color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.labelSmall)
+                        OutlinedButton(enabled=state.connected&&!active&&!fallbackBusy&&!busy&&validSolanaMint(fallbackMint),onClick={
+                            fallbackBusy=true;fallbackError=""
+                            val token=state.token
+                            val mint=fallbackMint
+                            scope.launch{
+                                try{
+                                    val result=gmgnRequest(token,"read",JSONObject().put("action","candles").put("address",mint).put("frame","30s").put("approved",true))
+                                    check(result.optString("source")=="GMGN"&&result.optString("address")==mint&&result.optString("action")=="candles"&&result.optString("frame")=="30s")
+                                    fallback=result
+                                }catch(e:CancellationException){throw e}
+                                catch(e:Exception){fallbackError=gmgnMessage(e,arabic)}
+                                finally{fallbackBusy=false}
+                            }
+                        }){Text(if(fallbackBusy)tr("جلب الشموع…","Loading candles…")else tr("جلب شموع GMGN · 30s","Load GMGN candles · 30s"))}
+                        if(fallbackError.isNotBlank())Text(fallbackError,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
                     }
+                }
+                fallback?.let{data->
+                    Text(tr("مصدر احتياطي: GMGN · 30 ثانية · للقراءة فقط","Fallback: GMGN · 30 seconds · read only"),style=MaterialTheme.typography.titleSmall)
+                    Text(tr("ليست شموع Shrine ذات الثانية الواحدة ولا تستخدم للتنفيذ الورقي.","Not Shrine 1-second candles; not used for paper fills."),style=MaterialTheme.typography.bodySmall)
+                    MarketChart(data,arabic)
                 }
             }
             if(idea!=null){
@@ -532,7 +563,7 @@ private fun marketLabel(value: String, arabic: Boolean): String {
             }
             Text(tr("النظام: ", "Regime: ") + label(evidence?.optString("regime", "UNKNOWN") ?: "UNKNOWN"),
                 style = MaterialTheme.typography.bodyMedium)
-            TextButton(onClick = { page = AutoPage.INTELLIGENCE }) { Text(tr("عرض الأدلة والقرارات", "View evidence and decisions")) }
+            TextButton(onClick = { openPage(AutoPage.INTELLIGENCE) }) { Text(tr("عرض الأدلة والقرارات", "View evidence and decisions")) }
         }
 
     }

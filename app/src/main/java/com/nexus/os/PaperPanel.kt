@@ -6,6 +6,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.activity.compose.BackHandler
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -85,11 +87,11 @@ private fun paperTime(ms:Long)=SimpleDateFormat("MM-dd HH:mm:ss",Locale.US).form
     fun tr(a:String,b:String)=if(arabic)a else b
     val scope=rememberCoroutineScope()
     var wallet by remember{mutableStateOf<JSONObject?>(null)}
-    var mint by remember{mutableStateOf(initialMint.takeIf{validSolanaMint(it)}.orEmpty())}
-    var budget by remember{mutableStateOf("")}
+    var mint by rememberSaveable{mutableStateOf(initialMint.takeIf{validSolanaMint(it)}.orEmpty())}
+    var budget by rememberSaveable{mutableStateOf("")}
     // Illustrative costs, editable; not actual GMGN fees.
-    var fee by remember{mutableStateOf("1")}
-    var slip by remember{mutableStateOf("0.5")}
+    var fee by rememberSaveable{mutableStateOf("1")}
+    var slip by rememberSaveable{mutableStateOf("0.5")}
     var busy by remember{mutableStateOf(false)}
     var autoMarks by remember{mutableStateOf(false)}
     var chartRunning by remember{mutableStateOf(false)}
@@ -105,7 +107,11 @@ private fun paperTime(ms:Long)=SimpleDateFormat("MM-dd HH:mm:ss",Locale.US).form
     var notice by remember{mutableStateOf("")}
     var pending by remember{mutableStateOf<JSONObject?>(null)}
     var pendingAction by remember{mutableStateOf("")}
-    var tab by remember{mutableIntStateOf(if(validSolanaMint(initialMint))1 else 0)}
+    val rootTab=if(validSolanaMint(initialMint))"1" else "0"
+    var tabs by rememberSaveable{mutableStateOf(arrayListOf(rootTab))}
+    val tab=tabs.last().toInt()
+    fun openTab(index:Int){tabs=NexusNavigation.push(tabs,index.toString(),rootTab)}
+    BackHandler(tabs.size>1){chartRunning=false;autoMarks=false;tabs=NexusNavigation.back(tabs,rootTab)}
     var now by remember{mutableLongStateOf(System.currentTimeMillis())}
     val enabled=state.connected&&!busy
     val pos=wallet?.optJSONArray("positions")
@@ -122,7 +128,7 @@ private fun paperTime(ms:Long)=SimpleDateFormat("MM-dd HH:mm:ss",Locale.US).form
                 wallet=paperRequest(token,action,body)
                 now=System.currentTimeMillis()
                 if(action!="status")notice=tr("تم تحديث سجل المحفظة الورقية.","Paper wallet ledger updated.")
-                if(action=="open"){budget="";tab=0}
+                if(action=="open"){budget="";openTab(0)}
             }catch(e:CancellationException){throw e}
             catch(e:Exception){
                 error=paperMessage(e,arabic)
@@ -212,7 +218,7 @@ private fun paperTime(ms:Long)=SimpleDateFormat("MM-dd HH:mm:ss",Locale.US).form
         }
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(4.dp)){
             listOf(tr("المراكز","Positions"),tr("صفقة","Trade"),tr("السجل","History"),tr("الشارت","Chart")).forEachIndexed{i,t->
-                FilterChip(selected=tab==i,onClick={chartRunning=false;autoMarks=false;tab=i},enabled=!busy,label={Text(t)},modifier=Modifier.weight(1f))
+                FilterChip(selected=tab==i,onClick={chartRunning=false;autoMarks=false;openTab(i)},enabled=!busy,label={Text(t)},modifier=Modifier.weight(1f))
             }
         }
     }}
@@ -227,12 +233,12 @@ private fun paperTime(ms:Long)=SimpleDateFormat("MM-dd HH:mm:ss",Locale.US).form
                 ModuleIcon("paper",Icons.Outlined.ShowChart,Modifier.size(58.dp))
                 Text(if(wallet==null)tr("المحفظة غير محملة","Wallet not loaded")else tr("لا توجد مراكز مفتوحة","No open positions"),style=MaterialTheme.typography.titleLarge)
                 Text(tr("اختر عملة لعرض الشارت أو فتح صفقة افتراضية.","Choose a token to view the chart or open a simulated trade."),style=MaterialTheme.typography.bodySmall)
-                NexusAction(tr("فتح الشارت","Open chart"),Icons.Outlined.ShowChart,{tab=3},Modifier.fillMaxWidth(),!busy)
+                NexusAction(tr("فتح الشارت","Open chart"),Icons.Outlined.ShowChart,{openTab(3)},Modifier.fillMaxWidth(),!busy)
             }}
             positions.forEach{p->key(p.getString("id")){
                 NexusGlassCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
                     val address=p.getString("mint");val id=p.getString("id")
-                    Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){TechnicalText(address)};IconButton(onClick={autoMarks=false;mint=address;tab=3},enabled=!busy){Icon(Icons.Outlined.ShowChart,tr("الشارت","Chart"))}}
+                    Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){TechnicalText(address)};IconButton(onClick={autoMarks=false;mint=address;openTab(3)},enabled=!busy){Icon(Icons.Outlined.ShowChart,tr("الشارت","Chart"))}}
                     Text(tr("تقييم السعر: ","Marked: ")+paperTime(p.optLong("mark_at"))+if(now-p.optLong("mark_at") !in 0L..30000L)tr(" · قديم"," · Stale")else "",style=MaterialTheme.typography.labelSmall)
                     Row(Modifier.fillMaxWidth()){
                         PaperMetric(tr("المبلغ","Cost"),paperUsd(p.optLong("budget")),Modifier.weight(1f))
@@ -257,7 +263,7 @@ private fun paperTime(ms:Long)=SimpleDateFormat("MM-dd HH:mm:ss",Locale.US).form
                     }
                 }}
             }}
-            NexusAction(tr("فتح صفقة افتراضية","Open paper trade"),Icons.Outlined.Add,{autoMarks=false;tab=1},Modifier.fillMaxWidth(),!busy)
+            NexusAction(tr("فتح صفقة افتراضية","Open paper trade"),Icons.Outlined.Add,{autoMarks=false;openTab(1)},Modifier.fillMaxWidth(),!busy)
         }
         1->NexusGlassCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Text(tr("فتح مركز افتراضي","Open virtual position"),style=MaterialTheme.typography.titleLarge)
@@ -287,7 +293,7 @@ private fun paperTime(ms:Long)=SimpleDateFormat("MM-dd HH:mm:ss",Locale.US).form
             NexusAction(if(chartRunning)tr("إيقاف تحديث الشارت","Stop chart")else tr("تشغيل تحديث الشارت","Start chart"),Icons.Outlined.ShowChart,{autoMarks=false;chartRunning=!chartRunning},Modifier.fillMaxWidth(),chartRunning||enabled&&validSolanaMint(mint))
             val entry=positions.firstOrNull{it.optString("mint")==mint}?.optString("entry")?.toDoubleOrNull()
             TradeChartView(chart,arabic,chartRunning,now,{chart.select(mint,it)},entry)
-            NexusAction(tr("صفقة ورقية جديدة","New paper trade"),Icons.Outlined.Add,{chartRunning=false;tab=1},Modifier.fillMaxWidth(),!busy&&validSolanaMint(mint))
+            NexusAction(tr("صفقة ورقية جديدة","New paper trade"),Icons.Outlined.Add,{chartRunning=false;openTab(1)},Modifier.fillMaxWidth(),!busy&&validSolanaMint(mint))
         }
         2->{
             wallet?.let{w->

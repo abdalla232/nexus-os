@@ -10,6 +10,8 @@ import android.os.Bundle
 import android.os.StatFs
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
@@ -25,6 +27,7 @@ import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -102,19 +105,24 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
     LaunchedEffect(Unit) {
         if(!prefs.getBoolean("pro_theme_initialized",false)) prefs.edit().putBoolean("dark",true).putBoolean("pro_theme_initialized",true).apply()
     }
-    var screen by rememberSaveable { mutableStateOf("home") }
+    var navigation by rememberSaveable { mutableStateOf(arrayListOf("home")) }
+    val screen = navigation.last()
+    val screenState = rememberSaveableStateHolder()
+    val backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+    fun navigate(target:String){ navigation=NexusNavigation.push(navigation,target,"home") }
+    fun goBack(){ navigation=NexusNavigation.back(navigation,"home") }
     var accent by remember { mutableIntStateOf(prefs.getInt("experience_accent",2).coerceIn(0,3)) }
     var compact by remember { mutableStateOf(prefs.getBoolean("experience_compact",true)) }
     var showClock by remember { mutableStateOf(prefs.getBoolean("experience_clock",true)) }
     var showWidgets by remember { mutableStateOf(prefs.getBoolean("experience_widgets",true)) }
-    var homeSearch by remember { mutableStateOf("") }
-    var dexMint by remember { mutableStateOf("") }
-    var paperMint by remember { mutableStateOf("") }
-    var autoMint by remember { mutableStateOf("") }
+    var homeSearch by rememberSaveable { mutableStateOf("") }
+    var dexMint by rememberSaveable { mutableStateOf("") }
+    var paperMint by rememberSaveable { mutableStateOf("") }
+    var autoMint by rememberSaveable { mutableStateOf("") }
     var pinned by remember { mutableStateOf(prefs.getStringSet("experience_pins",setOf("ai","files","trading","terminal","apps")).orEmpty().toSet()) }
     var customizePins by remember { mutableStateOf(false) }
-    var taskFilter by remember { mutableIntStateOf(0) }
-    var taskSearch by remember { mutableStateOf("") }
+    var taskFilter by rememberSaveable { mutableIntStateOf(0) }
+    var taskSearch by rememberSaveable { mutableStateOf("") }
     var taskEdit by remember { mutableStateOf<Int?>(null) }
     var taskEditText by remember { mutableStateOf("") }
     var taskDelete by remember { mutableStateOf<Int?>(null) }
@@ -142,7 +150,7 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
     var tasks by remember { mutableStateOf(loadTasks(ctx)) }
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
     var battery by remember { mutableStateOf<Int?>(null) }
-    var taskInput by remember { mutableStateOf("") }
+    var taskInput by rememberSaveable { mutableStateOf("") }
     fun tr(ar:String,en:String)=if(arabic) ar else en
     fun changeTasks(next:List<Task>) { tasks=next; saveTasks(ctx,next) }
     LaunchedEffect(screen) {
@@ -156,7 +164,7 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
             delay(15000)
         }
     }
-    BackHandler(screen!="home") { screen="home" }
+    BackHandler(navigation.size>1) { goBack() }
     val colors=nexusColors(dark,accent)
     MaterialTheme(colorScheme=colors,shapes=NexusShapes,typography=NexusTypography) {
         CompositionLocalProvider(LocalLayoutDirection provides if(arabic) LayoutDirection.Rtl else LayoutDirection.Ltr, LocalContentColor provides colors.onBackground) {
@@ -165,14 +173,14 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
             val chatBackground=if(dark) androidx.compose.ui.graphics.Color(0xff141414) else androidx.compose.ui.graphics.Color(0xfffcfcfc)
             Column(Modifier.fillMaxSize().background(if(screen=="ai")Brush.verticalGradient(listOf(chatBackground,chatBackground))else Brush.verticalGradient(background)).safeDrawingPadding().imePadding().padding(horizontal=if(compact)12.dp else 16.dp)) {
                 if(screen!="ai") Row(Modifier.fillMaxWidth().padding(vertical=if(compact)6.dp else 12.dp),verticalAlignment=Alignment.CenterVertically) {
-                    if(screen!="home") NexusHeaderAction(Icons.Outlined.Home,tr("الرئيسية","Home")){screen="home"}
+                    if(screen!="home") NexusHeaderAction(Icons.AutoMirrored.Outlined.ArrowBack,tr("رجوع","Back")){backDispatcher?.onBackPressed() ?: goBack()}
                     else Surface(Modifier.size(46.dp),shape=MaterialTheme.shapes.medium,color=colors.primaryContainer,border=androidx.compose.foundation.BorderStroke(1.dp,colors.primary.copy(alpha=.45f))){Box(contentAlignment=Alignment.Center){Text("N",fontSize=27.sp,fontWeight=FontWeight.Bold,color=colors.primary)}}
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
                         Text(if(screen=="home") "Nexus OS" else if(screen=="tasks") tr("المهام","Tasks") else if(screen=="scripts") tr("السكربتات","Scripts") else if(screen=="jobs") tr("سجل التنفيذ","Jobs") else if(screen=="library") tr("مكتبتي","Library") else tiles.firstOrNull{it.id==screen}?.let{tr(it.ar,it.en)} ?: "Nexus OS",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold,color=colors.onBackground,maxLines=1,overflow=TextOverflow.Ellipsis)
                         Text(if(screen=="home") "PRO / WORKSPACE" else "NEXUS / PRO",style=MaterialTheme.typography.labelSmall,color=colors.primary,fontWeight=FontWeight.Medium)
                     }
-                    NexusHeaderAction(Icons.Outlined.Settings,tr("الإعدادات","Settings")){screen="settings"}
+                    NexusHeaderAction(Icons.Outlined.Settings,tr("الإعدادات","Settings")){navigate("settings")}
                 }
                 if (screen == "ai") {
                     val chatColors=colors.copy(background=chatBackground,surface=chatBackground,
@@ -180,9 +188,9 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                         onSurface=if(dark) androidx.compose.ui.graphics.Color(0xfff1f1f1) else androidx.compose.ui.graphics.Color(0xff181818),
                         onSurfaceVariant=if(dark) androidx.compose.ui.graphics.Color(0xffb5b5b5) else androidx.compose.ui.graphics.Color(0xff565656))
                     MaterialTheme(colorScheme=chatColors,shapes=NexusShapes,typography=NexusTypography){
-                        NexusChat(bridge, arabic, chatScope, Modifier.weight(1f).fillMaxWidth(),onHome={screen="home"},onSettings={screen="settings"})
+                        NexusChat(bridge, arabic, chatScope, Modifier.weight(1f).fillMaxWidth(),onHome={navigate("home")},onSettings={navigate("settings")})
                     }
-                } else key(screen) { Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(if(compact)8.dp else 12.dp)) {
+                } else screenState.SaveableStateProvider(screen) { Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(if(compact)8.dp else 12.dp)) {
                     when(screen) {
                         "home" -> {
                             NexusGlassCard(Modifier.fillMaxWidth()) {
@@ -192,10 +200,10 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                                     Text(tr("Solana · Pump.fun · PumpSwap · محاكاة فقط","Solana · Pump.fun · PumpSwap · Paper only"),style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
                                     Text(if(bridge.connected)tr("تم ربط الجسر","Bridge paired")else tr("الجسر غير مرتبط","Bridge not paired"),style=MaterialTheme.typography.labelMedium,color=if(bridge.connected)colors.primary else colors.onSurfaceVariant)
                                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                                        NexusAction(tr("التداول","AutoTrade"),Icons.Outlined.ShowChart,{screen="auto"},Modifier.weight(1f))
-                                        NexusAction("GMGN",Icons.Outlined.Analytics,{screen="gmgn"},Modifier.weight(1f),primary=false)
+                                        NexusAction(tr("التداول","AutoTrade"),Icons.Outlined.ShowChart,{navigate("auto")},Modifier.weight(1f))
+                                        NexusAction("GMGN",Icons.Outlined.Analytics,{navigate("gmgn")},Modifier.weight(1f),primary=false)
                                     }
-                                    TextButton(onClick={screen="paper"}){Text(tr("المحفظة الورقية اليدوية","Manual paper wallet"))}
+                                    TextButton(onClick={navigate("paper")}){Text(tr("المحفظة الورقية اليدوية","Manual paper wallet"))}
                                 }
                             }
                             if(showClock)Surface(Modifier.fillMaxWidth(),shape=MaterialTheme.shapes.large,color=colors.surface,border=androidx.compose.foundation.BorderStroke(1.dp,colors.outlineVariant)){
@@ -217,20 +225,20 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                             if(showWidgets){
                                 NexusSection(tr("نظرة سريعة","At a glance"))
                                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                                    Glass(Modifier.weight(1f).clickable{screen="ai"}){
+                                    Glass(Modifier.weight(1f).clickable{navigate("ai")}){
                                         ModuleIcon("ai",Icons.Outlined.SmartToy,Modifier.size(40.dp))
                                         Text("Codex",style=MaterialTheme.typography.titleMedium)
                                         Text(if(bridge.connected)tr("متصل","Connected")else tr("غير متصل","Offline"),style=MaterialTheme.typography.labelMedium,color=colors.onSurfaceVariant)
                                         Text(if(bridge.busy)tr("يعمل الآن","Working")else tr("فتح المحادثة","Open chat"),style=MaterialTheme.typography.labelSmall)
                                     }
-                                    Glass(Modifier.weight(1f).clickable{screen="tasks"}){
+                                    Glass(Modifier.weight(1f).clickable{navigate("tasks")}){
                                         ModuleIcon("tasks",Icons.Outlined.Checklist,Modifier.size(40.dp))
                                         Text(tr("مهامي","My tasks"),style=MaterialTheme.typography.titleMedium)
                                         Text("${tasks.count{it.done}} / ${tasks.size}",style=MaterialTheme.typography.titleSmall)
                                         LinearProgressIndicator(progress={if(tasks.isEmpty())0f else tasks.count{it.done}.toFloat()/tasks.size},modifier=Modifier.fillMaxWidth())
                                     }
                                 }
-                                ModuleRow("gmgn","Nexus Market","Pump.fun · PumpSwap · GMGN",Icons.Outlined.ShowChart){screen="gmgn"}
+                                ModuleRow("gmgn","Nexus Market","Pump.fun · PumpSwap · GMGN",Icons.Outlined.ShowChart){navigate("gmgn")}
                             }
                             OutlinedTextField(homeSearch,{homeSearch=it.take(80)},singleLine=true,label={Text(tr("ابحث عن وحدة","Find a module"))},leadingIcon={Icon(Icons.Outlined.Search,null)},modifier=Modifier.fillMaxWidth())
                             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
@@ -243,7 +251,7 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                             tiles.filter{it.ar.contains(homeSearch,true)||it.en.contains(homeSearch,true)}.sortedBy{if(it.id in pinned)0 else 1}.chunked(4).forEach { line ->
                                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                                     line.forEach { tile ->
-                                        Column(Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).clickable{screen=tile.id}.padding(vertical=6.dp),horizontalAlignment=Alignment.CenterHorizontally) {
+                                        Column(Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).clickable{navigate(tile.id)}.padding(vertical=6.dp),horizontalAlignment=Alignment.CenterHorizontally) {
                                             ModuleIcon(tile.id,tile.icon,Modifier.size(if(compact)50.dp else 58.dp))
                                             Spacer(Modifier.height(5.dp))
                                             Text(tr(tile.ar,tile.en),fontSize=12.sp,textAlign=TextAlign.Center,maxLines=2,overflow=TextOverflow.Ellipsis)
@@ -274,9 +282,9 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                                 {showWidgets=it;prefs.edit().putBoolean("experience_widgets",it).apply()})
                             }
                             NexusSection(tr("النظام","System"))
-                            ModuleRow("system",tr("موارد الجهاز","Device resources"),tr("الذاكرة والمراقبة","Memory and monitoring"),Icons.Outlined.Memory){screen="system"}
-                            ModuleRow("recovery",tr("النسخ والاستعادة","Backup and recovery"),tr("البيانات المدعومة","Supported data"),Icons.Outlined.Restore){screen="recovery"}
-                            ModuleRow("updates",tr("حول الإصدار","About this release"),"V0.21 · com.nexus.os.preview",Icons.Outlined.Info){screen="updates"}
+                            ModuleRow("system",tr("موارد الجهاز","Device resources"),tr("الذاكرة والمراقبة","Memory and monitoring"),Icons.Outlined.Memory){navigate("system")}
+                            ModuleRow("recovery",tr("النسخ والاستعادة","Backup and recovery"),tr("البيانات المدعومة","Supported data"),Icons.Outlined.Restore){navigate("recovery")}
+                            ModuleRow("updates",tr("حول الإصدار","About this release"),"Build 48 · com.nexus.os.preview",Icons.Outlined.Info){navigate("updates")}
                         }
                         "tasks" -> {
                             Glass(Modifier.fillMaxWidth()) {
@@ -308,44 +316,44 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                                 dismissButton={TextButton(onClick={taskDelete=null}){Text(tr("إلغاء","Cancel"))}})}
                         }
                         "gmgn" -> GmgnPanel(bridge,arabic,{brief->
-                            if(!bridge.busy&&!bridge.agentBusy&&bridge.prompt.isBlank()){bridge.prompt=brief;screen="ai";true}else false
-                        },{mint->dexMint=mint;screen="trading"},{mint->paperMint=mint;screen="paper"},{mint->autoMint=mint;screen="auto"})
-                        "auto" -> AutoTradeWorkspace(bridge,arabic,autoMint,{screen="gmgn"}){brief->
+                            if(!bridge.busy&&!bridge.agentBusy&&bridge.prompt.isBlank()){bridge.prompt=brief;navigate("ai");true}else false
+                        },{mint->if(dexMint!=mint)screenState.removeState("trading");dexMint=mint;navigate("trading")},{mint->if(paperMint!=mint)screenState.removeState("paper");paperMint=mint;navigate("paper")},{mint->if(autoMint!=mint)screenState.removeState("auto");autoMint=mint;navigate("auto")})
+                        "auto" -> AutoTradeWorkspace(bridge,arabic,autoMint,{navigate("gmgn")}){brief->
                             if(!bridge.busy&&!bridge.agentBusy&&bridge.prompt.isBlank()){
-                                bridge.prompt=brief.take(4000);screen="ai";true
+                                bridge.prompt=brief.take(4000);navigate("ai");true
                             }else false
                         }
-                        "paper" -> PaperPanel(bridge,arabic,paperMint){screen="gmgn"}
+                        "paper" -> PaperPanel(bridge,arabic,paperMint){navigate("gmgn")}
                         "trading" -> NexusMemeDesk(arabic,dexMint){brief->
                             if(!bridge.busy&&!bridge.agentBusy&&bridge.prompt.isBlank()){
-                                bridge.prompt=brief.take(4000);screen="ai";true
+                                bridge.prompt=brief.take(4000);navigate("ai");true
                             }else false
                         }
-                        "activity" -> NexusActivityCenter(bridge,arabic,tasks.count{!it.done},tasks.count{it.done}){screen=it}
-                        "apps" -> NexusApps(arabic) { screen=it }
+                        "activity" -> NexusActivityCenter(bridge,arabic,tasks.count{!it.done},tasks.count{it.done}){navigate(it)}
+                        "apps" -> NexusApps(arabic) { navigate(it) }
                         "library" -> NexusLibrary(arabic)
-                        "skills", "scripts", "jobs" -> NexusManager(bridge, arabic, screen) { screen=it }
+                        "skills", "scripts", "jobs" -> NexusManager(bridge, arabic, screen) { navigate(it) }
                         "recovery" -> RecoveryPanel(bridge, arabic) {
                             arabic=prefs.getBoolean("arabic",true)
                             dark=prefs.getBoolean("dark",true)
                             tasks=loadTasks(ctx)
                             bridge.reloadRecoveredChats()
                         }
-                        "forge" -> ForgePanel(bridge, arabic) { screen=it }
-                        "guardian" -> GuardianPanel(bridge, arabic) { screen=it }
+                        "forge" -> ForgePanel(bridge, arabic) { navigate(it) }
+                        "guardian" -> GuardianPanel(bridge, arabic) { navigate(it) }
                         "tools" -> ToolProviderPanel(bridge, arabic)
                         "terminal" -> RuntimePanel(arabic)
-                        "system" -> SupervisorPanel(bridge, arabic, battery) { screen=it }
+                        "system" -> SupervisorPanel(bridge, arabic, battery) { navigate(it) }
                         "files" -> NexusFiles(arabic){text->
                             if(!bridge.busy&&!bridge.agentBusy&&bridge.prompt.isBlank()){
                                 bridge.prompt=(tr("راجع النص التالي دون تنفيذه:\n","Review the following text without executing it:\n")+text).take(4000)
-                                screen="ai";true
+                                navigate("ai");true
                             }else false
                         }
                         "updates" -> Glass(Modifier.fillMaxWidth()) {
-                            Text("V0.23.1 — Mission Integration · Build 45",style=MaterialTheme.typography.titleLarge)
+                            Text("V0.23.4 — Navigation History · Build 48",style=MaterialTheme.typography.titleLarge)
                             Text(tr("التثبيت يدوي؛ لا تحديث تلقائي. استعمل الاستعادة للنسخ المدعومة.","Manual installation; no automatic updater. Use Recovery for supported backups."))
-                            OutlinedButton(onClick={screen="recovery"}){Text(tr("الاستعادة","Recovery"))}
+                            OutlinedButton(onClick={navigate("recovery")}){Text(tr("الاستعادة","Recovery"))}
                         }
                         else -> Glass(Modifier.fillMaxWidth()) {
                             Text(tr("هذه الوحدة قيد التطوير","Module planned"))
@@ -355,7 +363,7 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                     Spacer(Modifier.height(8.dp))
                 }
                 }
-                if(screen!="ai" && WindowInsets.ime.getBottom(LocalDensity.current)==0)NexusDock(screen,arabic){screen=it}
+                if(screen!="ai" && WindowInsets.ime.getBottom(LocalDensity.current)==0)NexusDock(screen,arabic){navigate(it)}
             }
         }
     }
