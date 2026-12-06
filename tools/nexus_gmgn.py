@@ -9,6 +9,17 @@ ALPHABET="123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 WEIGHT={"trending":1,"trending24":1,"new":3,"near":3,"completed":3,"info":1,"security":1,"pool":1,"candles":2,"holders":5,"traders":5}
 INTEL_WEIGHTS={"smart_holders":5,"dev_holders":5,"smart_traders":5,"wallet_activity":3,"wallet_stats":3,"dev_history":2,"smartmoney":1,"kol":1}
 WEIGHT.update(INTEL_WEIGHTS)
+# Additional explicit holder filters from PR #6; use CLI for unverified direct ordering.
+HOLDER_INTEL={
+    "smart_buy":("smart_degen","buy_volume_cur"),
+    "smart_sell":("smart_degen","sell_volume_cur"),
+    "kol_holders":("renowned","amount_percentage"),
+    "bundler_holders":("bundler","amount_percentage"),
+    "insider_holders":("rat_trader","amount_percentage"),
+    "sniper_holders":("sniper","amount_percentage"),
+    "fresh_holders":("fresh_wallet","amount_percentage"),
+}
+WEIGHT.update({route:5 for route in HOLDER_INTEL})
 FEEDS={"smartmoney","kol"}
 WALLET_ROUTES={"wallet_activity","wallet_stats","dev_history"}
 TAGGED={"smart_holders":("holders","smart_degen"),"dev_holders":("holders","dev"),"smart_traders":("traders","smart_degen")}
@@ -43,6 +54,9 @@ def command(action,address="",now=None,frame="1m"):
         if action=="wallet_stats":args+=["--period","7d"]
         if action=="wallet_activity":args+=["--limit","15"]
         return args+["--raw"]
+    if action in HOLDER_INTEL:
+        tag,order=HOLDER_INTEL[action]
+        return ["token","holders","--chain","sol","--address",address,"--tag",tag,"--order-by",order,"--limit","10","--raw"]
     if action in TAGGED:
         sub,tag=TAGGED[action]
         return ["token",sub,"--chain","sol","--address",address,"--limit","10","--tag",tag,"--raw"]
@@ -263,7 +277,7 @@ def project(action,raw,address="",now=None,frame="1m"):
                 "expected_count":CANDLE_COUNT,"missing_count":CANDLE_COUNT-len(candles),"gaps":gaps,
                 "coverage_complete":len(candles)==CANDLE_COUNT and gaps==0 and candles[-1]["time"]==end-step,
                 "volume_unit":"base_token (provider documented; live schema not verified)"}
-    if action in ("holders","traders"):
+    if action in ("holders","traders") or action in TAGGED or action in HOLDER_INTEL:
         rows=data.get("list") if isinstance(data,dict) else data
         if not isinstance(rows,list):raise ValueError("Unsupported wallet list schema")
         out=[]
@@ -272,7 +286,14 @@ def project(action,raw,address="",now=None,frame="1m"):
             wallet=r.get("address")
             if not valid_mint(wallet):continue
             out.append({"address":wallet,**fields(r,("amount_percentage","profit","unrealized_profit","buy_volume_cur","sell_volume_cur"))})
-        return {"rows":out}
+        result={"rows":out}
+        if action in HOLDER_INTEL:
+            tag,order=HOLDER_INTEL[action]
+            result.update(holder_filter=tag,holder_order=order)
+        elif action in TAGGED:
+            result["holder_filter"]=TAGGED[action][1]
+        if "holder_filter" in result:result["schema_note"]="Provider-tagged ranked snapshot; not a timed trade signal or proof of wallet identity."
+        return result
     if not isinstance(data,dict):raise ValueError("Unsupported token schema")
     if "address" in data and data["address"]!=address:raise ValueError("Address mismatch")
     if action=="security":

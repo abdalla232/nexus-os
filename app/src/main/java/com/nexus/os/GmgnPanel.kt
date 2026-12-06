@@ -121,7 +121,14 @@ private fun mintShort(s:String)=if(s.length>14)s.take(6)+"…"+s.takeLast(4) els
     var technical by remember{mutableStateOf(false)}
     var intelWallet by remember{mutableStateOf("")}
     var intelResult by remember{mutableStateOf<JSONObject?>(null)}
-    val intelLabels=linkedMapOf("smart_holders" to tr("ملاك الأموال الذكية","Smart holders"),"dev_holders" to tr("ملاك المطور","Dev holders"),"smart_traders" to tr("متداولو الأموال الذكية","Smart traders"),"wallet_activity" to tr("نشاط المحفظة","Wallet activity"),"wallet_stats" to tr("إحصاءات 7 أيام","Wallet stats 7d"),"dev_history" to tr("إصدارات المطور","Dev launches"),"smartmoney" to tr("صفقات الأموال الذكية","Smart money trades"),"kol" to tr("صفقات المؤثرين","KOL trades"))
+    val intelLabels=linkedMapOf("smart_holders" to tr("ملاك الأموال الذكية","Smart holders"),"dev_holders" to tr("ملاك المطور","Dev holders"),"smart_traders" to tr("متداولو الأموال الذكية","Smart traders"),"wallet_activity" to tr("نشاط المحفظة","Wallet activity"),"wallet_stats" to tr("إحصاءات 7 أيام","Wallet stats 7d"),"dev_history" to tr("إصدارات المطور","Dev launches"),"smartmoney" to tr("صفقات الأموال الذكية","Smart money trades"),"kol" to tr("صفقات المؤثرين","KOL trades"),
+        "smart_buy" to tr("ترتيب الشراء الذكي","Smart buy volume"),
+        "smart_sell" to tr("ترتيب البيع الذكي","Smart sell volume"),
+        "kol_holders" to tr("حيازات المؤثرين","KOL holders"),
+        "bundler_holders" to tr("الحزم","Bundlers"),
+        "insider_holders" to tr("متداولون مشتبه بهم","Rat traders"),
+        "sniper_holders" to tr("القناصون","Snipers"),
+        "fresh_holders" to tr("محافظ جديدة","Fresh wallets"))
     var clockSeconds by remember{mutableLongStateOf(System.currentTimeMillis()/1000)}
     LaunchedEffect(Unit){while(true){clockSeconds=System.currentTimeMillis()/1000;delay(15000)}}
     val labels=linkedMapOf("trending" to tr("رائج 5د","Trending 5m"),"trending24" to tr("رائج 24س","Trending 24h"),"new" to tr("جديدة","New"),"near" to tr("قرب الانتقال","Near migration"),"completed" to tr("منتقلة","Migrated"),
@@ -372,7 +379,7 @@ private fun mintShort(s:String)=if(s.length>14)s.take(6)+"…"+s.takeLast(4) els
             Text(tr("ذكاء المحافظ والسوق","Wallet & market intelligence"),style=MaterialTheme.typography.titleLarge)
             val ready=state.connected&&!busy&&status?.optBoolean("enabled")==true
             OutlinedTextField(mint,{mint=it.trim().take(44);intelResult=null},singleLine=true,enabled=!busy,label={Text(tr("عقد العملة","Token mint"))},modifier=Modifier.fillMaxWidth())
-            listOf("smart_holders","dev_holders","smart_traders").forEach{a->
+            listOf("smart_holders","dev_holders","smart_traders","smart_buy","smart_sell","kol_holders","bundler_holders","insider_holders","sniper_holders","fresh_holders").forEach{a->
                 OutlinedButton(onClick={requestIntel(a)},enabled=ready&&validSolanaMint(mint),modifier=Modifier.fillMaxWidth()){Text(intelLabels.getValue(a))}
             }
             OutlinedTextField(intelWallet,{intelWallet=it.trim().take(44);intelResult=null},singleLine=true,enabled=!busy,label={Text(tr("عنوان المحفظة أو المطور","Wallet or developer address"))},modifier=Modifier.fillMaxWidth())
@@ -383,6 +390,7 @@ private fun mintShort(s:String)=if(s.length>14)s.take(6)+"…"+s.takeLast(4) els
             intelResult?.let{r->
                 SnapshotStamp(r,arabic)
                 Text(intelLabels[r.optString("action")].orEmpty()+" · "+r.optString("transport"),style=MaterialTheme.typography.titleMedium)
+                if(r.has("holder_filter"))Text(tr("تصنيف GMGN ولقطة ترتيب المحافظ؛ ليست إشارة شراء أو بيع لحظية.","GMGN-tagged ranked snapshot; not a live buy/sell signal."),style=MaterialTheme.typography.labelSmall)
                 r.optJSONObject("metrics")?.let{m->
                     m.keys().asSequence().forEach{key->Text(key+": "+(if(m.isNull(key))"—" else m.optString(key)),style=MaterialTheme.typography.bodySmall)}
                 }

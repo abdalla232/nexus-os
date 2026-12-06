@@ -248,3 +248,27 @@ class IntelligenceTests(unittest.TestCase):
         r=project("dev_history",{"tokens":[],"inner_count":40,"open_count":10},MINT)
         self.assertEqual(r["metrics"]["open_count"],10)
         self.assertEqual(r["platform_scope"],"SOLANA_ALL_UNVERIFIED")
+
+class CombinedHolderTests(unittest.TestCase):
+    def test_fixed_cli_filters(self):
+        from nexus_gmgn import HOLDER_INTEL
+        for route,(tag,order) in HOLDER_INTEL.items():
+            self.assertEqual(command(route,MINT),["token","holders","--chain","sol","--address",MINT,"--tag",tag,"--order-by",order,"--limit","10","--raw"])
+            with self.assertRaises(ValueError):command(route,MINT+";ls")
+    def test_tagged_projection(self):
+        for route in ("smart_holders","dev_holders","smart_traders","smart_sell"):
+            r=project(route,{"list":[{"address":MINT,"sell_volume_cur":"42","secret":"never-forward"},{"address":"bad"}]},address=MINT)
+            self.assertEqual(len(r["rows"]),1)
+            self.assertEqual(r["rows"][0]["sell_volume_cur"],42)
+            self.assertNotIn("secret",str(r))
+            self.assertIn("holder_filter",r)
+            with self.assertRaises(ValueError):project(route,{"unexpected":[]})
+    def test_intelligence_shared_throttle(self):
+        guard=Mock();guard.lock=threading.RLock();guard.paused=False;guard.failed=False;guard.path="ready"
+        runner=Mock(return_value={"list":[]})
+        e=Engine(threading.Lock(),guard,runner,True)
+        req={"action":"smart_buy","address":MINT,"approved":True}
+        self.assertEqual(e.query(req)[0],200)
+        self.assertTrue(e.query(req)[1]["cached"])
+        self.assertEqual(e.query({**req,"action":"smart_sell"})[0],429)
+        self.assertEqual(runner.call_count,1)
