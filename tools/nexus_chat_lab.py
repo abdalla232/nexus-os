@@ -36,7 +36,10 @@ class WarmCodex:
                 start_new_session=True,
             )
             threading.Thread(target=self.read, daemon=True).start()
-            self.rpc("initialize", {"clientInfo": {"name": "nexus_lab", "title": "Nexus AI Lab", "version": "0.2.1"}}, time.monotonic() + 30)
+            init = {"clientInfo": {"name": "nexus_lab", "title": "Nexus AI Lab", "version": "0.2.1"}}
+            if getattr(self, "experimental_api", False):
+                init["capabilities"] = {"experimentalApi": True}
+            self.rpc("initialize", init, time.monotonic() + 30)
             self.send({"method": "initialized"})
             print("PERF engine_init_ms=%d" % ((time.monotonic()-started)*1000), flush=True)
         except BaseException:
