@@ -1,6 +1,6 @@
 import unittest
 from unittest.mock import patch
-from nexus_social_auto import social_links, project, evaluate, official_read, SourceError, anything_read, public_count, kol_evidence
+from nexus_social_auto import social_links, project, evaluate, official_read, SourceError, anything_read, public_count, kol_evidence, participant_summary
 
 MINT="So11111111111111111111111111111111111111112"
 
@@ -77,6 +77,20 @@ class AnythingSourceTests(unittest.TestCase):
         self.assertTrue(result["author_handle_match"])
         self.assertFalse(result["identity_verified"])
         self.assertEqual(kol_evidence(None,MINT,"example",1010)["state"],"UNKNOWN")
+
+    def test_participant_sample_not_full_audience(self):
+        users=[{"id":"123","username":"Example","verified":True},
+               {"id":"123","username":"Example","verified":True},
+               {"id":"456","username":"Other","verified":False},
+               {"id":"789","username":"Unknown"}]
+        feed=[{"address":MINT,"timestamp":1000,"reported_x_handle":"example"}]
+        out=participant_summary(users,feed,MINT,1010)
+        self.assertEqual(out["sample_reposters"],3)
+        self.assertEqual(out["verified_reposters"],1)
+        self.assertEqual(out["verification_unknown"],1)
+        self.assertEqual(out["verified_kol_handle_matches"],1)
+        self.assertFalse(out["human_verified"])
+        self.assertEqual(participant_summary(None,feed,MINT,1010)["state"],"UNKNOWN")
 
 if __name__=="__main__":
     unittest.main()
