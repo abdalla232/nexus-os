@@ -1,6 +1,8 @@
 package com.nexus.os
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
@@ -256,6 +258,38 @@ private fun marketLabel(value: String, arabic: Boolean): String {
     val startAllowed = enabled && !active && !labActive &&
         validSolanaMint(first.trim()) && chosen.distinct() == chosen && chosen.all(::validSolanaMint)
 
+    val sessionControls: @Composable () -> Unit = {
+    AutoCard {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(tr("التحكم بالجلسة", "Session controls"), style = MaterialTheme.typography.titleMedium)
+                Text(label(if (active) session?.optString("strategy", strategy) ?: strategy else strategy),
+                    style = MaterialTheme.typography.labelMedium)
+            }
+            TextButton(onClick = { setup = true }) { Text(tr("الإعدادات", "Setup")) }
+        }
+        if (active) {
+            Button(onClick = { lease = false; request("stop") }, enabled = enabled,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Icon(Icons.Outlined.Stop, null); Spacer(Modifier.width(6.dp)); Text(tr("إيقاف الجلسة", "Stop session"))
+            }
+            OutlinedButton(onClick = { request(if (paused) "resume" else "pause", JSONObject().put("approved", true)) },
+                enabled = enabled && lease, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Text(if (paused) tr("استئناف الدخول", "Resume entries") else tr("تعليق الدخول", "Pause entries"))
+            }
+        } else {
+            Button(onClick = { if (startAllowed) confirmStart = true else setup = true },
+                enabled = enabled && !labActive, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Icon(Icons.Outlined.PlayArrow, null); Spacer(Modifier.width(6.dp))
+                Text(if (startAllowed) tr("بدء جلسة ورقية", "Start paper session") else tr("إعداد الجلسة", "Configure session"))
+            }
+        }
+        Text(tr("جلسة أمامية حتى 15 دقيقة · رسوم 1٪ وانزلاق 0.5٪ لكل جانب (افتراضي).",
+            "Foreground session up to 15 min · assumed 1% fee and 0.5% slippage per side."),
+            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    }
+
     AutoCard {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -304,6 +338,28 @@ private fun marketLabel(value: String, arabic: Boolean): String {
     }
 
     if (page == AutoPage.TERMINAL) {
+        AutoCard(hero = true) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(tr("المحفظة الورقية · USD", "Paper portfolio · USD"), style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(wallet?.usd("equity_cents") ?: "—", style = MaterialTheme.typography.headlineLarge,
+                        fontWeight = FontWeight.Bold)
+                }
+                TextButton(onClick = { page = AutoPage.PORTFOLIO }) { Text(tr("التفاصيل", "Details")) }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AutoMetric(tr("الصافي", "Net P&L"), wallet?.usd("pnl_cents") ?: "—", Modifier.weight(1f), wallet?.value("pnl_cents"))
+                AutoMetric(tr("السيولة", "Cash"), wallet?.usd("cash_cents") ?: "—", Modifier.weight(1f))
+                AutoMetric(tr("المراكز", "Positions"), if (response == null) "—" else positions.size.toString(), Modifier.weight(1f))
+            }
+            HorizontalDivider()
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AutoMetric(tr("المحقق", "Realized P&L"), wallet?.usd("realized_cents") ?: "—", Modifier.weight(1f), wallet?.value("realized_cents"))
+                AutoMetric(tr("أقصى تراجع", "Max drawdown"), wallet?.value("drawdown")?.let { marketNumber(100 * it) + "%" } ?: "—", Modifier.weight(1f))
+                AutoMetric(tr("الجلسة", "Session"), if (response == null) "—" else if(active) tr("نشطة","Active") else tr("متوقفة","Stopped"), Modifier.weight(1f))
+            }
+        }
         AutoCard {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -367,6 +423,7 @@ private fun marketLabel(value: String, arabic: Boolean): String {
                 AutoMetric("VWAP · SOL", marketNumber(evidence?.value("vwap")), Modifier.weight(1f))
             }
         }
+        sessionControls()
         AutoCard {
             Text(tr("تدفق التداول · 60 ثانية", "Order flow · 60 seconds"),
                 style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -384,22 +441,7 @@ private fun marketLabel(value: String, arabic: Boolean): String {
                 style = MaterialTheme.typography.bodyMedium)
             TextButton(onClick = { page = AutoPage.INTELLIGENCE }) { Text(tr("عرض الأدلة والقرارات", "View evidence and decisions")) }
         }
-        AutoCard {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(tr("قيمة المحفظة", "Portfolio equity"), style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(wallet?.usd("equity_cents") ?: "—", style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Bold)
-                }
-                TextButton(onClick = { page = AutoPage.PORTFOLIO }) { Text(tr("التفاصيل", "Details")) }
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AutoMetric(tr("الصافي", "Net P&L"), wallet?.usd("pnl_cents") ?: "—", Modifier.weight(1f))
-                AutoMetric(tr("السيولة", "Cash"), wallet?.usd("cash_cents") ?: "—", Modifier.weight(1f))
-                AutoMetric(tr("المراكز", "Positions"), if (response == null) "—" else positions.size.toString(), Modifier.weight(1f))
-            }
-        }
+
     }
 
     if (page == AutoPage.PORTFOLIO) {
@@ -576,35 +618,8 @@ private fun marketLabel(value: String, arabic: Boolean): String {
         }
     }
 
-    AutoCard {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(tr("التحكم بالجلسة", "Session controls"), style = MaterialTheme.typography.titleMedium)
-                Text(label(if (active) session?.optString("strategy", strategy) ?: strategy else strategy),
-                    style = MaterialTheme.typography.labelMedium)
-            }
-            TextButton(onClick = { setup = true }) { Text(tr("الإعدادات", "Setup")) }
-        }
-        if (active) {
-            Button(onClick = { lease = false; request("stop") }, enabled = enabled,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Icon(Icons.Outlined.Stop, null); Spacer(Modifier.width(6.dp)); Text(tr("إيقاف الجلسة", "Stop session"))
-            }
-            OutlinedButton(onClick = { request(if (paused) "resume" else "pause", JSONObject().put("approved", true)) },
-                enabled = enabled && lease, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Text(if (paused) tr("استئناف الدخول", "Resume entries") else tr("تعليق الدخول", "Pause entries"))
-            }
-        } else {
-            Button(onClick = { if (startAllowed) confirmStart = true else setup = true },
-                enabled = enabled && !labActive, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Icon(Icons.Outlined.PlayArrow, null); Spacer(Modifier.width(6.dp))
-                Text(if (startAllowed) tr("بدء جلسة ورقية", "Start paper session") else tr("إعداد الجلسة", "Configure session"))
-            }
-        }
-        Text(tr("جلسة أمامية حتى 15 دقيقة · رسوم 1٪ وانزلاق 0.5٪ لكل جانب (افتراضي).",
-            "Foreground session up to 15 min · assumed 1% fee and 0.5% slippage per side."),
-            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
+
+    if(page != AutoPage.TERMINAL) sessionControls()
 
     if (setup) AlertDialog(
         onDismissRequest = { setup = false },
@@ -668,18 +683,21 @@ private fun autoShortMint(mint: String) = when {
     else -> mint
 }
 
-@Composable private fun AutoCard(content: @Composable ColumnScope.() -> Unit) {
-    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surface, tonalElevation = 1.dp,
-        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = .55f))) {
-        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
+@Composable private fun AutoCard(hero: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+    val c = MaterialTheme.colorScheme
+    Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large,
+        color = c.surface, tonalElevation = 0.dp,
+        border = androidx.compose.foundation.BorderStroke(1.dp, if(hero)c.primary.copy(alpha=.35f) else c.outlineVariant)) {
+        Column(Modifier.fillMaxWidth().background(if(hero)Brush.linearGradient(listOf(c.surface,c.primaryContainer))else Brush.linearGradient(listOf(c.surface,c.surface))).padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
     }
 }
 
-@Composable private fun AutoMetric(label: String, value: String, modifier: Modifier = Modifier) {
+@Composable private fun AutoMetric(label: String, value: String, modifier: Modifier = Modifier, signed: Double? = null) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
+            color = when { signed == null || signed == 0.0 -> MaterialTheme.colorScheme.onSurface; signed > 0 -> MaterialTheme.colorScheme.primary; else -> MaterialTheme.colorScheme.error },
             softWrap = true, overflow = TextOverflow.Clip)
     }
 }
@@ -702,8 +720,8 @@ private fun autoShortMint(mint: String) = when {
             Text((if (arabic) "بيع " else "Sell ") + marketNumber(100-value) + "%", style = MaterialTheme.typography.labelSmall)
         }
         Canvas(Modifier.fillMaxWidth().height(9.dp)) {
-            drawRect(Color(0xffc95165))
-            drawRect(Color(0xff16845c), size = androidx.compose.ui.geometry.Size(size.width * (value/100).toFloat(), size.height))
+            drawRect(Color(0xfff05c70))
+            drawRect(Color(0xff14c98b), size = androidx.compose.ui.geometry.Size(size.width * (value/100).toFloat(), size.height))
         }
     }
 }
@@ -725,8 +743,8 @@ private fun autoShortMint(mint: String) = when {
     val left = (total-count-offset).coerceIn(0,total-count)
     val rows = observed.filter { (it.optLong("time")-start)/step in left.toLong() until (left+count).toLong() }
     val inspected = if (selected == null) rows.lastOrNull() else rows.firstOrNull { it.optLong("time") == selected }
-    val up = Color(0xff16845c)
-    val down = Color(0xffc95165)
+    val up = Color(0xff14c98b)
+    val down = Color(0xfff05c70)
     val grid = MaterialTheme.colorScheme.outlineVariant
     val ink = MaterialTheme.colorScheme.onSurfaceVariant
     val accent = MaterialTheme.colorScheme.primary
@@ -748,7 +766,7 @@ private fun autoShortMint(mint: String) = when {
             } else {
                 Text(marketNumber(high), style = MaterialTheme.typography.labelSmall, color = ink)
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                    Canvas(Modifier.fillMaxWidth().height(220.dp)
+                    Canvas(Modifier.fillMaxWidth().height(260.dp)
                         .pointerInput(total, count, left, start, step) {
                             detectTapGestures { point ->
                                 val slot = (point.x / size.width * count).toInt().coerceIn(0,count-1)
@@ -785,6 +803,9 @@ private fun autoShortMint(mint: String) = when {
                         vwap?.takeIf { it in low..high }?.let {
                             drawLine(accent, Offset(0f,y(it)), Offset(size.width,y(it)), strokeWidth=1.5f,
                                 pathEffect=PathEffect.dashPathEffect(floatArrayOf(6f,4f)))
+                        }
+                        rows.lastOrNull()?.value("close")?.let { price ->
+                            drawLine(ink.copy(alpha=.65f),Offset(0f,y(price)),Offset(size.width,y(price)),strokeWidth=1f,pathEffect=PathEffect.dashPathEffect(floatArrayOf(3f,4f)))
                         }
                         selected?.let { timestamp ->
                             val slot = ((timestamp-start)/step).toInt()-left

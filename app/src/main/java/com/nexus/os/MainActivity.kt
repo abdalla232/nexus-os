@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -82,9 +83,9 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
     ctx.getSharedPreferences("nexus",0).edit().putString("tasks",a.toString()).apply()
 }
 @Composable private fun Glass(modifier:Modifier=Modifier, content:@Composable ColumnScope.()->Unit) {
-    val shape=RoundedCornerShape(24.dp)
+    val shape=MaterialTheme.shapes.large
     Column(modifier.clip(shape)
-        .background(MaterialTheme.colorScheme.surface.copy(alpha=.94f))
+        .background(MaterialTheme.colorScheme.surface)
         .border(1.dp,MaterialTheme.colorScheme.outlineVariant,shape)
         .padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp),content=content)
 }
@@ -92,7 +93,11 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
     val ctx=LocalContext.current
     val prefs=remember { ctx.getSharedPreferences("nexus",0) }
     var arabic by remember { mutableStateOf(prefs.getBoolean("arabic",true)) }
-    var dark by remember { mutableStateOf(prefs.getBoolean("dark",false)) }
+    // One-time V30 visual migration; subsequent user theme changes are preserved.
+    var dark by remember { mutableStateOf(if(prefs.getBoolean("pro_theme_initialized",false)) prefs.getBoolean("dark",true) else true) }
+    LaunchedEffect(Unit) {
+        if(!prefs.getBoolean("pro_theme_initialized",false)) prefs.edit().putBoolean("dark",true).putBoolean("pro_theme_initialized",true).apply()
+    }
     var screen by remember { mutableStateOf("home") }
     var accent by remember { mutableIntStateOf(prefs.getInt("experience_accent",2).coerceIn(0,3)) }
     var compact by remember { mutableStateOf(prefs.getBoolean("experience_compact",true)) }
@@ -132,16 +137,16 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
     val colors=nexusColors(dark,accent)
     MaterialTheme(colorScheme=colors,shapes=NexusShapes,typography=NexusTypography) {
         CompositionLocalProvider(LocalLayoutDirection provides if(arabic) LayoutDirection.Rtl else LayoutDirection.Ltr) {
-            val background=if(dark) listOf(colors.background,androidx.compose.ui.graphics.lerp(colors.background,colors.primary,.09f))
+            val background=if(dark) listOf(androidx.compose.ui.graphics.lerp(colors.background,colors.primary,.055f),colors.background,colors.background)
             else listOf(androidx.compose.ui.graphics.lerp(colors.background,colors.primary,.13f),colors.surface,androidx.compose.ui.graphics.lerp(colors.background,colors.primary,.16f))
             Column(Modifier.fillMaxSize().background(Brush.verticalGradient(background)).safeDrawingPadding().imePadding().padding(horizontal=if(compact)12.dp else 16.dp)) {
                 Row(Modifier.fillMaxWidth().padding(vertical=if(compact)6.dp else 12.dp),verticalAlignment=Alignment.CenterVertically) {
                     if(screen!="home") NexusHeaderAction(Icons.Outlined.Home,tr("الرئيسية","Home")){screen="home"}
-                    else Box(Modifier.size(42.dp).clip(RoundedCornerShape(14.dp)).background(colors.primary),contentAlignment=Alignment.Center){Text("N",fontSize=27.sp,fontWeight=FontWeight.Bold,color=colors.onPrimary)}
+                    else Surface(Modifier.size(46.dp),shape=MaterialTheme.shapes.medium,color=colors.primaryContainer,border=androidx.compose.foundation.BorderStroke(1.dp,colors.primary.copy(alpha=.45f))){Box(contentAlignment=Alignment.Center){Text("N",fontSize=27.sp,fontWeight=FontWeight.Bold,color=colors.primary)}}
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
                         Text(if(screen=="home") "Nexus OS" else if(screen=="tasks") tr("المهام","Tasks") else if(screen=="scripts") tr("السكربتات","Scripts") else if(screen=="jobs") tr("سجل التنفيذ","Jobs") else if(screen=="library") tr("مكتبتي","Library") else tiles.firstOrNull{it.id==screen}?.let{tr(it.ar,it.en)} ?: "Nexus OS",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
-                        if(!compact||screen=="home")Text(tr("مساحة عملك","Your workspace"),style=MaterialTheme.typography.labelMedium,color=colors.onSurfaceVariant)
+                        Text(if(screen=="home") "PRO / WORKSPACE" else "NEXUS / PRO",style=MaterialTheme.typography.labelSmall,color=colors.primary,fontWeight=FontWeight.Medium)
                     }
                     NexusHeaderAction(Icons.Outlined.Settings,tr("الإعدادات","Settings")){screen="settings"}
                 }
@@ -150,12 +155,25 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                 } else key(screen) { Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(if(compact)8.dp else 12.dp)) {
                     when(screen) {
                         "home" -> {
-                            if(showClock)Surface(Modifier.fillMaxWidth(),shape=RoundedCornerShape(26.dp),color=colors.primaryContainer){
-                                Column(Modifier.padding(18.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                            NexusGlassCard(Modifier.fillMaxWidth()) {
+                                Column(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(colors.surface,colors.primaryContainer))).padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+                                    Text("NEXUS TERMINAL",style=MaterialTheme.typography.labelMedium,color=colors.primary,fontWeight=FontWeight.Bold)
+                                    Text(tr("مركز السوق والأبحاث","Market & research terminal"),style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
+                                    Text(tr("Solana · Pump.fun · PumpSwap · محاكاة فقط","Solana · Pump.fun · PumpSwap · Paper only"),style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
+                                    Text(if(bridge.connected)tr("تم ربط الجسر","Bridge paired")else tr("الجسر غير مرتبط","Bridge not paired"),style=MaterialTheme.typography.labelMedium,color=if(bridge.connected)colors.primary else colors.onSurfaceVariant)
+                                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                                        NexusAction(tr("التداول","AutoTrade"),Icons.Outlined.ShowChart,{screen="auto"},Modifier.weight(1f))
+                                        NexusAction("GMGN",Icons.Outlined.Analytics,{screen="gmgn"},Modifier.weight(1f),primary=false)
+                                    }
+                                    TextButton(onClick={screen="paper"}){Text(tr("المحفظة الورقية اليدوية","Manual paper wallet"))}
+                                }
+                            }
+                            if(showClock)Surface(Modifier.fillMaxWidth(),shape=MaterialTheme.shapes.large,color=colors.surface,border=androidx.compose.foundation.BorderStroke(1.dp,colors.outlineVariant)){
+                                Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
                                     Text(tr("مساحة Nexus","Nexus workspace"),style=MaterialTheme.typography.labelMedium,color=colors.onPrimaryContainer)
                                     Row(verticalAlignment=Alignment.CenterVertically){
                                         Column(Modifier.weight(1f)){
-                                            Text(SimpleDateFormat("HH:mm",Locale.getDefault()).format(Date(now)),fontSize=44.sp,fontWeight=FontWeight.Bold,color=colors.onPrimaryContainer)
+                                            Text(SimpleDateFormat("HH:mm",Locale.getDefault()).format(Date(now)),fontSize=30.sp,fontWeight=FontWeight.Bold,color=colors.onSurface)
                                             Text(SimpleDateFormat("EEE, d MMM",if(arabic) Locale.forLanguageTag("ar") else Locale.ENGLISH).format(Date(now)),style=MaterialTheme.typography.bodyMedium,color=colors.onPrimaryContainer)
                                         }
                                         Column(horizontalAlignment=Alignment.End){
@@ -228,7 +246,7 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                             NexusSection(tr("النظام","System"))
                             ModuleRow("system",tr("موارد الجهاز","Device resources"),tr("الذاكرة والمراقبة","Memory and monitoring"),Icons.Outlined.Memory){screen="system"}
                             ModuleRow("recovery",tr("النسخ والاستعادة","Backup and recovery"),tr("البيانات المدعومة","Supported data"),Icons.Outlined.Restore){screen="recovery"}
-                            ModuleRow("updates",tr("حول الإصدار","About this release"),"V0.20 · com.nexus.os.preview",Icons.Outlined.Info){screen="updates"}
+                            ModuleRow("updates",tr("حول الإصدار","About this release"),"V0.21 · com.nexus.os.preview",Icons.Outlined.Info){screen="updates"}
                         }
                         "tasks" -> {
                             Glass(Modifier.fillMaxWidth()) {
@@ -279,7 +297,7 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                         "skills", "scripts", "jobs" -> NexusManager(bridge, arabic, screen) { screen=it }
                         "recovery" -> RecoveryPanel(bridge, arabic) {
                             arabic=prefs.getBoolean("arabic",true)
-                            dark=prefs.getBoolean("dark",false)
+                            dark=prefs.getBoolean("dark",true)
                             tasks=loadTasks(ctx)
                             bridge.reloadRecoveredChats()
                         }
@@ -295,7 +313,7 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                             }else false
                         }
                         "updates" -> Glass(Modifier.fillMaxWidth()) {
-                            Text("V0.20 — Experience Update")
+                            Text("V0.21.0 — Nexus Pro · Build 30",style=MaterialTheme.typography.titleLarge)
                             Text(tr("التثبيت يدوي؛ لا تحديث تلقائي. استعمل الاستعادة للنسخ المدعومة.","Manual installation; no automatic updater. Use Recovery for supported backups."))
                             OutlinedButton(onClick={screen="recovery"}){Text(tr("الاستعادة","Recovery"))}
                         }
@@ -307,7 +325,7 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                     Spacer(Modifier.height(8.dp))
                 }
                 }
-                if(screen!="ai")NexusDock(screen,arabic){screen=it}
+                if(WindowInsets.ime.getBottom(LocalDensity.current)==0)NexusDock(screen,arabic){screen=it}
             }
         }
     }

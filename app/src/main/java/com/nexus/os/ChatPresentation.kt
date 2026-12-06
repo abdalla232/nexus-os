@@ -2,7 +2,7 @@ package com.nexus.os
 
 // Presentation only. Never use these functions to authorize or dispatch an action.
 internal object ChatPresentation {
-    private val action = Regex("NEXUS_ACTION: (python_check|tools_check|workspace_check)")
+    private val action = Regex("NEXUS_ACTION: (python_check|tools_check|workspace_check|api_anything_check|api_anything_read)")
     private const val marker = "NEXUS_ACTION:"
     fun isCommand(value: String): Boolean = value.trimStart().startsWith("/")
     fun displayAnswer(raw: String, streaming: Boolean = false): String {
@@ -12,7 +12,7 @@ internal object ChatPresentation {
         // Withhold a partial protocol line while receiving text; don't change history.
         val partial = streaming && last.isNotEmpty() &&
             (marker.startsWith(last) || (last.startsWith(marker) &&
-                listOf("python_check","tools_check","workspace_check").any {
+                listOf("python_check","tools_check","workspace_check","api_anything_check","api_anything_read").any {
                     (marker + " " + it).startsWith(last)
                 }))
         return if (exact || partial) tail.substringBeforeLast('\n', "").trimEnd() else raw
