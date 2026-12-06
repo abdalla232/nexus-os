@@ -30,7 +30,7 @@ class Guardian:
                 if (not isinstance(data, dict) or set(data) != {"paused","allowed","audit"}
                         or type(data["paused"]) is not bool
                         or not isinstance(data["allowed"], dict)
-                        or set(data["allowed"]) not in (set(CATALOG), set(CATALOG) - {"api_anything_check", "api_anything_read"})
+                        or set(data["allowed"]) not in (set(CATALOG), set(CATALOG) - {"session_research"}, set(CATALOG) - {"api_anything_check", "api_anything_read", "session_research"})
                         or any(type(v) is not bool for v in data["allowed"].values())
                         or not isinstance(data["audit"], list) or len(data["audit"]) > 100):
                     raise ValueError("Invalid Guardian state")
@@ -46,7 +46,7 @@ class Guardian:
             else:
                 # Existing diagnostics remain available, but still require each approval.
                 self.paused = False
-                self.allowed = {name: not name.startswith("api_anything_") for name in CATALOG}
+                self.allowed = {name: not name.startswith("api_anything_") and name != "session_research" for name in CATALOG}
             self.path = p
             self._event("BRIDGE_STARTED")
 
