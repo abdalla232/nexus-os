@@ -78,7 +78,11 @@ internal object SavedBridgePairing {
         try{
             c.instanceFollowRedirects=false;c.connectTimeout=2500;c.readTimeout=2500;c.useCaches=false
             check(c.responseCode==200){"Saved pairing unavailable"}
-            val body=c.inputStream.bufferedReader(Charsets.UTF_8).use{it.readText().also{v->check(v.length<=1024)}}
+            val body=c.inputStream.bufferedReader(Charsets.UTF_8).use{reader->
+                val out=StringBuilder();val buffer=CharArray(256)
+                while(true){val n=reader.read(buffer);if(n<0)break;check(out.length+n<=1024);out.append(buffer,0,n)}
+                out.toString()
+            }
             val reply=JSONObject(body)
             check(reply.optInt("version")==1)
             val boot=reply.getString("boot")
