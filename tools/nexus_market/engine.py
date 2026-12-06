@@ -21,6 +21,7 @@ from .ledger import Ledger, ORDER_CENTS, FEE, SLIPPAGE, cents, decimal
 from .market import FRAMES, MAX_AGE, STRATEGIES, candles, evidence, invalidation, shrine_trade, signal, trade_order
 from .providers import liquidity_sample, reserves, usd_rate, verify_pool
 from .research import codex_brief, experiment
+from .review import session_report, review_brief
 
 DATA = Path("~/nexus-builder/market-data").expanduser()
 STREAM = Path(__file__).parent / "shrine" / "stream.cjs"
@@ -176,6 +177,15 @@ class MarketEngine:
             return 409, {"error": "GUARDIAN_PAUSED"}
         if body.get("approved") is not True:
             raise ValueError("APPROVAL_REQUIRED")
+        if action == "review" and set(body) == {"approved", "session"}:
+            if self.active() or self.lab_running() or not job_gate():
+                raise ValueError("AUTOTRADE_BUSY")
+            with self.ledger.transaction() as db:
+                latest = db.execute("SELECT id FROM sessions WHERE state!='ARCHIVE' ORDER BY rowid DESC LIMIT 1").fetchone()
+                if not latest or body["session"] != latest[0]:
+                    raise ValueError("REVIEW_SESSION_UNAVAILABLE")
+                report = session_report(db, latest[0])
+            return 200, {"review": report, "codex_brief": review_brief(report)}
         if action == "lab" and set(body) == {"approved", "session"}:
             session = body["session"]
             if not isinstance(session, str) or len(session) not in (36, 64):

@@ -284,7 +284,7 @@ class Handler(base.Handler):
             self.fixed(401, {"error": "unauthorized"})
             return
         if self.path in ("/market/status", "/market/start", "/market/stop", "/market/pause",
-                         "/market/resume", "/market/fund", "/market/close", "/market/lab", "/market/audit"):
+                         "/market/resume", "/market/fund", "/market/close", "/market/lab", "/market/audit", "/market/review"):
             try:
                 code, result = MARKET.handle(self.path.rsplit("/", 1)[-1], self.payload())
                 self.fixed(code, result)

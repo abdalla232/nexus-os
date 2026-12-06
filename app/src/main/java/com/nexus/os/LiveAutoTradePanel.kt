@@ -82,6 +82,7 @@ private fun marketLabel(value: String, arabic: Boolean): String {
         "RECOVERED_SELECTION" -> "استعد الرمز والاستراتيجية للمركز المفتوح" to "Restore the open position's mint and strategy"
         "FUNDING_CONFLICT" -> "تم استخدام مرجع التمويل بمبلغ مختلف" to "This funding reference already has a different amount"
         "REPLAY_UNAVAILABLE" -> "إعادة التشغيل غير متاحة لهذه البيانات" to "Replay unavailable for this recording"
+        "REVIEW_SESSION_UNAVAILABLE" -> "تقرير الجلسة غير متاح" to "Session review unavailable"
         "MOMENTUM" -> "الزخم" to "Momentum"
         "WALLET_CONFIRM" -> "تأكيد المحافظ" to "Wallet confirmation"
         "PULLBACK_RECOVERY" -> "التعافي بعد التراجع" to "Pullback recovery"
@@ -163,6 +164,7 @@ private fun marketLabel(value: String, arabic: Boolean): String {
     var page by remember { mutableStateOf(AutoPage.TERMINAL) }
     var setup by remember { mutableStateOf(false) }
     var funding by remember { mutableStateOf(false) }
+    var reviewResponse by remember(state.token) { mutableStateOf<JSONObject?>(null) }
     var refresh by remember { mutableIntStateOf(0) }
     var funds by remember { mutableStateOf("") }
     var fundingId by remember { mutableStateOf(UUID.randomUUID().toString()) }
@@ -181,8 +183,10 @@ private fun marketLabel(value: String, arabic: Boolean): String {
         error = ""
         scope.launch {
             try {
-                response = send(action, data)
-                lastReadAt = System.currentTimeMillis()
+                val result = send(action, data)
+                if(action == "review") reviewResponse = result else response = result
+                if(action == "start" || action == "lab") reviewResponse = null
+                if(action != "review") lastReadAt = System.currentTimeMillis()
                 if (action == "start") lease = foreground
                 if (action == "fund") {
                     funds = ""
@@ -415,6 +419,31 @@ private fun marketLabel(value: String, arabic: Boolean): String {
             }
         }
         sessionControls()
+        if(!active && session != null) {
+            val sessionId = session.optString("id")
+            val review = reviewResponse?.optJSONObject("review")?.takeIf{it.optString("id")==sessionId}
+            AutoCard {
+                Text(tr("مراجعة آخر جلسة","Last session review"),style=MaterialTheme.typography.titleLarge)
+                Text(tr("القرارات والصفقات الفعلية لهذه الجلسة، ومقارنة الاستراتيجيات على التسجيل نفسه.","Actual decisions and fills for this session, with strategy comparison on the same recording."),style=MaterialTheme.typography.bodySmall)
+                OutlinedButton(onClick={request("review",JSONObject().put("approved",true).put("session",sessionId))},enabled=enabled&&!labActive&&sessionId.isNotBlank(),modifier=Modifier.fillMaxWidth()){
+                    Text(if(labActive)tr("جارٍ إجراء المقارنة","Comparing")else if(review==null)tr("عرض تقرير الجلسة","View session report")else tr("تحديث التقرير","Refresh report"))
+                }
+                if(review!=null){
+                    SessionReviewDetails(review,arabic)
+                    val comparison=review.optJSONObject("comparison")
+                    if(comparison==null) {
+                        OutlinedButton(onClick={request("lab",JSONObject().put("approved",true).put("session",sessionId))},enabled=enabled&&!labActive&&review.optBoolean("replay_eligible"),modifier=Modifier.fillMaxWidth()){
+                            Text(tr("مقارنة الاستراتيجيات على هذه الجلسة","Compare strategies on this session"))
+                        }
+                        Text(tr("بعد المقارنة حدّث التقرير. التسجيل القصير أو الناقص غير صالح للمقارنة.","Refresh the report after replay. Short or incomplete recordings are not eligible."),style=MaterialTheme.typography.labelSmall)
+                    }
+                    val brief=reviewResponse?.optString("codex_brief").orEmpty()
+                    OutlinedButton(onClick={if(!openResearch(brief)) error=tr("المساعد مشغول أو لديه مسودة","Agent busy or existing draft")},enabled=enabled&&!labActive&&brief.isNotBlank()&&brief.length<=4000,modifier=Modifier.fillMaxWidth()){
+                        Text(tr("مراجعة الجلسة مع Codex","Review session with Codex"))
+                    }
+                }
+            }
+        }
         AutoCard {
             Text(tr("تدفق التداول · 60 ثانية", "Order flow · 60 seconds"),
                 style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -832,4 +861,60 @@ private fun autoShortMint(mint: String) = when {
     Text(if (arabic) "SOL · حجم بالرمز · الشمعة الحالية مؤقتة · الخط المتقطع VWAP إن توفر"
         else "SOL · token volume · forming candle provisional · dashed VWAP when in range",
         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+@Composable private fun SessionReviewDetails(report: JSONObject, arabic: Boolean) {
+    fun tr(a:String,b:String)=if(arabic)a else b
+    val fills=report.optJSONObject("fills")
+    val decisions=report.optJSONObject("decisions")
+    val coverage=report.optJSONObject("coverage_events")
+    fun count(obj:JSONObject?,key:String)=obj?.let{it.optInt(key,0).toString()}?:"—"
+    val pnl=fills?.value("realized_cents")
+    Text(marketLabel(report.optString("strategy"),arabic)+" · "+marketLabel(report.optString("state"),arabic),style=MaterialTheme.typography.labelMedium)
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+        AutoMetric(tr("المدة (د)","Minutes"),autoPercent(report.value("duration_ms")?.div(60000)),Modifier.weight(1f))
+        AutoMetric(tr("صفقات السوق","Market prints"),report.optString("observed_trades","—"),Modifier.weight(1f))
+        AutoMetric(tr("إغلاقات ورقية","Paper closes"),count(fills,"exits"),Modifier.weight(1f))
+    }
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+        AutoMetric(tr("صافي الإغلاقات","Realized closes"),fills?.usd("realized_cents")?:"—",Modifier.weight(1f),pnl)
+        AutoMetric(tr("رابحة / خاسرة","Wins / losses"),count(fills,"wins")+" / "+count(fills,"losses"),Modifier.weight(1f))
+        AutoMetric(tr("مراكز الآن","Open now"),report.optString("open_at_review","—"),Modifier.weight(1f))
+    }
+    Text(tr("الربح المحقق يُنسب لجلسة الإغلاق؛ قد يشمل مراكز من جلسات سابقة.","Realized P&L is attributed to the closing session; positions may have originated earlier."),style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+    HorizontalDivider()
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+        AutoMetric(tr("دخول","Entry"),count(decisions,"ENTER"),Modifier.weight(1f))
+        AutoMetric(tr("انتظار","Wait"),count(decisions,"WAIT"),Modifier.weight(1f))
+        AutoMetric(tr("رفض","Reject"),count(decisions,"REJECT"),Modifier.weight(1f))
+    }
+    Text(tr("أسباب القرارات الأكثر تكراراً","Most frequent decision reasons"),style=MaterialTheme.typography.titleMedium)
+    report.rows("reasons").take(5).forEach { row ->
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+            Text(marketLabel(row.optString("reason"),arabic),Modifier.weight(1f),style=MaterialTheme.typography.bodySmall)
+            TechnicalText(row.optString("count"))
+        }
+    }
+    Text(tr("انقطاعات مسجلة: ","Recorded disconnects: ")+count(coverage,"DISCONNECT")+tr(" · أخطاء اتصال: "," · Connection errors: ")+count(coverage,"CONNECT_ERROR"),style=MaterialTheme.typography.labelSmall)
+    Text(tr("عدد القرارات ليس عدد الفرص المستقلة.","Decision ticks are not independent opportunities."),style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+    val comparison=report.optJSONObject("comparison")
+    if(comparison!=null){
+        HorizontalDivider()
+        Text(tr("مقارنة خارج العينة · SOL","Held-out comparison · SOL"),style=MaterialTheme.typography.titleMedium)
+        val metrics=comparison.optJSONObject("held_out")
+        strategies.forEach { name ->
+            val m=metrics?.optJSONObject(name)
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                Text(marketLabel(name,arabic),Modifier.weight(1.3f),style=MaterialTheme.typography.bodySmall)
+                AutoMetric(tr("مغلقة","Closed"),count(m,"closed"),Modifier.weight(.7f))
+                AutoMetric(tr("مجموع العائد %","Return sum %"),autoPercent(m?.value("net_return_sum")?.times(100)),Modifier.weight(1f),m?.value("net_return_sum"))
+            }
+        }
+        val diagnostic=comparison.optJSONObject("rejected_entry_diagnostic")
+        if(diagnostic!=null){
+            Text(tr("عينات رفض الدخول: ","Rejected-entry samples: ")+diagnostic.optString("sampled","—")+tr(" · قابلة للتقييم: "," · Evaluable: ")+count(diagnostic.optJSONObject("outcomes"),"EVALUATED"),style=MaterialTheme.typography.bodySmall)
+            Text(tr("متوسط عائد العينات المقيمة %: ","Evaluated sample mean return %: ")+autoPercent(diagnostic.value("mean_net_return")?.times(100)),style=MaterialTheme.typography.bodySmall)
+        }
+        Text(tr("محاكاة مرجعية منفصلة عن دفتر USD؛ ليست دليلاً على ربحية مستقبلية.","Reference replay separate from USD ledger; not proof of future profitability."),style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+    }
 }
