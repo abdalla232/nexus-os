@@ -1,4 +1,5 @@
 """Chronological replay with a cash control and paired counterfactuals."""
+from bisect import bisect_right
 from collections import Counter, defaultdict, deque
 from dataclasses import asdict
 from decimal import Decimal
@@ -8,7 +9,7 @@ import json
 from .ledger import FEE, SLIPPAGE, encode
 from .market import MAX_AGE, STRATEGIES, VERSION, Trade, evidence, invalidation, signal, trade_order
 
-METHOD = "shrine-observed-replay-2"
+METHOD = "shrine-observed-replay-3"
 MAX_REPLAY_ROWS = 60000
 NOTIONAL_SOL = Decimal(".05")
 
@@ -33,6 +34,54 @@ def load_session(db, session):
     return row["started_ms"], row["ended_ms"], events, coverage
 
 
+def opportunity_outcomes(samples, end, events, coverage, cases):
+    """V17.5-style rejection diagnostics using later observable reference prices."""
+    observations = defaultdict(list)
+    for row in events:
+        observations[row.pool].append(row)
+    arrivals = {pool: [row.seen_ms for row in rows] for pool, rows in observations.items()}
+
+    def next_price(pool, stamp, wait):
+        start_index = bisect_right(arrivals[pool], stamp)
+        for index in range(start_index, len(arrivals[pool])):
+            trade = observations[pool][index]
+            if trade.seen_ms > min(stamp+wait, end):
+                break
+            if stamp < trade.event_ms <= trade.seen_ms and trade.seen_ms-trade.event_ms <= MAX_AGE:
+                return trade
+        return None
+
+    outcomes = Counter()
+    net = []
+    for stamp, pool in samples:
+        entry = next_price(pool, stamp, 5000)
+        exit_trade = None
+        payload = {}
+        if entry is None:
+            status = "NO_ENTRY_PRICE"
+        elif entry.seen_ms+60000 >= end:
+            status = "SESSION_END"
+        else:
+            exit_trade = next_price(pool, entry.seen_ms+60000, 10000)
+            if exit_trade is None:
+                status = "NO_EXIT_PRICE"
+            elif any(stamp < at <= exit_trade.seen_ms and kind in {"CONNECT", "DISCONNECT", "CONNECT_ERROR", "STOP"}
+                     for at, kind, _ in coverage):
+                status = "CONNECTION_GAP"
+            else:
+                status = "EVALUATED"
+                ratio = Decimal(str(exit_trade.price))/Decimal(str(entry.price))
+                result = float(ratio*(1-SLIPPAGE)*(1-FEE)/((1+SLIPPAGE)*(1+FEE))-1)
+                net.append(result)
+                payload = dict(net_return=result, entry_trade=entry.id, exit_trade=exit_trade.id,
+                               entry_print_sol=entry.sol, exit_print_sol=exit_trade.sol)
+        outcomes[status] += 1
+        if cases is not None:
+            cases.append(("MOMENTUM", pool, stamp, status, dict(payload, reason="THESIS_UNCONFIRMED")))
+    return dict(sampled=len(samples), outcomes=dict(outcomes),
+                mean_net_return=sum(net)/len(net) if net else None)
+
+
 def replay(start, end, events, coverage, cases=None):
     accounts = {name: defaultdict(dict) for name in STRATEGIES}
     connected = {}
@@ -43,6 +92,8 @@ def replay(start, end, events, coverage, cases=None):
     update = next(health, None)
     closed = {name: [] for name in STRATEGIES}
     opportunities = Counter()
+    rejected = {}
+    samples = []
     for now in range(start, end+1, 1000):
         while update and update[0] <= now:
             at, kind, pool = update
@@ -86,6 +137,11 @@ def replay(start, end, events, coverage, cases=None):
                 if now-max(start, connected[pool]) < 60000 or now < account.get("cooldown", 0):
                     continue
                 if not signal(name, f):
+                    if (name == "MOMENTUM" and not pending and f["n"] >= 20 and not f["risk"]
+                            and f["quick"] is not None and f["slow"] is not None
+                            and now-rejected.get(pool, start-75000) >= 75000):
+                        rejected[pool] = now
+                        samples.append((now, pool))
                     account.pop("pending", None)
                     continue
                 if pending and mark.event_ms > pending[0] and Decimal(str(mark.sol))*Decimal(".25") >= NOTIONAL_SOL:
@@ -127,7 +183,8 @@ def replay(start, end, events, coverage, cases=None):
                                     alternate_only_closed=len(missed), alternate_only_net=sum(missed),
                                     baseline_only_closed=len(omitted), baseline_only_net=sum(omitted),
                                     cash_control_delta=-metrics["MOMENTUM"]["net_return_sum"] if name == "CASH" else None)
-    return dict(metrics=metrics, counterfactuals=counterfactuals)
+    missed_opportunities = opportunity_outcomes(samples, end, events, coverage, cases)
+    return dict(metrics=metrics, counterfactuals=counterfactuals, rejected_entry_diagnostic=missed_opportunities)
 
 
 def experiment(ledger, session, now):
@@ -166,6 +223,7 @@ def codex_brief(result):
         "execute anything, or suggest live orders. A response is research only and cannot activate a strategy.\n"
     )
     brief_fields = ("paired_closed", "paired_net_delta", "alternate_only_closed", "baseline_only_closed")
+    compact["rejected_entries"] = result["held_out"].get("rejected_entry_diagnostic", {})
     compact["held_out_counterfactuals"] = {
         name: {key: row[key] for key in brief_fields}
         for name, row in result["held_out"]["counterfactuals"].items()

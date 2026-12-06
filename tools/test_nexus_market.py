@@ -17,7 +17,7 @@ from nexus_market.ledger import Ledger, cents
 from nexus_market.market import Trade, candles, evidence, shrine_trade, signal
 from nexus_market.providers import (POOL_DISCRIMINATOR, PUMPSWAP, TOKEN_PROGRAMS, WSOL,
                                     base58, liquidity_sample, reserves, verify_pool)
-from nexus_market.research import codex_brief, experiment, replay
+from nexus_market.research import codex_brief, experiment, opportunity_outcomes, replay
 
 MINT = base58(bytes([2])*32)
 POOL = base58(bytes([3])*32)
@@ -243,6 +243,18 @@ class LedgerTest(unittest.TestCase):
         result = replay(START, START+120000, rows, health)
         self.assertEqual(result["metrics"]["MOMENTUM"]["entries"], 0)
         self.assertEqual(result["metrics"]["CASH"]["closed"], 0)
+
+    def test_rejected_entry_diagnostic_uses_later_prices_and_rejects_gaps(self):
+        later = [trade(2, 2, seen_delay=500), trade(64, 3, seen_delay=500)]
+        cases = []
+        result = opportunity_outcomes([(START, POOL)], START+75000, later, [], cases)
+        self.assertEqual(result["outcomes"], {"EVALUATED": 1})
+        self.assertGreater(result["mean_net_return"], 0)
+        self.assertEqual(cases[0][-1]["entry_trade"], "2")
+        result = opportunity_outcomes([(START, POOL)], START+75000, later,
+                                      [(START+10000, "DISCONNECT", None)], [])
+        self.assertEqual(result["outcomes"], {"CONNECTION_GAP": 1})
+        self.assertIsNone(result["mean_net_return"])
 
     def test_archive_import_is_read_only_and_idempotent(self):
         folder = self.directory/"recording"
