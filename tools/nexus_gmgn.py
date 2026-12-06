@@ -214,7 +214,11 @@ def intel_project(action,data,address,now):
         key=(tx,mint,wallet,side)
         if key in seen:continue
         seen.add(key)
+        maker=r.get("maker_info")
+        handle=maker.get("twitter_username") if isinstance(maker,dict) else None
+        handle=handle.lstrip("@").lower() if isinstance(handle,str) and re.fullmatch(r"[A-Za-z0-9_]{1,15}",handle.lstrip("@")) else None
         out.append({"address":mint,"wallet":wallet,"symbol":label(tok.get("symbol")),"side":side,"timestamp":int(ts),
+                    **({"reported_x_handle":handle} if action=="kol" else {}),
                     "amount_usd":number(r.get("cost_usd" if action=="wallet_activity" else "amount_usd"),True),
                     "price_usd":number(r.get("price_usd"),True),"tx_hash":tx})
         if len(out)>=15:break
