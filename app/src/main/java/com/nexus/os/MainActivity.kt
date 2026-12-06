@@ -116,6 +116,12 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
     var taskDelete by remember { mutableStateOf<Int?>(null) }
     val bridge = remember { NexusChatState(ctx.applicationContext) }
     val chatScope = rememberCoroutineScope()
+    LaunchedEffect(bridge) {
+        if(bridge.savedPairing && !bridge.connected && !bridge.busy){
+            bridge.busy=true
+            try{bridge.reconnectSaved()}catch(e:kotlinx.coroutines.CancellationException){throw e}catch(_:Exception){bridge.error=if(arabic)"شغّل جسر Nexus ثم اضغط إعادة الاتصال المحفوظ" else "Start Nexus bridge and reconnect saved pairing"}finally{bridge.busy=false}
+        }
+    }
     var tasks by remember { mutableStateOf(loadTasks(ctx)) }
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
     var battery by remember { mutableStateOf<Int?>(null) }
@@ -313,7 +319,7 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                             }else false
                         }
                         "updates" -> Glass(Modifier.fillMaxWidth()) {
-                            Text("V0.22.8 — Trader Intelligence · Build 42",style=MaterialTheme.typography.titleLarge)
+                            Text("V0.22.9 — Saved Connection · Build 43",style=MaterialTheme.typography.titleLarge)
                             Text(tr("التثبيت يدوي؛ لا تحديث تلقائي. استعمل الاستعادة للنسخ المدعومة.","Manual installation; no automatic updater. Use Recovery for supported backups."))
                             OutlinedButton(onClick={screen="recovery"}){Text(tr("الاستعادة","Recovery"))}
                         }
