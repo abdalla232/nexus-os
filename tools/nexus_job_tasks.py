@@ -7,6 +7,10 @@ import tempfile
 from pathlib import Path
 
 def run(name):
+    if name == "session_research":
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from nexus_core import review_latest
+        return review_latest(os.environ["NEXUS_RESEARCH_DB"])
     if name == "python_check":
         return {"python": platform.python_version(), "architecture": platform.machine(),
                 "json_roundtrip": json.loads(json.dumps({"ok": True}))["ok"]}
@@ -32,7 +36,7 @@ if __name__ == "__main__":
     if len(sys.argv) != 2:
         raise SystemExit(2)
     try:
-        print(json.dumps(run(sys.argv[1]), indent=2))
+        print(json.dumps(run(sys.argv[1]), separators=(",", ":"), allow_nan=False) if sys.argv[1] == "session_research" else json.dumps(run(sys.argv[1]), indent=2))
     except Exception as exc:
         if sys.argv[1] not in ("api_anything_check", "api_anything_read"):
             raise
