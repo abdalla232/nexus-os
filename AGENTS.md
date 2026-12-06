@@ -25,3 +25,6 @@
 - Nexus Paper v1 is a distinct virtual ledger, USD only, manual owner-operated entries/exits using the existing GMGN engine. No real wallet or swap endpoints. Persist balances and trade records atomically; preserve price provenance, refuse stale or unidentified prices, disclose assumed costs and unsupported execution modeling. Do not silently reset the ledger or alter other bots. No automatic strategies without a separate bounded research implementation and approval.
 
 - Owner requires Nexus AutoTrade to be separate from manual paper, watch only one or two explicitly selected Solana mints, support audited virtual top-ups without erasing losses, make evidence/thesis-driven entries and exits (no compulsory holding duration), and learn through versioned decision journals and tested candidates. Follow docs/NEXUS_AUTOTRADE_SPEC.md. Native Android execution is a target, not a verified capability. No auto activation before implementation and acceptance gates.
+
+## Owner-approved visual reference
+Use docs/NEXUS_DESIGN_SYSTEM.md for all new and revised native Compose screens. Preserve functional controls, accessible contrast, localization and existing storage. The visual mockups are style references, not evidence of live balances or implemented features. Paper and research screens should include actual chart data, not illustrative candles.

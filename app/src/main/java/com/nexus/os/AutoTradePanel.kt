@@ -116,6 +116,9 @@ private fun autoReason(reason:String,ar:Boolean):String=if(!ar)reason else when(
     var latest by remember{mutableStateOf<Map<String,AutoRow>>(emptyMap())}
     var quotes by remember{mutableStateOf<Map<String,AutoQuote>>(emptyMap())}
     var quoteNow by remember{mutableLongStateOf(System.currentTimeMillis())}
+    val chart=remember{TradeChartState()}
+    var chartEnabled by remember{mutableStateOf(true)}
+    LaunchedEffect(first,second){if(chart.mint !in listOf(first,second)||chart.mint.isBlank())chart.select(first,chart.frame)}
     LaunchedEffect(running){while(running){quoteNow=System.currentTimeMillis();delay(1000)}}
     val prefs=remember(context){context.getSharedPreferences("auto_selection_v1",Context.MODE_PRIVATE)}
     LaunchedEffect(Unit){
@@ -152,6 +155,7 @@ private fun autoReason(reason:String,ar:Boolean):String=if(!ar)reason else when(
                     if(e!=null&&price!=null&&price>0&&!e.cached&&now-e.time in 0L..10_000L){
                         quotes=quotes+(mint to AutoQuote(price,e.time,j.optLong("elapsed_ms",-1).takeIf{it>=0}))
                         quoteNow=now
+                        chart.quote(mint,price,e.time,now)
                     }else{
                         quotes=quotes-mint
                     }
@@ -175,11 +179,16 @@ private fun autoReason(reason:String,ar:Boolean):String=if(!ar)reason else when(
                     if(e.code in listOf("GUARDIAN_PAUSED","GMGN_DISABLED","GMGN_AUTH","GMGN_RATE_LIMIT","unauthorized")){running=false;break}
                 }catch(e:Exception){error=tr("توقفت المراقبة: خطأ في البيانات أو السجل","Monitoring stopped: data or ledger error");running=false;break}
                 delay(PRICE_POLL_DELAY_MS)
+                if(isActive&&running&&chartEnabled&&chart.mint==mint&&chart.due(android.os.SystemClock.elapsedRealtime())){
+                    try{refreshTradeCandles(chart,token,arabic)}catch(e:CancellationException){throw e}catch(e:Exception){error=gmgnMessage(e,arabic);running=false;break}
+                    delay(PRICE_POLL_DELAY_MS)
+                }
             }
         }
     }
+    NexusConnection(state.connected,arabic)
     ModuleHeading("auto", "Nexus AutoTrade",tr("مختبر مراقبة · لا تنفيذ صفقات","Research monitor · no trade execution"),Icons.Outlined.SmartToy)
-    ElevatedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+    NexusGlassCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
         Text(tr("محفظة التلقائي المستقلة","Independent auto wallet"),style=MaterialTheme.typography.titleMedium)
         Text(wallet?.let{autoMoney(it.cash)}?:"—",style=MaterialTheme.typography.headlineLarge)
         Text(tr("إجمالي التمويل: ","Total funding: ")+(wallet?.let{autoMoney(it.funding)}?:"—"))
@@ -195,7 +204,7 @@ private fun autoReason(reason:String,ar:Boolean):String=if(!ar)reason else when(
             }
         },enabled=wallet!=null&&!fundingBusy&&!running&&cents in 1..MAX_CENTS,modifier=Modifier.fillMaxWidth()){Text(tr("إضافة رصيد افتراضي","Add virtual funds"))}
     }}
-    Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+    NexusGlassCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
         Text(tr("العملات المختارة (حد أقصى 2)","Selected mints (max 2)"),style=MaterialTheme.typography.titleMedium)
         OutlinedTextField(first,{first=it.trim().take(44)},singleLine=true,label={Text(tr("عقد العملة الأولى","First mint"))},enabled=!running,modifier=Modifier.fillMaxWidth())
         OutlinedTextField(second,{second=it.trim().take(44)},singleLine=true,label={Text(tr("عقد العملة الثانية (اختياري)","Second mint (optional)"))},enabled=!running,modifier=Modifier.fillMaxWidth())
@@ -204,13 +213,15 @@ private fun autoReason(reason:String,ar:Boolean):String=if(!ar)reason else when(
         Button(onClick={
             if(running)running=false else{
                 prefs.edit().putString("first",first).putString("second",second).apply()
-                latest=emptyMap();quotes=emptyMap();error="";running=true
+                latest=emptyMap();quotes=emptyMap();chart.clear();error="";running=true
             }
         },enabled=running||valid&&state.connected&&wallet!=null&&!fundingBusy,modifier=Modifier.fillMaxWidth()){
             Text(if(running)tr("إيقاف المراقبة","Stop monitoring")else tr("بدء المراقبة التجريبية","Start research monitor"))
         }
         Text(tr("تحديث السعر: طلب واحد كل 3.5 ثوانٍ على الأقل بالإضافة لزمن الجلب، بالتناوب عند اختيار عملتين. التحليل كل 35 ثانية على الأقل لكل عملة. أوقف أي بوت يستخدم الحصة نفسها قبل البدء. لا تشغيل خلفي أو صفقات.","Price polling: one request at least 3.5s apart plus fetch time, alternating for two mints. Research sampling at least every 35s per mint. Stop other bots sharing this quota before starting. No background operation or trades."),style=MaterialTheme.typography.labelSmall)
         Text(tr("عمر السعر لدى المصدر غير معروف؛ العمر أدناه منذ الاستلام فقط.","Provider price age unknown; age below is since retrieval only."),style=MaterialTheme.typography.labelSmall)
+        if(!running&&!state.connected)Text(tr("اربط جسر Termux لتفعيل المراقبة.","Pair Termux to enable monitoring."),color=MaterialTheme.colorScheme.error)
+        else if(!running&&!valid)Text(tr("أدخل عقد سولانا صالحاً دون تكرار.","Enter a valid, distinct Solana mint."),style=MaterialTheme.typography.labelMedium)
         if(running)listOf(first,second).filter{it.isNotBlank()}.forEach{mint->
             val q=quotes[mint]
             val age=q?.let{quoteNow-it.retrieved}
@@ -226,11 +237,20 @@ private fun autoReason(reason:String,ar:Boolean):String=if(!ar)reason else when(
             Text(r.action+" · "+autoReason(r.reason,arabic),style=MaterialTheme.typography.bodyMedium)
         }
     }}
+    if(validSolanaMint(first)){
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+            listOf(first,second).filter{validSolanaMint(it)}.distinct().forEach{mint->FilterChip(selected=chart.mint==mint,onClick={chart.select(mint,chart.frame)},label={Text(mint.take(6)+"…")},modifier=Modifier.weight(1f))}
+        }
+        Row(Modifier.fillMaxWidth()){Text(tr("تحديث الشموع أثناء المراقبة","Refresh candles while monitoring"),modifier=Modifier.weight(1f));Switch(checked=chartEnabled,onCheckedChange={chartEnabled=it})}
+        TradeChartView(chart,arabic,running,quoteNow,{chart.select(chart.mint,it)})
+    }
     NexusSection(tr("سجل القرارات","Decision journal"),(wallet?.count?:0).toString())
     wallet?.journal?.forEach{r->
-        Card(Modifier.fillMaxWidth()){Column(Modifier.padding(10.dp)){
-            Text(r.action+" · "+autoReason(r.reason,arabic))
-            Text(r.mint.take(8)+"…"+r.mint.takeLast(4)+" · "+java.text.SimpleDateFormat("HH:mm:ss",Locale.US).format(java.util.Date(r.time)),style=MaterialTheme.typography.labelSmall)
+        NexusGlassCard(Modifier.fillMaxWidth()){Column(Modifier.padding(10.dp)){
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                Surface(shape=MaterialTheme.shapes.small,color=MaterialTheme.colorScheme.primaryContainer){Text(r.action,modifier=Modifier.padding(8.dp),style=MaterialTheme.typography.labelMedium)}
+                Column(Modifier.weight(1f)){Text(autoReason(r.reason,arabic),style=MaterialTheme.typography.titleMedium);Text(r.mint.take(8)+"…"+r.mint.takeLast(4)+" · "+java.text.SimpleDateFormat("HH:mm:ss",Locale.US).format(java.util.Date(r.time)),style=MaterialTheme.typography.labelSmall)}
+            }
         }}
     }
     Text(tr("الإشارات للدراسة فقط، لا تعلّم ذاتي أو استراتيجية مثبتة. لا تُستخدم البيانات الناقصة لتنفيذ صفقات.","Research signals only; no self-training or proven strategy. Missing evidence never executes a trade."),style=MaterialTheme.typography.labelSmall)
