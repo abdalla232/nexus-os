@@ -29,7 +29,7 @@ def mission_status(db, session):
             "policy":GOALS[row[0]],"paper_only":True}
 
 
-def finalize_mission(db, session, report, social):
+def finalize_mission(db, session, report, social, *, quote=None, failure=None):
     mission=mission_status(db,session)
     if mission is None:
         return
@@ -38,6 +38,7 @@ def finalize_mission(db, session, report, social):
              "fills":report["fills"],"top_reasons":report["reasons"][:5],
              "open_at_review":report["open_at_review"],
              "replay_eligible":report["replay_eligible"],"social":social,
-             "promotion_allowed":False}
+             "promotion_allowed":False,"failure":failure,
+             "quote_observation":{k:v for k,v in quote.items() if k!="chart"} if quote else None}
     db.execute("UPDATE missions SET summary=? WHERE session=? AND summary IS NULL",
                (json.dumps(summary,allow_nan=False,separators=(",",":")),session))

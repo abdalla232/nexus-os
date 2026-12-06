@@ -65,7 +65,8 @@ def base58(raw):
     return "1"*(len(raw)-len(raw.lstrip(b"\0"))) + result
 
 
-def verify_pool(mint, pool, read=rpc):
+def inspect_pool(mint, pool, read=rpc):
+    """Verify exact PumpSwap account and both mint/vault identities, not a symbol."""
     if not valid_mint(mint) or not valid_mint(pool) or mint == WSOL:
         raise ValueError("POOL_IDENTITY")
     result = read("getAccountInfo", [pool, dict(encoding="base64", commitment="confirmed")])
@@ -75,10 +76,51 @@ def verify_pool(mint, pool, read=rpc):
     raw = base64.b64decode(account["data"][0], validate=True)
     if len(raw) < 203 or raw[:8] != POOL_DISCRIMINATOR:
         raise ValueError("POOL_LAYOUT")
-    if base58(raw[43:75]) != mint or base58(raw[75:107]) != WSOL:
+    left, right = base58(raw[43:75]), base58(raw[75:107])
+    if left == right or mint not in (left,right):
         raise ValueError("POOL_MINT")
-    return dict(mint=mint, pool=pool, base_vault=base58(raw[139:171]),
-                sol_vault=base58(raw[171:203]), verified_slot=result["context"]["slot"])
+    left_vault,right_vault=base58(raw[139:171]),base58(raw[171:203])
+    if left_vault==right_vault:
+        raise ValueError("POOL_VAULTS")
+    forward=left==mint
+    return dict(mint=mint,pool=pool,base_vault=left_vault if forward else right_vault,
+                quote_vault=right_vault if forward else left_vault,quote_mint=right if forward else left,
+                token_first=forward,verified_slot=result["context"]["slot"])
+
+
+def verify_pool(mint, pool, read=rpc):
+    result=inspect_pool(mint,pool,read)
+    if result["quote_mint"] != WSOL or not result["token_first"]:
+        raise ValueError("POOL_MINT")
+    return dict(mint=mint,pool=pool,base_vault=result["base_vault"],
+                sol_vault=result["quote_vault"],verified_slot=result["verified_slot"])
+
+
+def quote_reserves(pool, read=rpc):
+    """Read both vault balances in native units; no inference from price symbols."""
+    result=read("getMultipleAccounts",[[pool["base_vault"],pool["quote_vault"]],
+        dict(encoding="jsonParsed",commitment="confirmed",minContextSlot=pool["verified_slot"])])
+    slot=result["context"]["slot"]
+    rows=result["value"]
+    if len(rows)!=2 or slot<pool["verified_slot"]:
+        raise ValueError("VAULT_SCHEMA")
+    balances=[]
+    for row,expected in zip(rows,(pool["mint"],pool["quote_mint"])):
+        if not row or row.get("owner") not in TOKEN_PROGRAMS:
+            raise ValueError("VAULT_PROGRAM")
+        parsed=row["data"]["parsed"]
+        info=parsed["info"]
+        token=info["tokenAmount"]
+        decimals,amount=token["decimals"],token["amount"]
+        if (parsed.get("type")!="account" or info["mint"]!=expected or info["owner"]!=pool["pool"]
+                or type(decimals) is not int or not 0<=decimals<=18
+                or (expected==WSOL and decimals!=9)
+                or not isinstance(amount,str) or len(amount)>20 or not amount.isascii()
+                or not amount.isdecimal() or not 0<int(amount)<2**64):
+            raise ValueError("VAULT_IDENTITY")
+        balances.append(Decimal(amount).scaleb(-decimals))
+    return dict(slot=slot,base_reserve=float(balances[0]),quote_reserve=float(balances[1]),
+                quote_per_token=float(balances[1]/balances[0]))
 
 
 def reserves(pool, read=rpc):

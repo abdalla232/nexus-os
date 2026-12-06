@@ -17,6 +17,9 @@ import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.outlined.Description
@@ -83,6 +86,10 @@ internal class NexusChatState(context: Context) {
     var proposal by mutableStateOf<AgentProposal?>(null)
     var agentJob by mutableStateOf<String?>(null)
     var agentBusy by mutableStateOf(false)
+    var chatMissionId by mutableStateOf<String?>(null)
+    var chatMissionMint by mutableStateOf("")
+    var chatMissionSnapshot by mutableStateOf<JSONObject?>(null)
+    var chatMissionRenew by mutableStateOf(false)
     private fun load(): List<ChatSession> = runCatching {
         val a = JSONArray(prefs.getString("sessions", "[]") ?: "[]")
         List(a.length()) { i ->
@@ -152,6 +159,7 @@ internal class NexusChatState(context: Context) {
     }
     fun disconnect(){
         connected=false;token="";proposal=null;agentJob=null;localOnly=true
+        chatMissionRenew=false;chatMissionId=null;chatMissionSnapshot=null;chatMissionMint=""
         models=emptyList();model="";effort="";fast=false
     }
 }
@@ -250,9 +258,35 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
     var editSnapshot by remember(state.selected) { mutableStateOf(false) }
     var rememberCode by remember { mutableStateOf(false) }
     var pairingInput by remember { mutableStateOf("") }
+    var pendingMission by remember { mutableStateOf<TokenMissionCommand?>(null) }
+    val lifecycle=LocalLifecycleOwner.current.lifecycle
+    var foreground by remember(lifecycle){mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))}
+    DisposableEffect(lifecycle){
+        val observer=LifecycleEventObserver{_,event->
+            if(event==Lifecycle.Event.ON_START)foreground=true
+            if(event==Lifecycle.Event.ON_STOP){foreground=false;state.chatMissionRenew=false}
+        }
+        lifecycle.addObserver(observer)
+        onDispose{lifecycle.removeObserver(observer);foreground=false;state.chatMissionRenew=false}
+    }
+    LaunchedEffect(state.chatMissionId,state.token,foreground,state.chatMissionRenew){
+        val id=state.chatMissionId?:return@LaunchedEffect
+        if(!foreground||!state.connected)return@LaunchedEffect
+        do{
+            try{
+                val body=JSONObject().put("session",id).put("mint",state.chatMissionMint).put("frame",15)
+                if(state.chatMissionRenew)body.put("lease",true)
+                val result=marketBridgeRequest(state.token,"market/status",body)
+                if(result.optJSONObject("last_session")?.optString("id")!=id)break
+                state.chatMissionSnapshot=result
+                if(!result.optBoolean("active")){state.chatMissionRenew=false;break}
+            }catch(e:CancellationException){throw e}catch(e:Exception){state.error=e.message?:"Mission status unavailable";state.chatMissionRenew=false;break}
+            delay(1500)
+        }while(isActive)
+    }
     LaunchedEffect(state.prompt) { if(state.prompt.isBlank()) editSnapshot=false }
-    LaunchedEffect(state.sent,state.selected,state.current.turns.size,state.proposal,state.agentJob,state.agentBusy){
-        val count=state.current.turns.size+(if(state.sent.isNotBlank())1 else 0)+(if(state.connected&&(state.proposal!=null||state.agentJob!=null||state.agentBusy))1 else 0)
+    LaunchedEffect(state.sent,state.selected,state.current.turns.size,state.proposal,state.agentJob,state.agentBusy,state.chatMissionId){
+        val count=state.current.turns.size+(if(state.sent.isNotBlank())1 else 0)+(if(state.connected&&(state.proposal!=null||state.agentJob!=null||state.agentBusy))1 else 0)+(if(state.chatMissionSnapshot!=null)1 else 0)
         if(count>0)list.scrollToItem(count-1)
     }
     // Follow streaming only while the reader remains near the bottom.
@@ -268,6 +302,8 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
     fun send() {
         val prompt = state.prompt.trim()
         if (prompt.isBlank() || state.busy || state.agentBusy || !state.connected) return
+        val mission=tokenMissionCommand(prompt)
+        if(mission!=null){pendingMission=mission;return}
         val past = JSONArray()
         state.current.turns.forEach { past.put(JSONObject().put("user", it.user).put("assistant", it.assistant)) }
         val request = uid()
@@ -363,6 +399,16 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
             if(state.sent.isNotBlank())item{
                 TurnCard(state.sent,state.reply.ifBlank{if(state.busy)status.ifBlank{tr("جارٍ المعالجة…","Working…")}else tr("لا يوجد رد مكتمل","No completed response")},arabic,streaming=state.busy,copyUser={clipboard.setText(AnnotatedString(state.sent))}){clipboard.setText(AnnotatedString(ChatPresentation.displayAnswer(state.reply,state.busy)))}
             }
+            state.chatMissionSnapshot?.let{mission->item(key="market-mission"){
+                AgentMissionCard(mission,arabic,state.agentBusy){
+                    val id=state.chatMissionId
+                    if(id!=null&&!state.agentBusy&&state.connected){
+                        state.chatMissionRenew=false;state.agentBusy=true
+                        scope.launch{try{state.chatMissionSnapshot=marketBridgeRequest(state.token,"market/stop",JSONObject().put("session",id))}
+                            catch(e:CancellationException){throw e}catch(e:Exception){state.error=e.message?:"Stop not confirmed; lease expires"}finally{state.agentBusy=false}}
+                    }
+                }
+            }}
             if(state.connected&&(state.proposal!=null||state.agentJob!=null||state.agentBusy))item(key="agent-action"){
                 AgentActionPanel(state,arabic,scope)
             }
@@ -412,6 +458,26 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
             }
         }
     }
+    pendingMission?.let{mission->AlertDialog(onDismissRequest={pendingMission=null},title={Text(tr("موافقة مهمة العملة","Approve token mission"))},text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+        TechnicalText(mission.mint)
+        Text(if(mission.goal=="paper")tr("محاكاة ورقية MOMENTUM لمجمع SOL المتحقق فقط؛ المجمعات الأخرى مراقبة دون تنفيذ.","MOMENTUM paper simulation only for verified SOL pools; other pools observation only.")else tr("مراقبة وتحليل دون صفقات.","Observation and analysis without entries."))
+        Text(tr("جلسة حتى 15 دقيقة أثناء فتح المحادثة. تستخدم GMGN وRPC ومصدر X المصرح عند تفعيله. لا استدعاء Codex ولا تداول حقيقي. عند مغادرة الشاشة تنتهي مهلة الجلسة.","Up to 15 minutes while chat is open. Uses GMGN, RPC and authorized X when enabled. No Codex turn or live orders. Leaving chat lets the session lease expire."),style=MaterialTheme.typography.bodySmall)
+    }},confirmButton={TextButton(enabled=idle&&foreground&&state.connected&&state.chatMissionSnapshot?.optBoolean("active")!=true,onClick={
+        val command=state.prompt.trim();val owner=state.selected;val token=state.token
+        pendingMission=null;state.agentBusy=true;state.error=""
+        scope.launch{
+            try{
+                val result=marketBridgeRequest(token,"market/mission",JSONObject().put("mint",mission.mint).put("goal",mission.goal).put("approved",true))
+                val id=result.optJSONObject("mission")?.optString("session").orEmpty()
+                check(id.isNotBlank()&&result.optJSONObject("last_session")?.optString("id")==id)
+                state.chatMissionMint=mission.mint;state.chatMissionSnapshot=result;state.chatMissionId=id
+                state.chatMissionRenew=foreground&&state.connected&&state.token==token
+                state.lastRoute="local";state.stage="done"
+                if(state.selected==owner){state.complete(command,tr("تم قبول مهمة العملة. النتائج الفعلية تظهر في بطاقة المحرك، وليس في تقدير نصي.","Token mission accepted. Actual results appear in the engine card, not an estimated text response."));state.prompt="";state.sent="";state.reply=""}
+            }catch(e:CancellationException){throw e}catch(e:Exception){state.error=tr("تعذر تأكيد بدء المهمة: ","Mission start not confirmed: ")+(e.message?:"")}
+            finally{state.agentBusy=false}
+        }
+    }){Text(tr("ابدأ","Start"))}},dismissButton={TextButton(onClick={pendingMission=null}){Text(tr("إلغاء","Cancel"))}})}
     if(connectionDialog)AlertDialog(onDismissRequest={if(!state.busy)connectionDialog=false},title={Text(tr("اتصال Nexus","Nexus connection"))},text={
         Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
             if(state.connected){
@@ -444,6 +510,8 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
     if(tools)AlertDialog(onDismissRequest={tools=false},title={Text(tr("أدوات Nexus","Nexus tools"))},text={
         Column(Modifier.heightIn(max=420.dp).verticalScroll(rememberScrollState())){
             val actions=listOf(
+                tr("مراقبة عملة (أضف العقد)","Observe token (append mint)") to "/observe ",
+                tr("محاكاة ورقية (أضف العقد)","Paper mission (append mint)") to "/paper ",
                 tr("الأدوات المتاحة","Available tools") to "/tools",
                 tr("فحص البيئة","Check environment") to "/check environment",
                 tr("التخطيط المتكيف","Adaptive planning") to "/check adaptive",
