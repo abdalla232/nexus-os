@@ -33,3 +33,7 @@ Native Android SQLite treasury and journal, independent of manual Termux ledger.
 
 ## Fast foreground price-monitor candidate
 Price display polling is separated from AutoTrade research/journal sampling. Explicit Start runs one sequential GMGN info request, then waits 3.5s before the next request, alternating at most two selected mints. Research policy and thresholds are unchanged; journal sample cadence is at least 35s per mint, so faster display updates do not independently trigger strategy decisions. The manual Paper panel additionally offers explicit optional foreground mark refresh for at most two existing positions; stops on errors, tab change, lifecycle stop, or disconnection. No simulated orders are added. Existing 3s backend interval and account cooldown remain; no quota coordination with external bots is implied. Stop external bots using the same quota before polling. Display retrieval age and request latency separately; market source timestamp remains unknown. No APK or on-device validation performed for this candidate.
+
+## Termux market engine candidate
+
+The AutoTrade Paper engine tab uses the existing authenticated Termux bridge for a bounded, explicitly started Shrine session. It persists a separate USD treasury, positions, fills, evidence, and research experiments. The GMGN monitor remains available with its existing native ledger. Termux-backed operation uses the local feature flag and the owner starts each paper session in the app. [Setup and verification](NEXUS_MARKET_ENGINE.md)

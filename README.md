@@ -13,3 +13,5 @@ gradle :app:assembleDebug :app:lintDebug
 Expected APK: app/build/outputs/apk/debug/app-debug.apk. A debug APK is for testing only. Build/install results must be recorded independently.
 
 See docs/ARCHITECTURE.md and docs/ROADMAP.md. Original Termux and existing projects must remain unchanged.
+
+[AutoTrade market engine setup, replay and verification](docs/NEXUS_MARKET_ENGINE.md)
