@@ -253,11 +253,11 @@ private fun paperTime(ms:Long)=SimpleDateFormat("MM-dd HH:mm:ss",Locale.US).form
                     PaperMetric(tr("ربح/خسارة تقديرية","Est. P&L"),paperUsd(p.optLong("unrealized")),color=pnlColor(p.optLong("unrealized")))
                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
                         OutlinedButton(onClick={request("mark",JSONObject().put("id",id).put("approved",true))},enabled=enabled,modifier=Modifier.weight(1f)){Text(tr("تحديث السعر","Refresh mark"))}
-                        Button(onClick={pendingAction="close";pending=JSONObject().put("id",id).put("approved",true)},enabled=enabled,modifier=Modifier.weight(1f)){Text(tr("إغلاق ورقي","Paper close"))}
+                        Button(onClick={autoMarks=false;pendingAction="close";pending=JSONObject().put("id",id).put("approved",true)},enabled=enabled,modifier=Modifier.weight(1f).heightIn(min=48.dp),shape=MaterialTheme.shapes.medium){Text(tr("إغلاق ورقي","Paper close"))}
                     }
                 }}
             }}
-            OutlinedButton(onClick={tab=1},enabled=!busy,modifier=Modifier.fillMaxWidth()){Text(tr("فتح صفقة افتراضية","Open paper trade"))}
+            NexusAction(tr("فتح صفقة افتراضية","Open paper trade"),Icons.Outlined.Add,{autoMarks=false;tab=1},Modifier.fillMaxWidth(),!busy)
         }
         1->NexusGlassCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Text(tr("فتح مركز افتراضي","Open virtual position"),style=MaterialTheme.typography.titleLarge)
@@ -275,9 +275,10 @@ private fun paperTime(ms:Long)=SimpleDateFormat("MM-dd HH:mm:ss",Locale.US).form
             val b=budget.toDoubleOrNull();val f=fee.toDoubleOrNull();val s=slip.toDoubleOrNull()
             val valid=b!=null&&b.isFinite()&&b>=.01&&b<=((wallet?.optLong("cash")?:0L)/1000000.0)&&f!=null&&f.isFinite()&&f in 0.0..10.0&&s!=null&&s.isFinite()&&s in 0.0..20.0&&validSolanaMint(mint)
             Button(onClick={
+                chartRunning=false;autoMarks=false
                 pendingAction="open"
                 pending=JSONObject().put("id",UUID.randomUUID().toString()).put("mint",mint).put("budget",budget).put("fee",fee).put("slippage",slip).put("approved",true)
-            },enabled=enabled&&wallet!=null&&valid,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text(tr("شراء ورقي","Paper buy"))}
+            },enabled=enabled&&wallet!=null&&valid,modifier=Modifier.fillMaxWidth().heightIn(min=52.dp),shape=MaterialTheme.shapes.medium){Icon(Icons.Outlined.Add,null);Spacer(Modifier.width(6.dp));Text(tr("شراء ورقي","Paper buy"),fontWeight=FontWeight.Bold)}
             OutlinedButton(onClick=openMarket,enabled=!busy,modifier=Modifier.fillMaxWidth()){Text(tr("اختيار عملة من GMGN","Choose token from GMGN"))}
         }}
         3->{

@@ -119,7 +119,7 @@ private fun autoReason(reason:String,ar:Boolean):String=if(!ar)reason else when(
     val chart=remember{TradeChartState()}
     var chartEnabled by remember{mutableStateOf(true)}
     LaunchedEffect(first,second){if(chart.mint !in listOf(first,second)||chart.mint.isBlank())chart.select(first,chart.frame)}
-    LaunchedEffect(running){while(running){quoteNow=System.currentTimeMillis();delay(1000)}}
+    LaunchedEffect(Unit){while(isActive){quoteNow=System.currentTimeMillis();delay(1000)}}
     val prefs=remember(context){context.getSharedPreferences("auto_selection_v1",Context.MODE_PRIVATE)}
     LaunchedEffect(Unit){
         first=if(validSolanaMint(initialMint))initialMint else prefs.getString("first","").orEmpty()
@@ -208,16 +208,14 @@ private fun autoReason(reason:String,ar:Boolean):String=if(!ar)reason else when(
         Text(tr("العملات المختارة (حد أقصى 2)","Selected mints (max 2)"),style=MaterialTheme.typography.titleMedium)
         OutlinedTextField(first,{first=it.trim().take(44)},singleLine=true,label={Text(tr("عقد العملة الأولى","First mint"))},enabled=!running,modifier=Modifier.fillMaxWidth())
         OutlinedTextField(second,{second=it.trim().take(44)},singleLine=true,label={Text(tr("عقد العملة الثانية (اختياري)","Second mint (optional)"))},enabled=!running,modifier=Modifier.fillMaxWidth())
-        OutlinedButton(onClick=openMarket,enabled=!running,modifier=Modifier.fillMaxWidth()){Text(tr("اختيار من GMGN","Choose from GMGN"))}
+        NexusAction(tr("اختيار من GMGN","Choose from GMGN"),Icons.Outlined.Search,openMarket,Modifier.fillMaxWidth(),!running,false)
         if(running)LinearProgressIndicator(Modifier.fillMaxWidth())
-        Button(onClick={
+        NexusAction(if(running)tr("إيقاف المراقبة","Stop monitoring")else tr("بدء المراقبة التجريبية","Start research monitor"),if(running)Icons.Outlined.Close else Icons.Outlined.PlayArrow,{
             if(running)running=false else{
                 prefs.edit().putString("first",first).putString("second",second).apply()
                 latest=emptyMap();quotes=emptyMap();chart.clear();error="";running=true
             }
-        },enabled=running||valid&&state.connected&&wallet!=null&&!fundingBusy,modifier=Modifier.fillMaxWidth()){
-            Text(if(running)tr("إيقاف المراقبة","Stop monitoring")else tr("بدء المراقبة التجريبية","Start research monitor"))
-        }
+        },Modifier.fillMaxWidth(),running||valid&&state.connected&&wallet!=null&&!fundingBusy)
         Text(tr("تحديث السعر: طلب واحد كل 3.5 ثوانٍ على الأقل بالإضافة لزمن الجلب، بالتناوب عند اختيار عملتين. التحليل كل 35 ثانية على الأقل لكل عملة. أوقف أي بوت يستخدم الحصة نفسها قبل البدء. لا تشغيل خلفي أو صفقات.","Price polling: one request at least 3.5s apart plus fetch time, alternating for two mints. Research sampling at least every 35s per mint. Stop other bots sharing this quota before starting. No background operation or trades."),style=MaterialTheme.typography.labelSmall)
         Text(tr("عمر السعر لدى المصدر غير معروف؛ العمر أدناه منذ الاستلام فقط.","Provider price age unknown; age below is since retrieval only."),style=MaterialTheme.typography.labelSmall)
         if(!running&&!state.connected)Text(tr("اربط جسر Termux لتفعيل المراقبة.","Pair Termux to enable monitoring."),color=MaterialTheme.colorScheme.error)

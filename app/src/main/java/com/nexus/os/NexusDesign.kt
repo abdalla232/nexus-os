@@ -89,8 +89,8 @@ internal fun moduleTint(id:String):Color=when(id){
     fun tr(a:String,e:String)=if(arabic)a else e
     val entries=listOf(Triple("home",tr("الرئيسية","Home"),Icons.Outlined.Home),Triple("apps",tr("التطبيقات","Apps"),Icons.Outlined.Apps),
         Triple("ai","Codex",Icons.Outlined.SmartToy),Triple("gmgn",tr("السوق","Market"),Icons.Outlined.ShowChart),Triple("activity",tr("النشاط","Activity"),Icons.Outlined.Notifications))
-    Surface(Modifier.fillMaxWidth().padding(top=5.dp,bottom=4.dp),shape=RoundedCornerShape(24.dp),color=MaterialTheme.colorScheme.surface,
-        border=androidx.compose.foundation.BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant),tonalElevation=2.dp){
+    Surface(Modifier.fillMaxWidth().padding(top=6.dp,bottom=5.dp),shape=RoundedCornerShape(28.dp),color=MaterialTheme.colorScheme.surface.copy(alpha=.94f),
+        border=androidx.compose.foundation.BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant),shadowElevation=3.dp,tonalElevation=1.dp){
         Row(Modifier.fillMaxWidth().padding(4.dp),horizontalArrangement=Arrangement.spacedBy(2.dp)){
             entries.forEach{(id,title,icon)->
                 val active=screen==id||(id=="gmgn"&&screen in listOf("trading","paper","auto"))
