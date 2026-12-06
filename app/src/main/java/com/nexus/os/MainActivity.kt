@@ -94,7 +94,7 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
     var arabic by remember { mutableStateOf(prefs.getBoolean("arabic",true)) }
     var dark by remember { mutableStateOf(prefs.getBoolean("dark",false)) }
     var screen by remember { mutableStateOf("home") }
-    var accent by remember { mutableIntStateOf(prefs.getInt("experience_accent",0).coerceIn(0,3)) }
+    var accent by remember { mutableIntStateOf(prefs.getInt("experience_accent",2).coerceIn(0,3)) }
     var compact by remember { mutableStateOf(prefs.getBoolean("experience_compact",true)) }
     var showClock by remember { mutableStateOf(prefs.getBoolean("experience_clock",true)) }
     var showWidgets by remember { mutableStateOf(prefs.getBoolean("experience_widgets",true)) }
@@ -132,18 +132,18 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
     val colors=nexusColors(dark,accent)
     MaterialTheme(colorScheme=colors,shapes=NexusShapes,typography=NexusTypography) {
         CompositionLocalProvider(LocalLayoutDirection provides if(arabic) LayoutDirection.Rtl else LayoutDirection.Ltr) {
-            val background=if(dark) listOf(Color(0xff17182b),androidx.compose.ui.graphics.lerp(Color(0xff17182b),colors.primary,.16f))
-            else listOf(androidx.compose.ui.graphics.lerp(Color(0xfff2f4fa),colors.primary,.23f),androidx.compose.ui.graphics.lerp(Color(0xfff8f6fc),colors.primary,.12f),androidx.compose.ui.graphics.lerp(Color(0xfff2f4fa),colors.primary,.28f))
+            val background=if(dark) listOf(colors.background,androidx.compose.ui.graphics.lerp(colors.background,colors.primary,.09f))
+            else listOf(androidx.compose.ui.graphics.lerp(colors.background,colors.primary,.13f),colors.surface,androidx.compose.ui.graphics.lerp(colors.background,colors.primary,.16f))
             Column(Modifier.fillMaxSize().background(Brush.verticalGradient(background)).safeDrawingPadding().imePadding().padding(horizontal=if(compact)12.dp else 16.dp)) {
                 Row(Modifier.fillMaxWidth().padding(vertical=if(compact)6.dp else 12.dp),verticalAlignment=Alignment.CenterVertically) {
-                    if(screen!="home") IconButton(onClick={screen="home"}) { Icon(Icons.Outlined.Home,tr("الرئيسية","Home")) }
+                    if(screen!="home") NexusHeaderAction(Icons.Outlined.Home,tr("الرئيسية","Home")){screen="home"}
                     else Box(Modifier.size(42.dp).clip(RoundedCornerShape(14.dp)).background(colors.primary),contentAlignment=Alignment.Center){Text("N",fontSize=27.sp,fontWeight=FontWeight.Bold,color=colors.onPrimary)}
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
                         Text(if(screen=="home") "Nexus OS" else if(screen=="tasks") tr("المهام","Tasks") else if(screen=="scripts") tr("السكربتات","Scripts") else if(screen=="jobs") tr("سجل التنفيذ","Jobs") else if(screen=="library") tr("مكتبتي","Library") else tiles.firstOrNull{it.id==screen}?.let{tr(it.ar,it.en)} ?: "Nexus OS",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
                         if(!compact||screen=="home")Text(tr("مساحة عملك","Your workspace"),style=MaterialTheme.typography.labelMedium,color=colors.onSurfaceVariant)
                     }
-                    IconButton(onClick={screen="settings"}) { Icon(Icons.Outlined.Settings,tr("الإعدادات","Settings")) }
+                    NexusHeaderAction(Icons.Outlined.Settings,tr("الإعدادات","Settings")){screen="settings"}
                 }
                 if (screen == "ai") {
                     NexusChat(bridge, arabic, chatScope, Modifier.weight(1f).fillMaxWidth())

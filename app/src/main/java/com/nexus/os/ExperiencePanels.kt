@@ -10,7 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
-internal val ExperienceAccents=listOf(0xff57428c,0xff315b87,0xff376b60,0xff8c506a)
+internal val ExperienceAccents=listOf(0xff57428c,0xff315b87,0xff176c58,0xff8c506a)
 internal val ExperienceDarkAccents=listOf(0xffc9b8ff,0xffa8d3ff,0xff9bdecb,0xfff6b6d0)
 @Composable
 internal fun ExperienceSettings(arabic:Boolean,accent:Int,compact:Boolean,showClock:Boolean,showWidgets:Boolean,

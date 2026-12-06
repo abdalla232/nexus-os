@@ -467,20 +467,27 @@ private fun ageLabel(stamp:Long,now:Long):String{
     val source=if(r.optBoolean("cached")){if(arabic)"مخزّن مؤقتاً" else "Cached"}else{if(arabic)"وقت الجلب" else "Retrieved"}
     Text("GMGN · "+time+" · "+source+latency,style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
 }
-@Composable private fun MarketChart(r:JSONObject,arabic:Boolean){
+@Composable internal fun MarketChart(r:JSONObject,arabic:Boolean,estimate:SampleCandle?=null,entry:Double?=null){
     val a=r.optJSONArray("candles")?:return
     val rows=List(a.length().coerceAtMost(200)){a.getJSONObject(it)}
     val count=r.optInt("expected_count",60).coerceIn(1,200)
     Text(r.optString("frame","1m")+" · "+rows.size+"/"+count+" · "+(if(arabic)"مفقودة " else "Missing ")+r.optInt("missing_count",count-rows.size),style=MaterialTheme.typography.labelMedium)
     if(rows.isEmpty()){Text(if(arabic)"لا توجد شموع مغلقة في الفترة المطلوبة" else "No closed candles in this window");return}
-    val low=rows.minOf{it.getDouble("low")};val high=rows.maxOf{it.getDouble("high")}
+    val end=r.optLong("window_end_ms")
+    val live=estimate?.takeIf{it.bucket==end}
+    val entryLine=entry?.takeIf{it.isFinite()&&it>0}
+    val low=minOf(rows.minOf{it.getDouble("low")},live?.low?:Double.POSITIVE_INFINITY,entryLine?:Double.POSITIVE_INFINITY)
+    val high=maxOf(rows.maxOf{it.getDouble("high")},live?.high?:0.0,entryLine?:0.0)
     val grid=MaterialTheme.colorScheme.outlineVariant
     val origin=r.optLong("window_start_ms",rows.first().getLong("time"));val interval=r.optLong("step_ms",60000).coerceAtLeast(1L)
     val last=rows.last()
     Row(Modifier.fillMaxWidth()){MarketStat("O",marketNumber(last.metric("open")),Modifier.weight(1f));MarketStat("H",marketNumber(last.metric("high")),Modifier.weight(1f));MarketStat("L",marketNumber(last.metric("low")),Modifier.weight(1f));MarketStat("C",marketNumber(last.metric("close")),Modifier.weight(1f))}
-    Canvas(Modifier.fillMaxWidth().height(242.dp).background(Color(0xff161b24),RoundedCornerShape(8.dp))){
+    val chartBg=MaterialTheme.colorScheme.surfaceVariant
+    val axisColor=MaterialTheme.colorScheme.onSurfaceVariant
+    Text(marketNumber(high)+"  /  "+marketNumber(low),style=MaterialTheme.typography.labelSmall,color=axisColor)
+    Canvas(Modifier.fillMaxWidth().height(250.dp).background(chartBg,RoundedCornerShape(14.dp))){
         val span=(high-low).takeIf{it>0}?:high.coerceAtLeast(1e-18)
-        val step=size.width/count
+        val step=size.width/(count+if(live!=null)1 else 0)
         val h=size.height*.78f
         val maxV=rows.maxOf{it.metric("volume_tokens")?:0.0}.coerceAtLeast(1e-18)
         fun y(price:Double)=if(high==low)h/2 else (8f+(high-price)/span*(h-16f)).toFloat().coerceIn(0f,h)
@@ -489,13 +496,22 @@ private fun ageLabel(stamp:Long,now:Long):String{
             val slot=(v.getLong("time")-origin)/interval
             if(slot in 0 until count.toLong()){
                 val x=step*(slot.toFloat()+.5f);val o=v.getDouble("open");val close=v.getDouble("close")
-                val color=if(close>=o)Color(0xff32c48d) else Color(0xfff16c82)
+                val color=if(close>=o)Color(0xff16845c) else Color(0xffc95165)
                 drawLine(color,Offset(x,y(v.getDouble("high"))),Offset(x,y(v.getDouble("low"))),1.5f)
                 drawLine(color,Offset(x,y(o)),Offset(x,if(y(close)==y(o))y(close)+1f else y(close)),(step*.65f).coerceAtLeast(1f))
                 val vol=v.metric("volume_tokens")
                 if(vol!=null)drawLine(color.copy(alpha=.55f),Offset(x,size.height),Offset(x,size.height-(vol/maxV*size.height*.19f).toFloat()),(step*.65f).coerceAtLeast(1f))
             }
         }
+        if(entryLine!=null)drawLine(Color(0xff607db5),Offset(0f,y(entryLine)),Offset(size.width,y(entryLine)),strokeWidth=1.5f,pathEffect=androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(8f,5f)))
+        if(live!=null){
+            val x=step*(count+.5f)
+            val c=if(live.close>=live.open)Color(0xff16845c) else Color(0xffc95165)
+            drawLine(c.copy(alpha=.65f),Offset(x,y(live.high)),Offset(x,y(live.low)),2f)
+            drawLine(c.copy(alpha=.65f),Offset(x,y(live.open)),Offset(x,y(live.close)+if(live.open==live.close)1f else 0f),(step*.55f).coerceAtLeast(1f))
+            drawLine(c,Offset(0f,y(live.close)),Offset(size.width,y(live.close)),strokeWidth=1f,pathEffect=androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(4f,5f)))
+        }
     }
-    Text(if(arabic)"الشموع مغلقة فقط؛ الفجوات فارغة. الحجم بوحدات العملة وفق توثيق المصدر، وليس USD." else "Closed candles only; gaps stay blank. Volume is in token units per provider docs, not USD.",style=MaterialTheme.typography.labelSmall)
+    if(entryLine!=null)Text((if(arabic)"خط الدخول الورقي: " else "Paper entry: ")+marketNumber(entryLine),color=Color(0xff607db5),style=MaterialTheme.typography.labelSmall)
+    Text(if(arabic)"الشموع الرسمية مغلقة؛ الفجوات فارغة. الحجم بوحدات العملة وليس USD." else "Official closed candles; gaps stay blank. Volume in token units, not USD.",style=MaterialTheme.typography.labelSmall)
 }
