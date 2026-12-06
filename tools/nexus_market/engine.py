@@ -427,7 +427,7 @@ class MarketEngine:
                 except (OSError,ValueError,TypeError,KeyError,RuntimeError):
                     state["chart_error"]="GMGN_CANDLES_UNAVAILABLE"
             with self.lock:
-                self.quote_monitor=dict(state)
+                self.quote_monitor=dict(state,social=self.social.snapshot(mint,session))
             self.stop.wait(3)
         if not state["sample_count"]:
             raise ValueError("QUOTE_RESERVES_UNAVAILABLE")
