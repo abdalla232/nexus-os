@@ -46,7 +46,7 @@ internal object AutoExperiment{
     private val fee=BigDecimal("0.99")
     private val buy=BigDecimal("1.005")
     private val sell=BigDecimal("0.995")
-    fun fresh(e:AutoEvidence,now:Long)=!e.cached&&now-e.time in 0L..10000L&&e.price?.let{it.isFinite()&&it>0}==true
+    fun fresh(e:AutoEvidence,now:Long)=!e.cached&&now-e.time in 0L..2000L&&e.price?.let{it.isFinite()&&it>0}==true
     fun entry(strategy:String,p:AutoEvidence?,c:AutoEvidence,now:Long):Boolean{
         if(!fresh(c,now)||p==null||p.cached||p.mint!=c.mint||c.time-p.time !in 15000L..90000L)return false
         if(strategy=="MOMENTUM")return AutoPolicy.evaluate(p,c,now).action=="WATCH_ENTRY"
@@ -61,10 +61,14 @@ internal object AutoExperiment{
             currentVolume/previousVolume>=1.05&&change in .005..0.08&&count>=10&&usd>0&&c.buys/count>=.65&&c.buyUsd/usd>=.65
     }
     fun security(j:JSONObject?,mint:String,now:Long):Boolean{
-        if(j==null||j.optString("source")!="GMGN"||j.optString("action")!="security"||j.optString("address")!=mint||now-j.optLong("retrieved_ms") !in 0L..60000L)return false
+        if(j==null||j.optString("source")!="GMGN"||j.optString("action")!="security"||j.optString("address")!=mint||!j.optBoolean("identity_verified")||j.optBoolean("cached",true)||now-j.optLong("retrieved_ms") !in 0L..60000L)return false
         val m=j.optJSONObject("metrics")?:return false
         val concentration=m.optDouble("top_10_holder_rate",Double.NaN)
         return m.opt("renounced_mint")==true&&m.opt("renounced_freeze_account")==true&&m.optString("is_honeypot")=="no"&&concentration in 0.0..0.50&&m.opt("is_wash_trading")==false
+    }
+    fun budget(cash:Long,funding:Long,realized:Long,open:Int):Long{
+        if(cash<0||funding<=0||realized<=-(funding/20)||open !in 0..1)return 0
+        return minOf(500L,cash/20).takeIf{it>=100}?:0
     }
     fun quantity(cents:Long,price:Double):String{
         require(cents in 1..500&&price.isFinite()&&price>0)

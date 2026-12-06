@@ -18,7 +18,7 @@ def review_input(data,now_ms=None):
         clean={}
         for k in FIELDS:
             v=row[k]
-            if type(v) not in (int,float) or not math.isfinite(v) or not 0<=v<=1e30:raise ValueError("Invalid numeric evidence")
+            if type(v) not in (int,float) or not 0<=v<=1e30 or not math.isfinite(v):raise ValueError("Invalid numeric evidence")
             if k=="time" and (type(v) is not int or v>now):raise ValueError("Invalid time")
             if k in ("price","liquidity","cap","volume") and v<=0:raise ValueError("Missing evidence")
             clean[k]=v

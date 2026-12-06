@@ -25,7 +25,8 @@ import java.util.Locale
 private const val START_CENTS=10000L
 private const val MAX_CENTS=100000000L
 private data class AutoPosition(val mint:String,val cost:Long,val qty:String,val entry:Double,val strategy:String,val opened:Long)
-private data class AutoWallet(val cash:Long,val funding:Long,val count:Int,val journal:List<AutoRow>,val positions:List<AutoPosition>,val realized:Long,val closed:Int)
+private data class AutoWallet(val cash:Long,val funding:Long,val count:Int,val journal:List<AutoRow>,val positions:List<AutoPosition>,val realized:Long,val closed:Int,val recent:List<AutoClosed>)
+private data class AutoClosed(val mint:String,val cost:Long,val proceeds:Long,val strategy:String,val time:Long,val reason:String)
 private data class AutoRow(val mint:String,val action:String,val reason:String,val time:Long)
 private data class AutoQuote(val price:Double,val retrieved:Long,val latency:Long?)
 private const val PRICE_POLL_DELAY_MS=3500L
@@ -54,7 +55,10 @@ private class AutoStore(context:Context):SQLiteOpenHelper(context,"nexus-auto-re
         val positions=mutableListOf<AutoPosition>()
         db.rawQuery("SELECT mint,cost,qty,entry,strategy,opened FROM auto_positions",null).use{while(it.moveToNext())positions.add(AutoPosition(it.getString(0),it.getLong(1),it.getString(2),it.getDouble(3),it.getString(4),it.getLong(5)))}
         val (realized,closed)=db.rawQuery("SELECT COALESCE(SUM(proceeds-cost),0),COUNT(*) FROM auto_closed",null).use{check(it.moveToFirst());it.getLong(0) to it.getInt(1)}
-        return AutoWallet(cash,funding,count,rows,positions,realized,closed)
+        val recent=mutableListOf<AutoClosed>()
+        db.rawQuery("SELECT mint,cost,proceeds,strategy,closed,reason FROM auto_closed ORDER BY id DESC LIMIT 20",null).use{while(it.moveToNext())recent.add(AutoClosed(it.getString(0),it.getLong(1),it.getLong(2),it.getString(3),it.getLong(4),it.getString(5)))}
+        check(cash+positions.sumOf{it.cost}==funding+realized){"Auto ledger invariant"}
+        return AutoWallet(cash,funding,count,rows,positions,realized,closed,recent)
     }
     fun topup(id:String,amount:Long){
         require(amount in 1..MAX_CENTS)
@@ -73,21 +77,20 @@ private class AutoStore(context:Context):SQLiteOpenHelper(context,"nexus-auto-re
         }finally{db.endTransaction()}
     }
     // Atomic virtual ledger mutation and evidence journal. Never uses the manual ledger.
-    fun experiment(session:String,e:AutoEvidence,p:AutoEvidence?,choice:AutoStrategyChoice?,security:JSONObject?,snapshot:JSONObject,allowed:Set<String>):AutoDecision{
+    fun experiment(session:String,e:AutoEvidence,p:AutoEvidence?,choice:AutoStrategyChoice?,security:JSONObject?,snapshot:JSONObject,allowed:Set<String>,allowEntry:Boolean,manualClose:Boolean=false):AutoDecision{
         require(allowed.size in 1..2&&e.mint in allowed&&allowed.all{validSolanaMint(it)})
         val db=writableDatabase
         db.beginTransaction()
         try{
             val w=read()
-            check(w.count<20000)
             val now=System.currentTimeMillis()
             val pos=w.positions.firstOrNull{it.mint==e.mint}
             val strategy=pos?.strategy?:choice?.name?:"WAIT"
             var decision=AutoDecision("WAIT","AUTO_NO_ENTRY")
             val fresh=AutoExperiment.fresh(e,now)&&snapshot.optLong("elapsed_ms",-1) in 0L..5000L
             if(!fresh)decision=AutoDecision("WAIT","STALE_OR_CACHED")
-            else if(pos!=null){
-                val why=AutoExperiment.exit(pos.entry,p,e,now)
+            else if(pos!=null&&e.time>pos.opened){
+                val why=if(manualClose)"OWNER_CLOSE" else AutoExperiment.exit(pos.entry,p,e,now)
                 if(why!=null){
                     val amount=AutoExperiment.proceeds(pos.qty,e.price!!)
                     db.execSQL("INSERT INTO auto_closed(mint,cost,proceeds,entry,exit,strategy,opened,closed,reason) VALUES(?,?,?,?,?,?,?,?,?)",arrayOf<Any>(e.mint,pos.cost,amount,pos.entry,e.price,pos.strategy,pos.opened,now,why))
@@ -95,9 +98,10 @@ private class AutoStore(context:Context):SQLiteOpenHelper(context,"nexus-auto-re
                     db.execSQL("UPDATE treasury SET cash=cash+? WHERE id=1",arrayOf(amount))
                     decision=AutoDecision("EXIT",why)
                 }else decision=AutoDecision("HOLD","AUTO_MONITOR")
-            }else if(choice!=null&&choice.sample<e.time&&AutoExperiment.entry(strategy,p,e,now)){
-                val cost=minOf(500L,w.cash/20)
-                if(w.positions.size>=2||w.realized <= -(w.funding/20)||cost<100)decision=AutoDecision("WAIT","AUTO_RISK_LIMIT")
+            }else if(pos==null&&allowEntry&&choice!=null&&e.time-choice.sample in 1L..300000L&&AutoExperiment.entry(strategy,p,e,now)){
+                val cost=AutoExperiment.budget(w.cash,w.funding,w.realized,w.positions.size)
+                val lastClose=db.rawQuery("SELECT MAX(closed) FROM auto_closed WHERE mint=?",arrayOf(e.mint)).use{check(it.moveToFirst());if(it.isNull(0))0L else it.getLong(0)}
+                if(w.count>=19990||cost==0L||now-lastClose<35000L)decision=AutoDecision("WAIT","AUTO_RISK_LIMIT")
                 else if(!AutoExperiment.security(security,e.mint,now))decision=AutoDecision("WAIT","AUTO_SECURITY")
                 else{
                     val qty=AutoExperiment.quantity(cost,e.price!!)
@@ -111,6 +115,8 @@ private class AutoStore(context:Context):SQLiteOpenHelper(context,"nexus-auto-re
                 .put("strategy",strategy).put("advisor_model",choice?.model?:JSONObject.NULL).put("advisor_sample",choice?.sample?:JSONObject.NULL)
                 .put("security",security?:JSONObject.NULL).put("fee_per_side_pct",1).put("slippage_per_side_pct",0.5)
             val record=audit.toString();check(record.length<=16384)
+            // Preserve exit ability at journal capacity. No new entries; retain all prior records.
+            if(w.count>=20000&&decision.action!="EXIT")return AutoDecision("WAIT","AUTO_JOURNAL_FULL")
             db.execSQL("INSERT INTO journal(session,mint,time,action,reason,version,evidence) VALUES(?,?,?,?,?,?,?)",arrayOf<Any>(session,e.mint,now,decision.action,decision.reason,AutoExperiment.VERSION,record))
             db.setTransactionSuccessful()
             return decision
@@ -151,6 +157,13 @@ private fun autoReason(reason:String,ar:Boolean):String=if(!ar)reason else when(
     "MOMENTUM_CANDIDATE"->"زخم مرشح للدراسة"
     "NO_ALIGNMENT"->"المؤشرات غير متوافقة"
     "IDENTITY"->"هوية العملة غير مؤكدة"
+    "OWNER_CLOSE"->"إغلاق بطلب المستخدم"
+    "PRICE_STOP"->"تحقق حد انخفاض السعر"
+    "AUTO_SECURITY"->"فحص الأمان غير مكتمل أو مرفوض"
+    "AUTO_RISK_LIMIT"->"حدود المخاطرة أو مهلة إعادة الدخول"
+    "AUTO_JOURNAL_FULL"->"سجل القرارات ممتلئ"
+    "AUTO_NO_ENTRY"->"لا إشارة دخول مؤهلة"
+    "AUTO_MONITOR"->"استمرار متابعة المركز"
     else->reason
 }
 @Composable internal fun AutoTradePanel(state:NexusChatState,arabic:Boolean,initialMint:String,openMarket:()->Unit){
@@ -166,6 +179,9 @@ private fun autoReason(reason:String,ar:Boolean):String=if(!ar)reason else when(
     var running by remember{mutableStateOf(false)}
     var codexMode by remember{mutableStateOf(false)}
     var advisorBusy by remember{mutableStateOf(false)}
+    var pauseEntries by remember{mutableStateOf(false)}
+    var closeRequested by remember{mutableStateOf<Set<String>>(emptySet())}
+    var advisorError by remember{mutableStateOf("")}
     var choices by remember{mutableStateOf<Map<String,AutoStrategyChoice>>(emptyMap())}
     var fundingBusy by remember{mutableStateOf(false)}
     var error by remember{mutableStateOf("")}
@@ -224,7 +240,9 @@ private fun autoReason(reason:String,ar:Boolean):String=if(!ar)reason else when(
                     val last=lastJournal[mint]
                     // Fast display refresh is separate from strategy observations.
                     // Preserve the research policy's 15–90 s comparison window.
-                    if(last==null||tick-last>=RESEARCH_SAMPLE_MS){
+                    val position=wallet?.positions?.firstOrNull{it.mint==mint}
+                    val closeNow=experimentMode&&position!=null&&e!=null&&(mint in closeRequested||AutoExperiment.exit(position.entry,null,e,now)!=null)
+                    if(last==null||tick-last>=RESEARCH_SAMPLE_MS||closeNow){
                         val prior=previous[mint]
                         val baseline=if(e==null)AutoDecision("WAIT","IDENTITY")else AutoPolicy.evaluate(prior,e,now)
                         var decision=baseline
@@ -235,7 +253,7 @@ private fun autoReason(reason:String,ar:Boolean):String=if(!ar)reason else when(
                             // Re-review only on a fixed cadence while flat, never reactively after a loss.
                             if(active.isEmpty()&&lastReview!=null&&tick-lastReview>=300000L)choices=choices-mint
                             val choice=choices[mint]
-                            val candidate=choice!=null&&AutoExperiment.entry(choice.name,prior,e,now)
+                            val candidate=!pauseEntries&&choice!=null&&e.time-choice.sample in 1L..300000L&&AutoExperiment.entry(choice.name,prior,e,now)
                             if(candidate&&active.none{it.mint==mint}&&!AutoExperiment.security(security[mint],mint,now)){
                                 wallet=withContext(Dispatchers.IO){store.append(session,mint,now,AutoDecision("WAIT","AUTO_SECURITY"),j);store.read()}
                                 delay(PRICE_POLL_DELAY_MS)
@@ -249,14 +267,15 @@ private fun autoReason(reason:String,ar:Boolean):String=if(!ar)reason else when(
                                 ensureActive()
                                 if(!running)break
                                 // Small bounded local transaction, on main dispatcher so Stop cannot interleave.
-                                decision=store.experiment(session,e,prior,choice,security[mint],j,mints.toSet())
+                                decision=store.experiment(session,e,prior,choice,security[mint],j,mints.toSet(),!pauseEntries,mint in closeRequested)
+                                if(decision.action=="EXIT"){closeRequested=closeRequested-mint;choices=choices-mint}
                                 wallet=withContext(Dispatchers.IO){store.read()}
                             }
-                            if(active.isEmpty()&&wallet?.positions.orEmpty().isEmpty()&&prior!=null&&AutoExperiment.fresh(e,now)&&
+                            if(!pauseEntries&&active.isEmpty()&&wallet?.positions.orEmpty().isEmpty()&&prior!=null&&AutoExperiment.fresh(e,now)&&
                                 baseline.reason !in setOf("INCOMPLETE","INVALID","GAP","STALE_OR_CACHED","LOW_ACTIVITY","LIQUIDITY_RISK")&&
                                 (choice==null||choice.name=="WAIT")&&(reviewed[mint]==null||tick-reviewed.getValue(mint)>=180000L)){
                                 reviewed[mint]=tick
-                                advisorBusy=true
+                                advisorBusy=true;advisorError=""
                                 try{
                                     val suggestion=autoAdvisor(token,prior,e)
                                     ensureActive()
@@ -269,14 +288,14 @@ private fun autoReason(reason:String,ar:Boolean):String=if(!ar)reason else when(
                                     }
                                 }catch(c:CancellationException){throw c}
                                 catch(ex:Exception){
-                                    error=tr("تعذر تحليل Codex؛ لا دخول جديد","Codex review unavailable; no new entry")
+                                    advisorError=tr("تعذر تحليل Codex؛ لا دخول جديد","Codex review unavailable; no new entry")
                                     choices=choices-mint
                                 }finally{advisorBusy=false}
                             }
                         }else wallet=withContext(Dispatchers.IO){store.append(session,mint,now,decision,j);store.read()}
-                        if(e!=null&&!e.cached&&now-e.time in 0L..30_000L&&e.time>(prior?.time?:0L))previous[mint]=e
+                        if(!closeNow&&e!=null&&!e.cached&&now-e.time in 0L..30_000L&&e.time>(prior?.time?:0L))previous[mint]=e
                         latest=latest+(mint to AutoRow(mint,decision.action,decision.reason,now))
-                        lastJournal[mint]=tick
+                        if(!closeNow)lastJournal[mint]=tick
                     }
                     error=""
                 }catch(e:CancellationException){throw e}
@@ -308,6 +327,9 @@ private fun autoReason(reason:String,ar:Boolean):String=if(!ar)reason else when(
             val marked=q?.let{runCatching{AutoExperiment.proceeds(pos.qty,it.price)-pos.cost}.getOrNull()}
             Text(tr("ربح/خسارة تقديرية: ","Estimated P&L: ")+(marked?.let{autoMoney(it)}?:"—"),style=MaterialTheme.typography.labelSmall)
             if(!running)Text(tr("مركز ورقي معلق؛ أعد المراقبة بنفس العملة للإدارة.","Suspended paper position; resume with the same mint."),color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.labelSmall)
+            else OutlinedButton(onClick={pauseEntries=true;closeRequested=closeRequested+pos.mint},enabled=pos.mint !in closeRequested,modifier=Modifier.fillMaxWidth()){
+                Text(if(pos.mint in closeRequested)tr("بانتظار سعر خروج صالح","Waiting for valid exit quote")else tr("طلب إغلاق ورقي","Request paper close"))
+            }
         }
         OutlinedTextField(amount,{amount=it.take(20)},label={Text(tr("تجديد الرصيد الافتراضي USD","Virtual top-up USD"))},singleLine=true,modifier=Modifier.fillMaxWidth(),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),enabled=!fundingBusy)
         val cents=try{BigDecimal(amount).movePointRight(2).longValueExact()}catch(_:Exception){0L}
@@ -331,13 +353,18 @@ private fun autoReason(reason:String,ar:Boolean):String=if(!ar)reason else when(
         }
         if(codexMode)Text(tr("حد 5$ للمركز و5% من الرصيد الحر؛ تكاليف افتراضية 1% و0.5% لكل جهة. يعمل داخل الشاشة فقط.","Max $5 per position and 5% of free cash; simulated costs 1% and 0.5% per side. Foreground only."),style=MaterialTheme.typography.labelSmall)
         if(!canResume)Text(tr("أدرج جميع المراكز المعلقة وفعّل الوضع الورقي لاستئنافها.","Include all suspended positions and enable paper mode to resume."),color=MaterialTheme.colorScheme.error)
+        if(codexMode)Row(Modifier.fillMaxWidth()){
+            Text(tr("إيقاف الدخول الجديد (مع إدارة المراكز)","Pause new entries (manage positions)"),modifier=Modifier.weight(1f))
+            Switch(checked=pauseEntries,onCheckedChange={pauseEntries=it})
+        }
+        if(advisorError.isNotBlank())Text(advisorError,color=MaterialTheme.colorScheme.error)
         if(advisorBusy)Text(tr("Codex يحلل الاستراتيجية؛ قد يتوقف تحديث السعر مؤقتاً.","Codex reviewing strategy; price refresh may pause."),style=MaterialTheme.typography.labelMedium)
         choices.forEach{(m,c)->Text(m.take(6)+"… · "+c.name+" · "+c.model,style=MaterialTheme.typography.labelSmall)}
         if(running)LinearProgressIndicator(Modifier.fillMaxWidth())
         NexusAction(if(running)tr("إيقاف المراقبة","Stop monitoring")else tr("بدء المراقبة التجريبية","Start research monitor"),if(running)Icons.Outlined.Close else Icons.Outlined.PlayArrow,{
             if(running)running=false else{
                 prefs.edit().putString("first",first).putString("second",second).apply()
-                latest=emptyMap();quotes=emptyMap();choices=emptyMap();chart.clear();error="";running=true
+                latest=emptyMap();quotes=emptyMap();choices=emptyMap();closeRequested=emptySet();advisorError="";if(held.isNotEmpty())pauseEntries=true;chart.clear();error="";running=true
             }
         },Modifier.fillMaxWidth(),running||valid&&canResume&&state.connected&&wallet!=null&&!fundingBusy)
         Text(tr("تحديث السعر: طلب واحد كل 3.5 ثوانٍ على الأقل بالإضافة لزمن الجلب، بالتناوب عند اختيار عملتين. التحليل كل 35 ثانية على الأقل لكل عملة. أوقف أي بوت يستخدم الحصة نفسها قبل البدء. لا تشغيل خلفي. الصفقات افتراضية عند تفعيل وضع Codex.","Price polling: one request at least 3.5s apart plus fetch time, alternating for two mints. Research sampling at least every 35s per mint. Stop other bots sharing this quota before starting. No background operation. Trades are simulated only when Codex mode is enabled."),style=MaterialTheme.typography.labelSmall)
@@ -366,6 +393,12 @@ private fun autoReason(reason:String,ar:Boolean):String=if(!ar)reason else when(
         Row(Modifier.fillMaxWidth()){Text(tr("تحديث الشموع أثناء المراقبة","Refresh candles while monitoring"),modifier=Modifier.weight(1f));Switch(checked=chartEnabled,onCheckedChange={chartEnabled=it})}
         TradeChartView(chart,arabic,running,quoteNow,{chart.select(chart.mint,it)})
     }
+    NexusSection(tr("آخر الصفقات المغلقة","Recent closed trades"),(wallet?.closed?:0).toString())
+    wallet?.recent?.forEach{c->NexusGlassCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
+        Text(c.mint.take(8)+"… · "+c.strategy,style=MaterialTheme.typography.titleMedium)
+        Text(tr("صافي النتيجة: ","Net P&L: ")+autoMoney(c.proceeds-c.cost))
+        Text(autoReason(c.reason,arabic)+" · "+java.text.SimpleDateFormat("MM-dd HH:mm:ss",Locale.US).format(java.util.Date(c.time)),style=MaterialTheme.typography.labelSmall)
+    }}}
     NexusSection(tr("سجل القرارات","Decision journal"),(wallet?.count?:0).toString())
     wallet?.journal?.forEach{r->
         NexusGlassCard(Modifier.fillMaxWidth()){Column(Modifier.padding(10.dp)){
