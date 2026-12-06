@@ -2,6 +2,7 @@
 import os
 import json
 import stat
+import signal
 import subprocess
 import sys
 import tempfile
@@ -14,6 +15,8 @@ CATALOG = {
     "python_check": {"id": "python_check", "en": "Python self-test", "ar": "اختبار Python", "scope": "read-only"},
     "tools_check": {"id": "tools_check", "en": "Tool availability", "ar": "فحص الأدوات", "scope": "read-only"},
     "workspace_check": {"id": "workspace_check", "en": "Temporary workspace test", "ar": "اختبار مساحة عمل مؤقتة", "scope": "temporary-write"},
+    "api_anything_check": {"id": "api_anything_check", "en": "API Anything MCP catalog test", "ar": "اختبار MCP وفهرس API Anything", "scope": "local-read-only"},
+    "api_anything_read": {"id": "api_anything_read", "en": "API Anything public HTTP test", "ar": "اختبار قراءة HTTP عامة", "scope": "public-network-read (Hacker News front page)"},
 }
 SKILLS = ("nexus-codex-integration", "nexus-forge-workflow", "nexus-mobile-qa",
           "nexus-release-guardian", "nexus-runtime-compat")
@@ -28,6 +31,7 @@ class Registry:
         self.closing = False
         self.ledger = None
         self.ledger_error = False
+        self.api_read_last = None
 
     def attach_ledger(self, directory):
         # Call after the listener has bound, before any requests are served.
@@ -63,6 +67,7 @@ class Registry:
                     if row["status"] in ACTIVE:
                         row.update(status="INTERRUPTED", log="Bridge restarted; prior outcome unknown. Not resumed.")
                 self.rows = data
+                self.api_read_last = max((r["started"] for r in data if r["script"] == "api_anything_read"), default=None)
             self.ledger = path
             self._save()
 
@@ -108,6 +113,8 @@ class Registry:
         if not isinstance(name, str) or name not in CATALOG:
             raise ValueError("unknown script")
         with self.lock:
+            if name == "api_anything_read" and self.api_read_last is not None and time.time() - self.api_read_last < 60:
+                return None
             if self.closing or self.ledger_error or not self.shared_lock.acquire(False):
                 return None
             row = {"id": str(uuid.uuid4()), "script": name, "status": "QUEUED",
@@ -122,6 +129,8 @@ class Registry:
                 self.rows = previous
                 self.shared_lock.release()
                 return None
+            if name == "api_anything_read":
+                self.api_read_last = row["started"]
             self.cancel[row["id"]] = stop
             try:
                 threading.Thread(target=self._run, args=(row, stop), daemon=True,
@@ -187,7 +196,7 @@ class Registry:
                 # Fixed, repository-owned code only. No arbitrary paths or arguments.
                 p = subprocess.Popen([sys.executable, "-I", str(ROOT / "tools" / "nexus_job_tasks.py"), row["script"]],
                                      cwd=work, env=env, stdin=subprocess.DEVNULL,
-                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
                 deadline = time.monotonic() + 10
                 while True:
                     if stop.is_set():
@@ -203,18 +212,21 @@ class Registry:
                     # Output is bounded by the fixed task implementation.
                     if p.returncode == 0 and len(out) <= 4096:
                         status, log = "COMPLETED", out.decode("utf-8", errors="replace")
+                    elif row["script"] in ("api_anything_check", "api_anything_read") and 0 < len(out) <= 4096:
+                        # Only fixed adapter code writes this bounded, sanitized failure envelope.
+                        status, log = "FAILED", out.decode("utf-8", errors="replace")
                     else:
                         status, log = "FAILED", "Diagnostic exit or output limit"
                     break
                 if p.poll() is None:
-                    p.kill()
+                    os.killpg(p.pid, signal.SIGKILL)
                     p.communicate(timeout=2)
         except Exception as exc:
             status, log = "FAILED", type(exc).__name__
         finally:
             if p is not None and p.poll() is None:
                 try:
-                    p.kill()
+                    os.killpg(p.pid, signal.SIGKILL)
                     p.communicate(timeout=2)
                 except Exception:
                     pass

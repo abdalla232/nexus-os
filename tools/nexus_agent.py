@@ -12,7 +12,9 @@ INSTRUCTIONS = (
     "by ending your reply with one plain line NEXUS_ACTION: <id>. "
     "Allowed ids: python_check (Python version, architecture and JSON self-test), "
     "tools_check (availability of nine existing Termux tools, not versions), "
-    "workspace_check (temporary-directory write/read test). "
+    "workspace_check (temporary-directory write/read test), "
+    "api_anything_check (local pinned MCP startup and site catalog), "
+    "api_anything_read (one fixed public HTTPS Hacker News front-page read, no browser or login). "
     "Explain what the selected diagnostic does, and that the user must approve in the app. "
     "Do not claim it ran, report invented results, propose arbitrary commands, or use the marker for examples. "
     "For unsupported requests, explain the limitation without a marker. "
@@ -37,6 +39,8 @@ ALIASES = {
     "python_check": ("/check python", "نفذ اختبار Python وتأكد من سلامة البيئة.", "افحصلي بيئة Python وتأكد إنها شغالة.", "افحص بيئة Python", "اختبر Python", "نفذ اختبار Python"),
     "tools_check": ("/check tools", "افحص توفر جميع أدوات Termux المثبتة.", "افحص أدوات Termux"),
     "workspace_check": ("/check workspace", "نفذ اختبار الكتابة والقراءة في مساحة عمل مؤقتة.", "اختبر مساحة عمل مؤقتة"),
+    "api_anything_check": ("/check api", "افحص API Anything", "اختبر API Anything"),
+    "api_anything_read": ("/check api public", "اختبر قراءة API Anything العامة"),
 }
 ROUTES = {normalize_request(a): k for k, aliases in ALIASES.items() for a in aliases}
 

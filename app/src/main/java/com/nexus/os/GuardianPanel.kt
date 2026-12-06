@@ -42,7 +42,9 @@ internal fun GuardianPanel(state:NexusChatState,arabic:Boolean,open: (String)->U
     var audit by remember{mutableStateOf(false)}
     val scripts=listOf("python_check" to tr("اختبار Python","Python self-test"),
         "tools_check" to tr("فحص الأدوات","Tool availability"),
-        "workspace_check" to tr("اختبار مساحة مؤقتة","Temporary workspace"))
+        "workspace_check" to tr("اختبار مساحة مؤقتة","Temporary workspace"),
+        "api_anything_check" to tr("فحص API Anything MCP","API Anything MCP check"),
+        "api_anything_read" to tr("قراءة API عامة (Hacker News)","Public API read (Hacker News)"))
     fun request(path:String="/guardian",body:JSONObject?=null){
         if(!state.connected||busy)return
         busy=true;error=""

@@ -24,7 +24,7 @@ internal data class AgentProposal(val ticket:String,val session:String,val reque
             check(UUID.fromString(ticket).toString()==ticket)
             check(e.getString("session")==session && e.getString("request")==request)
             val script=e.getString("script")
-            check(script in setOf("python_check","tools_check","workspace_check"))
+            check(script in setOf("python_check","tools_check","workspace_check","api_anything_check","api_anything_read"))
             val ttl=e.getInt("expires_in")
             check(ttl in 1..300)
             AgentProposal(ticket,session,request,script,SystemClock.elapsedRealtime()+ttl*1000L)
@@ -96,6 +96,8 @@ internal fun AgentActionPanel(state:NexusChatState,arabic:Boolean,scope:Coroutin
         val title=when(proposal.script){
             "python_check"->tr("اختبار Python","Python self-test")
             "tools_check"->tr("فحص توفر الأدوات","Tool availability")
+            "api_anything_check"->tr("اختبار API Anything MCP","API Anything MCP check")
+            "api_anything_read"->tr("قراءة Hacker News العامة","Hacker News public read")
             else->tr("اختبار مجلد مؤقت","Temporary workspace test")
         }
         Card(Modifier.fillMaxWidth()){
@@ -103,7 +105,12 @@ internal fun AgentActionPanel(state:NexusChatState,arabic:Boolean,scope:Coroutin
                 Text(tr("اقتراح مهمة · لم تُنفذ","Proposed action · not executed"),style=MaterialTheme.typography.labelMedium)
                 Text(title,style=MaterialTheme.typography.titleMedium)
                 TechnicalText(remaining.toString()+" s",style=MaterialTheme.typography.labelSmall)
-                Text(if(proposal.script=="workspace_check")tr("كتابة وقراءة ملف مؤقت فقط","Write and read a disposable file only")else tr("فحص تشخيصي للقراءة","Read-only diagnostic"),style=MaterialTheme.typography.bodySmall)
+                Text(when(proposal.script){
+                    "workspace_check"->tr("كتابة وقراءة ملف مؤقت فقط","Write and read a disposable file only")
+                    "api_anything_read"->tr("طلب HTTPS عام إلى Hacker News، دون حساب أو متصفح.","Public HTTPS request to Hacker News, no account or browser.")
+                    "api_anything_check"->tr("تشغيل MCP وقراءة الفهرس المحلي فقط.","Start MCP and read the local catalog only.")
+                    else->tr("فحص تشخيصي للقراءة","Read-only diagnostic")
+                },style=MaterialTheme.typography.bodySmall)
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
                     Button(enabled=!state.agentBusy&&remaining>0,onClick={decide(proposal,true)}){Text(tr("موافقة وتشغيل","Approve & run"))}
                     TextButton(enabled=!state.agentBusy,onClick={decide(proposal,false)}){Text(tr("رفض","Reject"))}
@@ -118,6 +125,8 @@ internal fun AgentActionPanel(state:NexusChatState,arabic:Boolean,scope:Coroutin
             "python_check"->tr("اختبار Python","Python self-test")
             "tools_check"->tr("فحص توفر الأدوات","Tool availability")
             "workspace_check"->tr("اختبار مجلد مؤقت","Temporary workspace test")
+            "api_anything_check"->tr("اختبار API Anything MCP","API Anything MCP check")
+            "api_anything_read"->tr("قراءة Hacker News العامة","Hacker News public read")
             else->tr("مهمة تشخيصية","Diagnostic job")
         }
         val label=when(status){

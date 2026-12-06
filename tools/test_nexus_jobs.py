@@ -9,7 +9,7 @@ from nexus_job_tasks import run
 class JobTests(unittest.TestCase):
     def test_catalog_and_allowlist(self):
         registry=Registry(threading.Lock())
-        self.assertEqual(len(registry.catalog()["scripts"]),3)
+        self.assertEqual(len(registry.catalog()["scripts"]),5)
         self.assertEqual(len(registry.catalog()["skills"]),5)
         with self.assertRaises(ValueError): registry.start("sh")
         with self.assertRaises(ValueError): registry.start(["python_check"])
@@ -32,6 +32,10 @@ class JobTests(unittest.TestCase):
             self.assertIn("json_roundtrip", result["log"])
             self.assertFalse(registry.stop(row["id"]))
         self.assertTrue(lock.acquire(False));lock.release()
+    def test_api_read_rate_gate(self):
+        registry=Registry(threading.Lock())
+        registry.api_read_last=time.time()
+        self.assertIsNone(registry.start("api_anything_read"))
     def test_fixed_task(self):
         self.assertTrue(run("python_check")["json_roundtrip"])
         with self.assertRaises(ValueError): run("arbitrary")

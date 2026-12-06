@@ -30,7 +30,7 @@ class Guardian:
                 if (not isinstance(data, dict) or set(data) != {"paused","allowed","audit"}
                         or type(data["paused"]) is not bool
                         or not isinstance(data["allowed"], dict)
-                        or set(data["allowed"]) != set(CATALOG)
+                        or set(data["allowed"]) not in (set(CATALOG), set(CATALOG) - {"api_anything_check", "api_anything_read"})
                         or any(type(v) is not bool for v in data["allowed"].values())
                         or not isinstance(data["audit"], list) or len(data["audit"]) > 100):
                     raise ValueError("Invalid Guardian state")
@@ -40,12 +40,13 @@ class Guardian:
                             or any(not isinstance(row[k],str) or len(row[k]) > 80 for k in ("event","script","source","job"))):
                         raise ValueError("Invalid audit row")
                 self.paused = data["paused"]
-                self.allowed = data["allowed"]
+                # Add new API capabilities disabled; preserve all existing rules and pause state.
+                self.allowed = {name: data["allowed"].get(name, False) for name in CATALOG}
                 self.audit = data["audit"]
             else:
                 # Existing diagnostics remain available, but still require each approval.
                 self.paused = False
-                self.allowed = {name: True for name in CATALOG}
+                self.allowed = {name: not name.startswith("api_anything_") for name in CATALOG}
             self.path = p
             self._event("BRIDGE_STARTED")
 
