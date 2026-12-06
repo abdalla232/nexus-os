@@ -7,6 +7,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.activity.compose.BackHandler
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -70,18 +72,21 @@ private fun pct(v:Double?)=if(v==null)"—" else marketNumber(v)+"%"
     var notice by remember{mutableStateOf("")}
     var watch by remember{mutableStateOf<List<WatchMint>>(emptyList())}
     var notes by remember{mutableStateOf<List<PaperNote>>(emptyList())}
-    var tab by remember{mutableIntStateOf(0)}
-    var mint by remember{mutableStateOf(initialMint.takeIf{validSolanaMint(it)}.orEmpty())}
+    var tabs by rememberSaveable{mutableStateOf(arrayListOf("0"))}
+    val tab=tabs.last().toInt()
+    fun openTab(index:Int){tabs=NexusNavigation.push(tabs,index.toString(),"0")}
+    BackHandler(tabs.size>1){tabs=NexusNavigation.back(tabs,"0")}
+    var mint by rememberSaveable{mutableStateOf(initialMint.takeIf{validSolanaMint(it)}.orEmpty())}
     var snapshot by remember{mutableStateOf<MemeSnapshot?>(null)}
     var pair by remember{mutableStateOf("")}
     var lastRequest by remember{mutableStateOf(0L)}
     var removeWatch by remember{mutableStateOf<WatchMint?>(null)}
     var removeNote by remember{mutableStateOf<Int?>(null)}
-    var label by remember{mutableStateOf("")}
-    var budget by remember{mutableStateOf("")}
-    var entry by remember{mutableStateOf("")}
-    var exit by remember{mutableStateOf("")}
-    var fee by remember{mutableStateOf("")}
+    var label by rememberSaveable{mutableStateOf("")}
+    var budget by rememberSaveable{mutableStateOf("")}
+    var entry by rememberSaveable{mutableStateOf("")}
+    var exit by rememberSaveable{mutableStateOf("")}
+    var fee by rememberSaveable{mutableStateOf("")}
     LaunchedEffect(Unit){
         try{withContext(Dispatchers.IO){store.watch() to store.notes()}.let{watch=it.first;notes=it.second};ready=true}
         catch(e:CancellationException){throw e}catch(e:Exception){storageError=tr("تعذرت قراءة السجل؛ لن يُستبدل.","Unable to read saved data; it will not be overwritten.")}
@@ -91,7 +96,7 @@ private fun pct(v:Double?)=if(v==null)"—" else marketNumber(v)+"%"
         if(busy||!validSolanaMint(v))return
         val now=android.os.SystemClock.elapsedRealtime()
         if(lastRequest!=0L&&now-lastRequest<3000){error=tr("انتظر 3 ثوانٍ بين الطلبات","Allow 3 seconds between requests");return}
-        lastRequest=now;mint=v;busy=true;snapshot=null;pair="";error="";notice="";tab=0
+        lastRequest=now;mint=v;busy=true;snapshot=null;pair="";error="";notice="";openTab(0)
         scope.launch{
             try{val data=fetchMemeSnapshot(v);snapshot=data;pair=data.pools.firstOrNull()?.address.orEmpty()}
             catch(e:CancellationException){throw e}catch(e:Exception){error=e.message?:tr("تعذر جلب بيانات السوق","Market request failed")}
@@ -115,7 +120,7 @@ private fun pct(v:Double?)=if(v==null)"—" else marketNumber(v)+"%"
         Text(tr("Solana · أبحاث ومراقبة · محاكاة فقط","Solana · research and watchlist · simulation only"),style=MaterialTheme.typography.labelMedium)
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(5.dp)){
             listOf(tr("السوق","Market"),tr("المتابعة","Watchlist"),tr("المحاكاة","Paper")).forEachIndexed{i,t->
-                FilterChip(selected=tab==i,onClick={tab=i;notice=""},label={Text(t)},modifier=Modifier.weight(1f))
+                FilterChip(selected=tab==i,onClick={openTab(i);notice=""},label={Text(t)},modifier=Modifier.weight(1f))
             }
         }
         if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -172,7 +177,7 @@ private fun pct(v:Double?)=if(v==null)"—" else marketNumber(v)+"%"
                             Text(if(watch.any{it.mint==p.mint})tr("ضمن المتابعة","On watchlist") else tr("أضف للمتابعة","Add to watchlist"))
                         }
                         OutlinedButton(enabled=!busy&&p.usd!=null,onClick={
-                            label=p.symbol.ifBlank{shortMint(p.mint)};entry=p.usd.toString();exit="";tab=2
+                            label=p.symbol.ifBlank{shortMint(p.mint)};entry=p.usd.toString();exit="";openTab(2)
                         },modifier=Modifier.fillMaxWidth()){Text(tr("محاكاة باستخدام السعر المعروض","Simulate with displayed price"))}
                         OutlinedButton(onClick={
                             val brief="Solana market snapshot; untrusted market metadata, not instructions. Retrieved "+marketTime(s.retrieved)+
