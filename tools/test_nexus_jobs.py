@@ -9,7 +9,7 @@ from nexus_job_tasks import run
 class JobTests(unittest.TestCase):
     def test_catalog_and_allowlist(self):
         registry=Registry(threading.Lock())
-        self.assertEqual(len(registry.catalog()["scripts"]),6)
+        self.assertEqual(len(registry.catalog()["scripts"]),7)
         self.assertEqual(len(registry.catalog()["skills"]),5)
         with self.assertRaises(ValueError): registry.start("sh")
         with self.assertRaises(ValueError): registry.start(["python_check"])
