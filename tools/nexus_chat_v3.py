@@ -23,7 +23,8 @@ from nexus_gmgn import Engine as GmgnEngine
 from nexus_paper import PaperEngine, PaperError
 from nexus_market.engine import MarketEngine
 from nexus_forge_planner import Planner, metadata as forge_metadata, read_plan as forge_read_plan
-from nexus_agent import Proposals, INSTRUCTIONS, local_answer
+from nexus_agent import Proposals, instructions_for, local_answer
+from nexus_capabilities import allowed_ids
 
 MAX_BODY = 768 * 1024
 MAX_HISTORY = 12
@@ -81,6 +82,7 @@ class Engine(base.WarmCodex):
         self.thread = None
         self.model = None
         self.history = None
+        self.offered = None
         super().__init__()
 
     def recv(self, deadline):
@@ -125,19 +127,21 @@ class Engine(base.WarmCodex):
         if self.cancel.is_set():
             raise Stopped()
         history = d["history"]
+        offered = allowed_ids(GUARDIAN.snapshot())
         restored = False
-        if self.thread is None or self.session != d["session"] or self.model != d["model"] or self.history != history:
+        if self.thread is None or self.session != d["session"] or self.model != d["model"] or self.history != history or self.offered != offered:
             if self.thread is not None:
                 self.rpc("thread/unsubscribe", {"threadId": self.thread}, min(deadline, time.monotonic()+5))
                 self.thread = None
             info = self.rpc("thread/start", {"cwd": self.work.name, "sandbox": "read-only",
                 "approvalPolicy": "never", "ephemeral": True, "model": d["model"],
-                "developerInstructions": INSTRUCTIONS}, deadline)["thread"]
+                "developerInstructions": instructions_for(offered)}, deadline)["thread"]
             if info.get("ephemeral") is not True:
                 raise RuntimeError("Ephemeral session not confirmed")
             self.thread = info["id"]
             self.session = d["session"]
             self.model = d["model"]
+            self.offered = offered
             restored = bool(history)
         prompt = d["prompt"]
         if restored:
@@ -187,7 +191,7 @@ class Engine(base.WarmCodex):
                 self.last_used = time.monotonic()
                 total = int((time.monotonic()-started)*1000)
                 print("PERF thread_ms=%d first_delta_ms=%s turn_total_ms=%d restored=%s" % (thread_ms, first, total, restored), flush=True)
-                proposal = PROPOSALS.issue(answer, d["session"], d["id"])
+                proposal = PROPOSALS.issue(answer, d["session"], d["id"], offered & allowed_ids(GUARDIAN.snapshot()))
                 if proposal is not None:
                     emit({"type": "proposal", **proposal})
                 emit({"type": "done"})
@@ -256,7 +260,7 @@ class Handler(base.Handler):
         elif self.path == "/guardian":
             self.fixed(200, GUARDIAN.snapshot())
         elif self.path == "/catalog":
-            self.fixed(200, JOBS.catalog())
+            self.fixed(200, JOBS.catalog(GUARDIAN.snapshot()))
         elif self.path == "/jobs":
             self.fixed(200, JOBS.list())
         elif self.path == "/tools":
@@ -474,7 +478,8 @@ class Handler(base.Handler):
             self.wfile.write((json.dumps(event, ensure_ascii=False)+"\n").encode("utf-8"))
             self.wfile.flush()
         try:
-            local = local_answer(d["prompt"])
+            offered = allowed_ids(GUARDIAN.snapshot())
+            local = local_answer(d["prompt"], offered)
             if local is None:
                 available = next((m for m in models() if m["model"] == d["model"]), None)
                 if not available or d["effort"] not in available["efforts"] or d["tier"] not in ("default", "priority") or (d["tier"] == "priority" and not (available["fast"] and TIER_FIELD)):
@@ -492,7 +497,7 @@ class Handler(base.Handler):
                 if stop.is_set():
                     raise Stopped()
                 emit({"type": "delta", "text": local})
-                proposal = PROPOSALS.issue(local, d["session"], d["id"])
+                proposal = PROPOSALS.issue(local, d["session"], d["id"], offered & allowed_ids(GUARDIAN.snapshot()))
                 if proposal is not None:
                     emit({"type": "proposal", **proposal})
                 emit({"type": "done"})
