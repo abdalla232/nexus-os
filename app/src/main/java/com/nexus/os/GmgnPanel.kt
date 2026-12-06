@@ -119,11 +119,35 @@ private fun mintShort(s:String)=if(s.length>14)s.take(6)+"…"+s.takeLast(4) els
     var busy by remember{mutableStateOf(false)}
     var error by remember{mutableStateOf("")}
     var technical by remember{mutableStateOf(false)}
+    var intelWallet by remember{mutableStateOf("")}
+    var intelResult by remember{mutableStateOf<JSONObject?>(null)}
+    val intelLabels=linkedMapOf("smart_holders" to tr("ملاك الأموال الذكية","Smart holders"),"dev_holders" to tr("ملاك المطور","Dev holders"),"smart_traders" to tr("متداولو الأموال الذكية","Smart traders"),"wallet_activity" to tr("نشاط المحفظة","Wallet activity"),"wallet_stats" to tr("إحصاءات 7 أيام","Wallet stats 7d"),"dev_history" to tr("إصدارات المطور","Dev launches"),"smartmoney" to tr("صفقات الأموال الذكية","Smart money trades"),"kol" to tr("صفقات المؤثرين","KOL trades"))
     var clockSeconds by remember{mutableLongStateOf(System.currentTimeMillis()/1000)}
     LaunchedEffect(Unit){while(true){clockSeconds=System.currentTimeMillis()/1000;delay(15000)}}
     val labels=linkedMapOf("trending" to tr("رائج 5د","Trending 5m"),"trending24" to tr("رائج 24س","Trending 24h"),"new" to tr("جديدة","New"),"near" to tr("قرب الانتقال","Near migration"),"completed" to tr("منتقلة","Migrated"),
         "info" to tr("نظرة عامة","Overview"),"candles" to tr("الشارت","Chart"),"security" to tr("الأمان","Security"),"pool" to tr("السيولة","Liquidity"),"holders" to tr("الملاك","Holders"),"traders" to tr("المتداولون","Traders"))
     val enabled=state.connected&&!busy&&status?.optBoolean("enabled")==true&&status?.optBoolean("cli_present")==true
+    fun requestIntel(action:String){
+        if(busy||!state.connected||status?.optBoolean("enabled")!=true||action !in intelLabels)return
+        val address=when(action){
+            "smartmoney","kol"->""
+            "wallet_activity","wallet_stats","dev_history"->intelWallet.trim()
+            else->mint.trim()
+        }
+        if(action !in setOf("smartmoney","kol")&&!validSolanaMint(address))return
+        busy=true;error="";intelResult=null
+        val token=state.token
+        scope.launch{
+            try{
+                val value=gmgnRequest(token,"read",JSONObject().put("action",action).put("address",address).put("approved",true))
+                check(value.optString("action")==action&&value.optString("address")==address)
+                intelResult=value
+                status=gmgnRequest(token,"status",JSONObject())
+            }catch(e:CancellationException){throw e}
+            catch(e:Exception){error=gmgnMessage(e,arabic)}
+            finally{busy=false}
+        }
+    }
     fun request(action:String?){
         if(busy||!state.connected)return
         if(action!=null&&(status?.optBoolean("enabled")!=true||status?.optBoolean("cli_present")!=true))return
@@ -154,7 +178,7 @@ private fun mintShort(s:String)=if(s.length>14)s.take(6)+"…"+s.takeLast(4) els
         }
     }
     LaunchedEffect(state.connected,state.token){
-        market=null;result=null;selected=null;status=null
+        market=null;result=null;selected=null;status=null;intelResult=null
         if(state.connected&&!busy)request(null)
     }
     fun select(row:JSONObject){
@@ -181,7 +205,7 @@ private fun mintShort(s:String)=if(s.length>14)s.take(6)+"…"+s.takeLast(4) els
             if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
             if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(5.dp)){
-                listOf(tr("السوق","Market"),tr("العملة","Token"),tr("المحرك","Engine")).forEachIndexed{i,t->
+                listOf(tr("السوق","Market"),tr("العملة","Token"),tr("المحرك","Engine"),tr("الذكاء","Intel")).forEachIndexed{i,t->
                     FilterChip(selected=tab==i,onClick={tab=i},enabled=!busy,label={Text(t)},modifier=Modifier.weight(1f))
                 }
             }
@@ -344,6 +368,37 @@ private fun mintShort(s:String)=if(s.length>14)s.take(6)+"…"+s.takeLast(4) els
             OutlinedButton(onClick={openAuto(mint)},enabled=validSolanaMint(mint)&&!busy,modifier=Modifier.fillMaxWidth()){Text(tr("مراقبة AutoTrade","AutoTrade research"))}
             OutlinedButton(onClick={openDex(mint)},enabled=validSolanaMint(mint)&&!busy,modifier=Modifier.fillMaxWidth()){Text(tr("تحقق مستقل · DEX Screener","Cross-check · DEX Screener"))}
         }
+        3->Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+            Text(tr("ذكاء المحافظ والسوق","Wallet & market intelligence"),style=MaterialTheme.typography.titleLarge)
+            val ready=state.connected&&!busy&&status?.optBoolean("enabled")==true
+            OutlinedTextField(mint,{mint=it.trim().take(44);intelResult=null},singleLine=true,enabled=!busy,label={Text(tr("عقد العملة","Token mint"))},modifier=Modifier.fillMaxWidth())
+            listOf("smart_holders","dev_holders","smart_traders").forEach{a->
+                OutlinedButton(onClick={requestIntel(a)},enabled=ready&&validSolanaMint(mint),modifier=Modifier.fillMaxWidth()){Text(intelLabels.getValue(a))}
+            }
+            OutlinedTextField(intelWallet,{intelWallet=it.trim().take(44);intelResult=null},singleLine=true,enabled=!busy,label={Text(tr("عنوان المحفظة أو المطور","Wallet or developer address"))},modifier=Modifier.fillMaxWidth())
+            listOf("wallet_activity","wallet_stats","dev_history","smartmoney","kol").forEach{a->
+                OutlinedButton(onClick={requestIntel(a)},enabled=ready&&(a in setOf("smartmoney","kol")||validSolanaMint(intelWallet)),modifier=Modifier.fillMaxWidth()){Text(intelLabels.getValue(a))}
+            }
+            Text(tr("قراءة عند الطلب فقط. نتائج المحافظ وإصدارات المطور قد تشمل جميع عملات سولانا؛ عينات التداول تقتصر على Pump المؤكد.","On-demand only. Wallet stats and launches may cover all Solana tokens; activity samples require explicit Pump evidence."),style=MaterialTheme.typography.bodySmall)
+            intelResult?.let{r->
+                SnapshotStamp(r,arabic)
+                Text(intelLabels[r.optString("action")].orEmpty()+" · "+r.optString("transport"),style=MaterialTheme.typography.titleMedium)
+                r.optJSONObject("metrics")?.let{m->
+                    m.keys().asSequence().forEach{key->Text(key+": "+(if(m.isNull(key))"—" else m.optString(key)),style=MaterialTheme.typography.bodySmall)}
+                }
+                r.optJSONArray("rows")?.let{rows->
+                    Text(tr("النتائج المعروضة: ","Displayed rows: ")+rows.length(),style=MaterialTheme.typography.labelMedium)
+                    for(i in 0 until rows.length().coerceAtMost(15)){
+                        val row=rows.optJSONObject(i)?:continue
+                        HorizontalDivider()
+                        Text(row.optString("symbol").ifBlank{mintShort(row.optString("address"))},style=MaterialTheme.typography.titleSmall)
+                        row.keys().asSequence().filter{it!="symbol"&&it!="tx_hash"}.forEach{key->
+                            Text(key+": "+(if(row.isNull(key))"—" else row.optString(key)),style=MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            }
+        }}
         else->Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Text(tr("مراقبة الاشتراك","Subscription monitor"),style=MaterialTheme.typography.titleLarge)
             status?.let{s->
