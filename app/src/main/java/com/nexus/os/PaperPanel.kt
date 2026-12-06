@@ -188,15 +188,16 @@ private fun paperTime(ms:Long)=SimpleDateFormat("MM-dd HH:mm:ss",Locale.US).form
     }
     NexusGlassCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
         Row(verticalAlignment=Alignment.CenterVertically){
-            ModuleIcon("paper",Icons.Outlined.AccountBalanceWallet,Modifier.size(44.dp))
+            ModuleIcon("paper",Icons.Outlined.AccountBalanceWallet,Modifier.size(36.dp))
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)){Text("Nexus Paper",style=MaterialTheme.typography.titleLarge);Text(tr("محفظة افتراضية · GMGN","Virtual wallet · GMGN"),style=MaterialTheme.typography.labelSmall)}
             IconButton(onClick={request("status")},enabled=enabled){Icon(Icons.Outlined.Refresh,tr("تحديث المحفظة","Refresh wallet"))}
         }
-        NexusConnection(state.connected,arabic)
+        if(!state.connected)NexusConnection(false,arabic)
         if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
         if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
         if(notice.isNotBlank())Text(notice,color=MaterialTheme.colorScheme.primary,style=MaterialTheme.typography.labelMedium)
+        if(wallet==null)Text(tr("المحفظة غير مقروءة بعد","Wallet not read yet"),style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
         wallet?.let{w->
             Text(tr("قيمة المحفظة التقديرية","Estimated wallet value"),style=MaterialTheme.typography.labelMedium)
             Text(paperUsd(w.optLong("marked_equity")),style=MaterialTheme.typography.headlineLarge,fontWeight=FontWeight.Bold)
@@ -212,7 +213,7 @@ private fun paperTime(ms:Long)=SimpleDateFormat("MM-dd HH:mm:ss",Locale.US).form
         }
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(4.dp)){
             listOf(tr("المراكز","Positions"),tr("صفقة","Trade"),tr("السجل","History"),tr("الشارت","Chart")).forEachIndexed{i,t->
-                FilterChip(selected=tab==i,onClick={chartRunning=false;autoMarks=false;tab=i},enabled=!busy,label={Text(t)},modifier=Modifier.weight(1f))
+                FilterChip(selected=tab==i,onClick={chartRunning=false;autoMarks=false;tab=i},enabled=!busy,label={Text(t,maxLines=1)},modifier=Modifier.weight(1f).heightIn(min=48.dp))
             }
         }
     }}
