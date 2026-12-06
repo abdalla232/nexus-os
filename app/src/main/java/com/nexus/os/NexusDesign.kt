@@ -67,7 +67,7 @@ internal fun moduleTint(id:String):Color=when(id){
 }
 @Composable internal fun NexusSection(title:String,subtitle:String?=null){
     Row(Modifier.fillMaxWidth().padding(top=10.dp,bottom=3.dp),verticalAlignment=Alignment.CenterVertically){
-        Text(title,style=MaterialTheme.typography.titleLarge,modifier=Modifier.weight(1f))
+        Text(title,style=MaterialTheme.typography.titleLarge,modifier=Modifier.weight(1f),color=MaterialTheme.colorScheme.onBackground)
         if(subtitle!=null)Text(subtitle,style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.widthIn(max=140.dp))
     }
 }
@@ -111,7 +111,7 @@ internal fun moduleTint(id:String):Color=when(id){
 
 @Composable internal fun NexusGlassCard(modifier:Modifier=Modifier,content:@Composable ColumnScope.()->Unit){
     Card(modifier,shape=MaterialTheme.shapes.large,
-        colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface.copy(alpha=.94f)),
+        colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface.copy(alpha=.94f),contentColor=MaterialTheme.colorScheme.onSurface),
         border=androidx.compose.foundation.BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant),
         elevation=CardDefaults.cardElevation(defaultElevation=0.dp),content=content)
 }
