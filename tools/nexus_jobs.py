@@ -12,6 +12,7 @@ import uuid
 from pathlib import Path
 
 CATALOG = {
+    "session_research": {"id": "session_research", "en": "Review latest paper session", "ar": "بحث ومراجعة آخر جلسة ورقية", "scope": "local-read-only (paper ledger; bounded replay)"},
     "python_check": {"id": "python_check", "en": "Python self-test", "ar": "اختبار Python", "scope": "read-only"},
     "tools_check": {"id": "tools_check", "en": "Tool availability", "ar": "فحص الأدوات", "scope": "read-only"},
     "workspace_check": {"id": "workspace_check", "en": "Temporary workspace test", "ar": "اختبار مساحة عمل مؤقتة", "scope": "temporary-write"},
@@ -193,17 +194,20 @@ class Registry:
             with tempfile.TemporaryDirectory(prefix="nexus-job-") as work:
                 env = {"PREFIX": prefix, "PATH": prefix + "/bin:/system/bin",
                        "HOME": work, "TMPDIR": work, "LANG": "C.UTF-8"}
+                if row["script"] == "session_research":
+                    env["NEXUS_RESEARCH_DB"] = str(Path.home() / "nexus-builder/market-data/autotrade.sqlite3")
                 # Fixed, repository-owned code only. No arbitrary paths or arguments.
                 p = subprocess.Popen([sys.executable, "-I", str(ROOT / "tools" / "nexus_job_tasks.py"), row["script"]],
                                      cwd=work, env=env, stdin=subprocess.DEVNULL,
                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
-                deadline = time.monotonic() + 10
+                limit = 25 if row["script"] == "session_research" else 10
+                deadline = time.monotonic() + limit
                 while True:
                     if stop.is_set():
                         status, log = "STOPPED", "Cancelled by user"
                         break
                     if time.monotonic() >= deadline:
-                        status, log = "TIMEOUT", "10 second limit reached"
+                        status, log = "TIMEOUT", f"{limit} second limit reached"
                         break
                     try:
                         out, err = p.communicate(timeout=0.2)

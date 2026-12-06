@@ -17,6 +17,8 @@ class GuardianTests(unittest.TestCase):
     def test_api_defaults_disabled(self):
         self.assertFalse(self.guard.snapshot()["allowed"]["api_anything_check"])
         self.assertFalse(self.guard.snapshot()["allowed"]["api_anything_read"])
+        self.assertFalse(self.guard.snapshot()["allowed"]["session_research"])
+        self.assertIsNone(self.guard.start("session_research"))
         self.assertIsNone(self.guard.start("api_anything_read"))
         self.jobs.start.assert_not_called()
     def test_old_policy_migrates_without_widening(self):
@@ -30,6 +32,7 @@ class GuardianTests(unittest.TestCase):
         self.assertTrue(restored.snapshot()["paused"])
         self.assertFalse(restored.snapshot()["allowed"]["python_check"])
         self.assertFalse(restored.snapshot()["allowed"]["api_anything_read"])
+        self.assertFalse(restored.snapshot()["allowed"]["session_research"])
     def test_approved(self):
         self.assertEqual(self.guard.start("python_check")["id"],"test-job")
         self.assertEqual(self.guard.snapshot()["audit"][0]["event"],"DISPATCHED")
