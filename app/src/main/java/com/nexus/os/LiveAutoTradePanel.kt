@@ -412,6 +412,7 @@ private fun marketLabel(value: String, arabic: Boolean): String {
                 }
             }
             val chart = selected?.optJSONObject("chart")
+            val idea = selected?.optJSONObject("trade_setup")?.takeIf{active && bridgeReady && selected?.optBoolean("connected")==true}
             val recent = chart?.optJSONObject("forming") ?: chart?.rows("candles")?.lastOrNull()
             Text(autoPrice(recent?.value("close")), style = MaterialTheme.typography.headlineSmall.copy(textDirection=TextDirection.Ltr),
                 fontWeight = FontWeight.SemiBold)
@@ -427,7 +428,7 @@ private fun marketLabel(value: String, arabic: Boolean): String {
             }
             if (chart != null) {
                 key(selectedMint, frame) {
-                    AutoCandleChart(chart, arabic, evidence?.value("vwap"))
+                    AutoCandleChart(chart, arabic, evidence?.value("vwap"), if(frame==15)idea else null)
                 }
             } else {
                 Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
@@ -442,6 +443,35 @@ private fun marketLabel(value: String, arabic: Boolean): String {
                             style = MaterialTheme.typography.bodySmall)
                     }
                 }
+            }
+            if(idea!=null){
+                HorizontalDivider()
+                Text(tr("فرضية المتداول · إطار 15 ثانية","Trader scenario · 15s"),style=MaterialTheme.typography.titleMedium)
+                val candidates=idea.optJSONArray("candidate_strategies")
+                Text(tr("شروط الاستراتيجيات المطابقة: ","Matching strategy conditions: ")+(if(candidates!=null && candidates.length()>0)(0 until candidates.length()).joinToString(" · "){label(candidates.optString(it))}else "—"),style=MaterialTheme.typography.bodySmall)
+                if(idea.optString("state")=="CONDITIONAL"){
+                    Text(if(idea.optBoolean("price_in_zone"))tr("السعر ضمن المنطقة الافتراضية","Price in hypothetical zone")else tr("انتظر المنطقة؛ لا تطارد السعر","Wait for zone; do not chase"),color=MaterialTheme.colorScheme.primary)
+                    TechnicalText(autoPrice(idea.value("entry_low"))+" – "+autoPrice(idea.value("entry_high"))+" SOL")
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                        AutoMetric(tr("الإلغاء","Invalidation"),autoPrice(idea.value("invalidation")),Modifier.weight(1f))
+                        AutoMetric(tr("هدف مرصود سابقاً","Prior observed high"),autoPrice(idea.value("target")),Modifier.weight(1f))
+                    }
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                        AutoMetric(tr("صافي عائد مفترض %","Hyp. net reward %"),autoPercent(idea.value("net_reward_pct")),Modifier.weight(1f))
+                        AutoMetric(tr("خسارة مفترضة %","Hyp. loss %"),autoPercent(idea.value("net_risk_pct")),Modifier.weight(1f))
+                        AutoMetric(tr("عائد / مخاطرة","Reward / risk"),autoPercent(idea.value("net_rr")),Modifier.weight(1f))
+                    }
+                    if(frame!=15)TextButton(onClick={frame=15}){Text(tr("عرض شمعة التأكيد على الرسم","Show confirmation candle"))}
+                    Text(tr("الشمعة المحددة هي آخر شمعة مغلقة داعمة للفرضية؛ ليست شمعة مستقبلية متوقعة.","Highlighted candle is an observed closed confirmation; not a forecast candle."),style=MaterialTheme.typography.labelSmall)
+                }else Text(when(idea.optString("reason")){
+                    "NO_SIGNAL"->tr("انتظار: لا شروط استراتيجية مطابقة","Wait: no matching strategy")
+                    "SECURITY_UNCONFIRMED"->tr("انتظار: فحص الأمان غير مؤكد","Wait: security unconfirmed")
+                    "CANDLE_GAPS"->tr("انتظار: فجوات في الشموع","Wait: candle gaps")
+                    "NET_REWARD_RISK_INSUFFICIENT"->tr("انتظار: العائد بعد التكاليف غير كافٍ","Wait: insufficient net reward/risk")
+                    "NO_OBSERVED_TARGET"->tr("انتظار: لا هدف سعري مرصود صالح","Wait: no valid observed target")
+                    else->tr("انتظار: الأدلة غير كافية أو الفرضية غير صالحة","Wait: insufficient evidence or invalid scenario")
+                },style=MaterialTheme.typography.bodySmall)
+                Text(tr("فرضية بحثية مشروطة لا تدخل في التنفيذ. لا احتمال نجاح معاير؛ الرسوم والانزلاق افتراضات ولا تضمن التنفيذ.","Conditional research scenario, not an execution input. No calibrated win probability; assumed costs do not guarantee fills."),style=MaterialTheme.typography.labelSmall)
             }
             if (!active || selected?.optBoolean("connected") != true || !bridgeReady) {
                 Text(tr("التحديث اللحظي غير مؤكد حالياً.", "Live updates currently unverified."),
@@ -849,7 +879,7 @@ private fun autoShortMint(mint: String) = when {
     }
 }
 
-@Composable private fun AutoCandleChart(chart: JSONObject, arabic: Boolean, vwap: Double?) {
+@Composable private fun AutoCandleChart(chart: JSONObject, arabic: Boolean, vwap: Double?, idea:JSONObject?=null) {
     val start = chart.optLong("window_start_ms")
     val end = chart.optLong("window_end_ms")
     val step = chart.optLong("step_ms", 5000).coerceAtLeast(1)
@@ -921,6 +951,20 @@ private fun autoShortMint(mint: String) = when {
                             drawLine(color, Offset(x,y(open)), Offset(x,if(y(open)==y(close))y(close)+1f else y(close)), (slotWidth*.65f).coerceAtLeast(1f))
                             row.value("volume_tokens")?.takeIf { it>=0 }?.let {
                                 drawLine(color.copy(alpha=.5f), Offset(x,size.height), Offset(x,size.height-(it/maxVol*size.height*.18).toFloat()), (slotWidth*.65f).coerceAtLeast(1f))
+                            }
+                        }
+                        if(idea?.optString("state")=="CONDITIONAL"){
+                            val stamp=idea.optLong("anchor_ms")
+                            val slot=((stamp-start)/step).toInt()-left
+                            val anchor=rows.firstOrNull{it.optLong("time")==stamp}
+                            if(anchor!=null && slot in 0 until count){
+                                val x=slotWidth*(slot+.5f)
+                                drawCircle(accent,radius=(slotWidth*.8f).coerceIn(6f,20f),center=Offset(x,y(anchor.value("close")!!)),style=androidx.compose.ui.graphics.drawscope.Stroke(2f))
+                            }
+                            listOf("entry_high" to accent,"invalidation" to down,"target" to up).forEach{(field,color)->
+                                idea.value(field)?.takeIf{it in low..high}?.let{price->
+                                    drawLine(color.copy(alpha=.85f),Offset(0f,y(price)),Offset(size.width,y(price)),strokeWidth=1.5f,pathEffect=PathEffect.dashPathEffect(floatArrayOf(8f,4f)))
+                                }
                             }
                         }
                         vwap?.takeIf { it in low..high }?.let {
