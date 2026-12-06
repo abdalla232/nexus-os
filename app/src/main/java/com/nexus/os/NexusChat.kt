@@ -164,7 +164,8 @@ private object LabBridge {
         try{
             c.readTimeout=3000
             check(c.responseCode==200){"Bridge HTTP "+c.responseCode}
-            check(JSONObject(c.inputStream.bufferedReader().use{it.readText()}).optString("service")=="nexus-lab-v2"){"Unexpected bridge"}
+            val info=JSONObject(c.inputStream.bufferedReader().use{it.readText()})
+            check(info.optString("service")=="nexus-lab-v2"&&info.optBoolean("local_only_supported")){"Update Nexus bridge to Build 43"}
         }finally{c.disconnect()}
     }
     suspend fun models(token: String): List<ChatModel> = withContext(Dispatchers.IO) {
@@ -245,8 +246,8 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
         state.current.turns.forEach { past.put(JSONObject().put("user", it.user).put("assistant", it.assistant)) }
         val request = uid()
         val body = JSONObject().put("id", request).put("session", state.selected)
-            .put("prompt", prompt).put("history", past).put("model", state.model)
-            .put("effort", state.effort).put("tier", if (state.fast && !state.localOnly) "priority" else "default").put("local_only",state.localOnly)
+            .put("prompt", prompt).put("history", past).put("model", if(state.localOnly)"" else state.model)
+            .put("effort", if(state.localOnly)"" else state.effort).put("tier", if (state.fast && !state.localOnly) "priority" else "default").put("local_only",state.localOnly)
         val token = state.token
         state.proposal = null
         state.agentJob = null
