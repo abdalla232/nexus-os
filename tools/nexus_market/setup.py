@@ -2,10 +2,11 @@
 import math
 
 from .market import STRATEGIES, signal
+from .ledger import FEE as LEDGER_FEE, SLIPPAGE as LEDGER_SLIPPAGE
 
 METHOD = "observed-structure-v1"
-FEE = .01
-SLIP = .005
+FEE = float(LEDGER_FEE)
+SLIP = float(LEDGER_SLIPPAGE)
 
 
 def plan_setup(chart, features, current_price, now, *, fresh, security):
@@ -47,7 +48,7 @@ def plan_setup(chart, features, current_price, now, *, fresh, security):
     target=max(row["high"] for row in closed[:-1])
     if not 0<stop<entry_low<=entry_high<target:
         return wait("NO_OBSERVED_TARGET")
-    entry_cost=entry_high*(1+SLIP)/(1-FEE)
+    entry_cost=entry_high*(1+SLIP)*(1+FEE)
     stop_net=stop*(1-SLIP)*(1-FEE)
     target_net=target*(1-SLIP)*(1-FEE)
     risk=(entry_cost-stop_net)/entry_cost
