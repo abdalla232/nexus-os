@@ -306,27 +306,11 @@ private fun marketLabel(value: String, arabic: Boolean): String {
     if (page == AutoPage.TERMINAL) {
         AutoCard {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(tr("قيمة المحفظة", "Portfolio equity"), style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(wallet?.usd("equity_cents") ?: "—", style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Bold)
-                }
-                TextButton(onClick = { page = AutoPage.PORTFOLIO }) { Text(tr("التفاصيل", "Details")) }
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AutoMetric(tr("الصافي", "Net P&L"), wallet?.usd("pnl_cents") ?: "—", Modifier.weight(1f))
-                AutoMetric(tr("السيولة", "Cash"), wallet?.usd("cash_cents") ?: "—", Modifier.weight(1f))
-                AutoMetric(tr("المراكز", "Positions"), if (response == null) "—" else positions.size.toString(), Modifier.weight(1f))
-            }
-        }
-        AutoCard {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(tr("السعر المرصود / SOL", "Observed price / SOL"), style = MaterialTheme.typography.labelMedium)
                     Text(autoShortMint(selectedMint.ifBlank { first }), style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold)
-                    Text("PumpSwap · Shrine", style = MaterialTheme.typography.labelSmall,
+                    Text(if (selected != null) "PumpSwap · Shrine" else tr("مصدر الشموع: Shrine", "Candle source: Shrine"), style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 OutlinedButton(onClick = { setup = true }) { Text(tr("الاختيار", "Select")) }
@@ -370,6 +354,10 @@ private fun marketLabel(value: String, arabic: Boolean): String {
                     }
                 }
             }
+            if (!active || selected?.optBoolean("connected") != true || !bridgeReady) {
+                Text(tr("التحديث اللحظي غير مؤكد حالياً.", "Live updates currently unverified."),
+                    color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
+            }
             Text(tr("سعر رصد لا عرض تنفيذ. وقت الشمعة، لا وقت وصول آخر صفقة.",
                     "Observed price, not an execution quote. Candle bucket time, not last trade arrival."),
                     style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -395,6 +383,22 @@ private fun marketLabel(value: String, arabic: Boolean): String {
             Text(tr("النظام: ", "Regime: ") + label(evidence?.optString("regime", "UNKNOWN") ?: "UNKNOWN"),
                 style = MaterialTheme.typography.bodyMedium)
             TextButton(onClick = { page = AutoPage.INTELLIGENCE }) { Text(tr("عرض الأدلة والقرارات", "View evidence and decisions")) }
+        }
+        AutoCard {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(tr("قيمة المحفظة", "Portfolio equity"), style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(wallet?.usd("equity_cents") ?: "—", style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold)
+                }
+                TextButton(onClick = { page = AutoPage.PORTFOLIO }) { Text(tr("التفاصيل", "Details")) }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AutoMetric(tr("الصافي", "Net P&L"), wallet?.usd("pnl_cents") ?: "—", Modifier.weight(1f))
+                AutoMetric(tr("السيولة", "Cash"), wallet?.usd("cash_cents") ?: "—", Modifier.weight(1f))
+                AutoMetric(tr("المراكز", "Positions"), if (response == null) "—" else positions.size.toString(), Modifier.weight(1f))
+            }
         }
     }
 
@@ -541,7 +545,7 @@ private fun marketLabel(value: String, arabic: Boolean): String {
     if (page == AutoPage.RISK) {
         AutoCard {
             Text(tr("حالة المصادر والمخاطر", "Sources and risk"), style = MaterialTheme.typography.titleLarge)
-            AutoMetric("Shrine", if (selected == null) "—" else if (selected.optBoolean("connected")) tr("اشتراك متصل", "Subscription connected") else tr("غير متصل", "Disconnected"))
+            AutoMetric("Shrine", if (selected == null) "—" else if (selected.optBoolean("connected") && bridgeReady && active) tr("اشتراك متصل بحسب آخر رد", "Subscription connected at last response") else tr("غير متصل أو غير مؤكد", "Disconnected or unverified"))
             AutoMetric("GMGN", if (gmgn == null) tr("لا توجد بيانات", "No data") else tr("سياق مرصود", "Observed context"))
             AutoMetric("Solana RPC", if (rpc == null) tr("لا توجد بيانات", "No data") else tr("احتياطي مرصود", "Observed reserves"))
             AutoMetric(tr("حالة المحرك", "Engine status"), stream?.let(::label) ?: "—")
@@ -788,6 +792,10 @@ private fun autoShortMint(mint: String) = when {
                                 val x=slotWidth*(slot+.5f)
                                 drawLine(ink, Offset(x,0f), Offset(x,size.height), strokeWidth=1f,
                                     pathEffect=PathEffect.dashPathEffect(floatArrayOf(5f,4f)))
+                                rows.firstOrNull { it.optLong("time") == timestamp }?.value("close")?.let { price ->
+                                    drawLine(ink, Offset(0f,y(price)), Offset(size.width,y(price)), strokeWidth=1f,
+                                        pathEffect=PathEffect.dashPathEffect(floatArrayOf(5f,4f)))
+                                }
                             }
                         }
                     }
