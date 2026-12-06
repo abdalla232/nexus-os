@@ -539,6 +539,12 @@ private fun marketLabel(value: String, arabic: Boolean): String {
             if(evidence!=null){
                 Text(tr("ذكر العقد حرفياً: ","Exact mint mention: ")+if(evidence.optBoolean("mint_mentioned"))tr("نعم","Yes")else tr("لا","No"))
                 TechnicalText("Post: "+evidence.optString("post_id"))
+                val profile=evidence.optJSONObject("author_profile")
+                if(profile!=null){
+                    TechnicalText("@"+profile.optString("handle")+" · "+profile.optString("verification","UNKNOWN"))
+                    Text(tr("متابعو صاحب المنشور: ","Author followers: ")+marketNumber(profile.value("followers")),style=MaterialTheme.typography.bodySmall)
+                }
+                Text(tr("الحسابات الموثقة ضمن عينة الناشرين: ","Verified accounts in author sample: ")+evidence.optInt("sample_verified_authors",0),style=MaterialTheme.typography.bodySmall)
                 val metrics=evidence.optJSONObject("metrics")
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
                     AutoMetric(tr("الإعجابات","Likes"),marketNumber(metrics?.value("like_count")),Modifier.weight(1f))
@@ -550,6 +556,13 @@ private fun marketLabel(value: String, arabic: Boolean): String {
                 }
                 social?.value("observed_ms")?.let{Text(tr("وقت الرصد: ","Observed: ")+java.text.SimpleDateFormat("HH:mm:ss",Locale.US).format(java.util.Date(it.toLong())),style=MaterialTheme.typography.labelSmall)}
             }
+            val kol=social?.optJSONObject("kol_context")
+            Text(tr("محافظ KOL الحاملة حسب GMGN: ","GMGN reported KOL holders: ")+marketNumber(social?.value("gmgn_kol_holder_count")),style=MaterialTheme.typography.bodySmall)
+            if(kol?.optString("state")=="SAMPLED"){
+                Text(tr("عينة محافظ KOL — شراء / بيع: ","KOL wallet sample — buy / sell: ")+kol.optInt("unique_buy_wallets")+" / "+kol.optInt("unique_sell_wallets"),style=MaterialTheme.typography.bodySmall)
+                if(kol.optBoolean("author_handle_match"))Text(tr("تطابق اسم حساب الناشر مع حساب منسوب لمحفظة في GMGN؛ ليس إثبات هوية.","Author handle matches GMGN-reported wallet handle; not identity proof."),style=MaterialTheme.typography.bodySmall)
+            }
+            Text(tr("هويات الأشخاص المتفاعلين غير مرصودة؛ توثيق الحساب لا يثبت أنه بشري أو متداول ناجح.","Participant identities not observed; account verification is not proof of a human or successful trader."),style=MaterialTheme.typography.bodySmall)
             Text(tr("رصد اجتماعي بحثي منفصل. العتبات أولية وغير معايرة؛ لا إثبات لتفاعل بشري أو تأييد صاحب الحساب ولا تأثير على التداول.","Separate research observations. Uncalibrated thresholds; no proof of organic engagement or endorsement and no trading effect."),style=MaterialTheme.typography.bodySmall)
         }
         AutoCard {
@@ -703,8 +716,8 @@ private fun marketLabel(value: String, arabic: Boolean): String {
     if (confirmStart) AlertDialog(
         onDismissRequest = { confirmStart = false },
         title = { Text(tr("بدء المحاكاة الورقية؟", "Start paper simulation?")) },
-        text = { Text(tr("سيقرأ المحرك بيانات السوق للرموز المختارة ويجري محاكاة بأموال افتراضية. إذا فُعّل مصدر X المصرّح، يرصد المنشور تلقائياً مرتين لكل رمز ضمن الجلسة.",
-            "The engine will read market data for selected mints and simulate trades with virtual funds. If an authorized X source is enabled, it observes one post twice per mint during the session.")) },
+        text = { Text(tr("سيقرأ المحرك بيانات السوق للرموز المختارة ويجري محاكاة بأموال افتراضية. إذا فُعّل مصدر X المصرّح، يرصد المنشور تلقائياً مرتين لكل رمز ضمن الجلسة، وقد يقرأ ملف الناشر وعينة KOL من GMGN مرة واحدة.",
+            "The engine will read market data for selected mints and simulate trades with virtual funds. If an authorized X source is enabled, it observes one post twice per mint, may read the author profile, and reads one GMGN KOL feed sample.")) },
         confirmButton = { TextButton(onClick = {
             confirmStart = false
             request("start", JSONObject().put("approved", true).put("strategy", strategy).put("mints", JSONArray(chosen)))
