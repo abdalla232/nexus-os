@@ -20,7 +20,7 @@ from nexus_supervisor import job_gate
 from nexus_social_auto import SessionSocial
 from .ledger import Ledger, ORDER_CENTS, FEE, SLIPPAGE, cents, decimal
 from .market import FRAMES, MAX_AGE, STRATEGIES, candles, evidence, invalidation, shrine_trade, signal, trade_order
-from .providers import liquidity_sample, reserves, usd_rate, verify_pool
+from .providers import liquidity_sample, reserves, usd_rate, verify_pool, inspect_pool, quote_reserves, WSOL
 from .research import codex_brief, experiment
 from .review import session_report, review_brief
 from .mission import GOALS, security_check, mission_status, finalize_mission
@@ -123,6 +123,8 @@ class MarketEngine:
         self.mission_goal = None
         self.mission_security = {}
         self.setup_joined = {}
+        self.quote_monitor = None
+        self.failure = None
 
     def lab_running(self):
         return self.lab_worker is not None and self.lab_worker.is_alive()
@@ -217,12 +219,14 @@ class MarketEngine:
                 raise ValueError("INVALID_SELECTION")
             if self.active() or self.lab_running() or not job_gate():
                 raise ValueError("AUTOTRADE_BUSY")
-            if not shutil.which("node") or not (STREAM.parent / "node_modules/socket.io-client/package.json").is_file():
+            if goal is None and (not shutil.which("node") or not (STREAM.parent / "node_modules/socket.io-client/package.json").is_file()):
                 return 503, {"error": "SHRINE_DEPENDENCY"}
             session = self.ledger.start(mints, strategy, ms(), goal=goal) if goal is not None else self.ledger.start(mints, strategy, ms())
             self.mission_goal = goal
             self.mission_security = {}
             self.setup_joined.clear()
+            self.quote_monitor = None
+            self.failure = None
             self.stop.clear()
             self.deadline = time.monotonic()+LEASE_SECONDS
             self.paused = False
@@ -302,7 +306,8 @@ class MarketEngine:
                         security=self.mission_security.get(address,{}).get("state"))
             monitors.append(item)
         return dict(snapshot, stream_state=self.status, active=self.active(), entries_paused=self.paused,
-                    monitors=monitors, currency="USD", price_currency="SOL", fill_model="REFERENCE_V1")
+                    monitors=monitors, currency="USD", price_currency="SOL", fill_model="REFERENCE_V1",
+                    quote_monitor=self.quote_monitor, failure=self.failure)
 
     def run_lab(self, session):
         try:
@@ -327,6 +332,8 @@ class MarketEngine:
                 if code == 200:
                     break
                 if row.get("error") not in {"GMGN_LOCAL_INTERVAL", "BRIDGE_BUSY", "GMGN_BUSY"} or attempt == 5:
+                    code = row.get("error")
+                    self.failure = {"stage":"GMGN_DISCOVERY","code":code if isinstance(code,str) and code.startswith(("GMGN_","BRIDGE_","GUARDIAN_")) and code.isascii() and len(code)<64 and code.replace("_","").isalnum() else "GMGN_DISCOVERY"}
                     raise ValueError("GMGN_DISCOVERY")
                 self.stop.wait(min(3, max(1, row.get("retry_seconds", 1))))
             token = row.get("token") or {}
@@ -335,7 +342,14 @@ class MarketEngine:
                     or not self.running(end)):
                 raise ValueError("GMGN_IDENTITY")
             pool_address = recovered[mint]["pool"] if mint in recovered else token.get("pool_address")
-            pool = verify_pool(mint, pool_address)
+            if self.mission_goal is not None:
+                inspected=inspect_pool(mint,pool_address)
+                if inspected["quote_mint"]==WSOL and inspected["token_first"]:
+                    pool=dict(mint=mint,pool=pool_address,base_vault=inspected["base_vault"],sol_vault=inspected["quote_vault"],verified_slot=inspected["verified_slot"])
+                else:
+                    pool=inspected
+            else:
+                pool = verify_pool(mint, pool_address)
             if pool["pool"] in pools:
                 raise ValueError("POOL_DUPLICATE")
             pools[pool["pool"]] = pool
@@ -353,6 +367,59 @@ class MarketEngine:
                     raise ValueError("RECOVERED_POOL_MISMATCH")
         return pools
 
+    def security_read(self,mint,end):
+        for attempt in range(5):
+            if not self.running(end):
+                return {"state":"UNKNOWN","reason":"SESSION_STOPPED"}
+            code,raw=self.gmgn.query(dict(action="security",address=mint,approved=True))
+            if code==200:
+                return security_check(code,raw,mint)
+            reason=raw.get("error")
+            if reason not in ("GMGN_LOCAL_INTERVAL","BRIDGE_BUSY","GMGN_BUSY") or attempt==4:
+                return {"state":"UNKNOWN","reason":reason if reason in ("GMGN_RATE_LIMIT","GMGN_AUTH","GMGN_LOCAL_INTERVAL","BRIDGE_BUSY","GMGN_BUSY") else "SECURITY_READ_UNAVAILABLE"}
+            self.stop.wait(min(3,max(1,raw.get("retry_seconds",1))))
+        return {"state":"UNKNOWN","reason":"SECURITY_READ_UNAVAILABLE"}
+
+    def observe_quote_pool(self,session,pool,end):
+        # Distinct research lane: reserve ratios are not trades, fills or candles.
+        mint=pool["mint"]
+        state=dict(mint=mint,pool=pool["pool"],quote_mint=pool["quote_mint"],mode="RESERVE_OBSERVATION",
+                   paper_execution=False,sample_count=0,source="SOLANA_RPC",latest=None,chart=None)
+        with self.lock:
+            self.quote_monitor=dict(state)
+            self.status="QUOTE_OBSERVING"
+            self.paused=True
+        next_chart=0
+        while self.running(end):
+            try:
+                sample=quote_reserves(pool)
+                previous=state["latest"]
+                if previous is None or sample["slot"]>previous["slot"]:
+                    stamp=ms()
+                    record=dict(sample,observed_ms=stamp)
+                    with self.ledger.transaction() as db:
+                        db.execute("INSERT INTO quote_observations(session,slot,observed_ms,evidence) VALUES(?,?,?,?)",
+                                   (session,sample["slot"],stamp,json.dumps(record,allow_nan=False)))
+                    state.update(latest=record,sample_count=state["sample_count"]+1,error=None)
+            except (OSError,ValueError,TypeError,KeyError,AttributeError,ArithmeticError,IndexError):
+                state["error"]="QUOTE_RESERVES_UNAVAILABLE"
+            if self.running(end) and time.monotonic()>=next_chart:
+                next_chart=time.monotonic()+35
+                try:
+                    code,row=self.gmgn.query(dict(action="candles",address=mint,approved=True,frame="30s"))
+                    if code==200 and row.get("address")==mint and row.get("source")=="GMGN" and row.get("action")=="candles":
+                        state["chart"]={k:row[k] for k in ("candles","frame","step_ms","window_start_ms","window_end_ms","expected_count","missing_count","retrieved_ms")}
+                        state["chart_error"]=None
+                    else:
+                        state["chart_error"]="GMGN_CANDLES_UNAVAILABLE"
+                except (OSError,ValueError,TypeError,KeyError,RuntimeError):
+                    state["chart_error"]="GMGN_CANDLES_UNAVAILABLE"
+            with self.lock:
+                self.quote_monitor=dict(state)
+            self.stop.wait(3)
+        if not state["sample_count"]:
+            raise ValueError("QUOTE_RESERVES_UNAVAILABLE")
+
     def run(self, session, mints, strategy):
         end = time.monotonic()+SESSION_SECONDS
         outcome = "STOPPED"
@@ -364,8 +431,7 @@ class MarketEngine:
                     mint = mints[0]
                     check = {"state":"UNKNOWN","reason":"SECURITY_READ_UNAVAILABLE"}
                     try:
-                        code, raw = self.gmgn.query(dict(action="security",address=mint,approved=True))
-                        check = security_check(code,raw,mint)
+                        check = self.security_read(mint,end)
                     except (ValueError,TypeError,OSError,RuntimeError,KeyError):
                         pass
                     self.mission_security[mint] = check
@@ -376,12 +442,21 @@ class MarketEngine:
                     self.social.start(session, self.gmgn_context, lambda: self.running(end) and job_gate())
                 except (RuntimeError, ValueError, OSError):
                     self.social.stop()
-                self.stream(session, strategy, pools, end)
+                quote_pool=next((p for p in pools.values() if "quote_mint" in p),None)
+                if quote_pool is not None:
+                    self.observe_quote_pool(session,quote_pool,end)
+                elif self.running(end):
+                    if not shutil.which("node") or not (STREAM.parent / "node_modules/socket.io-client/package.json").is_file():
+                        raise ValueError("SHRINE_DEPENDENCY")
+                    self.stream(session, strategy, pools, end)
             if not self.stop.is_set():
                 outcome = "SESSION_EXPIRED" if self.allowed() else "GUARDIAN_PAUSED"
         except (OSError, ValueError, RuntimeError, sqlite3.Error, KeyError, AttributeError,
-                TypeError, IndexError, ArithmeticError, subprocess.SubprocessError):
+                TypeError, IndexError, ArithmeticError, subprocess.SubprocessError) as exc:
             outcome = "DATA_UNAVAILABLE"
+            known={"GMGN_DISCOVERY","GMGN_IDENTITY","POOL_IDENTITY","POOL_OWNER","POOL_LAYOUT","POOL_MINT","POOL_VAULTS","POOL_DUPLICATE","RECOVERED_POOL_MISMATCH","PROVIDER_HTTP","PROVIDER_TIMEOUT","RPC_SCHEMA","RPC_SLOT","SHRINE_DEPENDENCY","STREAM_ENDED","STREAM_FRAME","STREAM_BACKPRESSURE","MEMORY_PRESSURE","OBSERVATION_LIMIT","QUOTE_RESERVES_UNAVAILABLE"}
+            if self.failure is None:
+                self.failure={"stage":self.status,"code":str(exc) if isinstance(exc,ValueError) and str(exc) in known else type(exc).__name__}
         finally:
             self.social.stop()
             with self.lock:
@@ -399,7 +474,8 @@ class MarketEngine:
                     if self.mission_goal is not None:
                         with self.ledger.transaction() as db:
                             report=session_report(db,session)
-                            finalize_mission(db,session,report,{m:self.social.snapshot(m,session) for m in mints})
+                            finalize_mission(db,session,report,{m:self.social.snapshot(m,session) for m in mints},
+                                             quote=self.quote_monitor,failure=self.failure)
                 except (sqlite3.Error, OSError, ValueError, TypeError, KeyError):
                     outcome = "STORAGE_UNAVAILABLE"
                 self.status = outcome
