@@ -113,7 +113,8 @@ class MarketTools:
                     data = {"source": "NEXUS_MARKET", "mint": mint, "frame": args["frame"],
                             "snapshot_ms": int(time.time()*1000), "active": snapshot.get("active"),
                             "stream_state": snapshot.get("stream_state"), "monitor": monitor,
-                            "quote_monitor": quote, "price_currency": snapshot.get("price_currency")}
+                            "quote_monitor": quote, "price_currency": snapshot.get("price_currency"),
+                            "failure": snapshot.get("failure") if monitor is not None or quote is not None else None}
             elif name == "nexus_api_catalog":
                 if args:
                     raise ValueError()
@@ -156,6 +157,8 @@ def chart_event(name, args, result):
     if not result.get("success") or not isinstance(args, dict):
         return None
     data = json.loads(result["contentItems"][0]["text"])
+    if not isinstance(data, dict):
+        return None
     if name == "nexus_gmgn_read" and args.get("action") == "candles":
         if data.get("source") != "GMGN" or data.get("address") != args.get("address") or data.get("action") != "candles" or data.get("frame") != args.get("frame", "1m"):
             return None
