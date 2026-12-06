@@ -147,7 +147,7 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                 }
                 if (screen == "ai") {
                     NexusChat(bridge, arabic, chatScope, Modifier.weight(1f).fillMaxWidth())
-                } else key(screen) { Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(if(compact)8.dp else 12.dp)) {
+                } else key(screen) { Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(if(compact)8.dp else 12.dp)) {
                     when(screen) {
                         "home" -> {
                             if(showClock)Surface(Modifier.fillMaxWidth(),shape=RoundedCornerShape(26.dp),color=colors.primaryContainer){
