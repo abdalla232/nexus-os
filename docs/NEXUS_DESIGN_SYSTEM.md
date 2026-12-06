@@ -11,3 +11,15 @@ Owner approved the Sage/Mint glass-style mobile mockups (Paper, AutoTrade and Te
 - 30s/1m/5m/15m/1h. Closed candles from GMGN, unfilled gaps, volume from source only. Provisional candle from observed retrieval-time samples only, transparent, not authoritative OHLC; provider source timestamp unknown. Show only when it matches the next closed-window bucket. Paper chart can show recorded entry line. EMA, OBV, zoom, full screen and trade markers are follow-up work. 
 - App-wide theme, header and dock affect all screens; initial detailed layout work is limited to Paper and AutoTrade. Other modules need individual review. 
 - Existing Guardian, read-only API, 3s backend admission interval and account cooldown remain. Stop external bots sharing the account. No credentials in repository. Build and live device validation required before marking complete.
+
+## V30 — Nexus Pro candidate (2026-12-06)
+
+Owner requested a professional trading-platform appearance throughout the app, following the dark emerald AutoTrade and Codex reference mockups. The images are visual references, not verified market data or actual screenshots of the implementation.
+
+- Shared dark charcoal/teal semantic palette, tighter shapes, high-contrast hierarchy, restrained icon tiles and unified bottom navigation. One-time migration chooses dark mode; user can still select light mode or their previous accent. No other preference reset.
+- Home prioritizes the market terminal, AutoTrade, GMGN and manual paper wallet while preserving the original modules, pinned shortcuts, search, clock and tasks.
+- Codex adds a branded session panel, quick commands (fill input only), distinct conversation cards and command composer. Actual API Anything job results are projected as structured fields with original raw log available. No invented titles, status or results.
+- AutoTrade places its actual paper-wallet equity, cash, net and realized P&L, drawdown and session status above the chart. Larger observed candlesticks with a reference line; session controls precede order-flow analysis on the terminal page. Preserve existing source units, missing data markers, chart interactions, approval and lifecycle checks.
+- Existing Forge, Guardian, GMGN, Paper, tools and other modules inherit common Material3 theme and navigation. Individual module-specific layout redesigns, API Explorer and device accessibility/performance QA remain outstanding.
+- No Python/Node backend changes, bridge protocol changes, ledger migrations, trading strategy changes or added dependencies in this V30 UI candidate. Existing V29 API Anything installation remains required for its operations.
+- Build, on-device rendering, keyboard/RTL, screen navigation and trading acceptance not yet verified by the editing environment. Verify regression tests and signed debug APK before promoting; review all modules on the reference phone.
