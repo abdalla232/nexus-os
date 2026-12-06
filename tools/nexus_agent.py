@@ -3,20 +3,14 @@ import re
 import threading
 import time
 import uuid
-from nexus_jobs import CATALOG
+from nexus_capabilities import CATALOG, planner_context
 
 MARKER = "NEXUS_ACTION:"
 INSTRUCTIONS = (
     "Answer in text; never use tools, execute commands, access files, or modify anything. "
     "Only if the current user explicitly requests an actual supported diagnostic, propose exactly one action "
     "by ending your reply with one plain line NEXUS_ACTION: <id>. "
-    "Allowed ids: python_check (Python version, architecture and JSON self-test), "
-    "tools_check (availability of nine existing Termux tools, not versions), "
-    "workspace_check (temporary-directory write/read test), "
-    "api_anything_check (local pinned MCP startup and site catalog), "
-    "api_anything_read (one fixed public HTTPS Hacker News front-page read, no browser or login), "
-    "session_research (review latest finished paper session, compare fixed strategies on local recording, evaluate evidence; no new trades), "
-    "session_learn (review completed paper session, save aggregate evidence in dedicated research memory, compare historical summaries and propose a research test; no policy changes). "
+    "Choose only an action in the current trusted capability context; permission eligibility does not guarantee runtime success. "
     "Explain what the selected diagnostic does, and that the user must approve in the app. "
     "Do not claim it ran, report invented results, propose arbitrary commands, or use the marker for examples. "
     "For unsupported requests, explain the limitation without a marker. "
@@ -34,6 +28,9 @@ def parse_proposal(answer):
         return None
     return match.group(1)
 
+def instructions_for(offered):
+    return INSTRUCTIONS + "\n" + planner_context(offered)
+
 def normalize_request(text):
     return " ".join(text.strip().casefold().rstrip(".!?؟").replace("أ","ا").replace("إ","ا").replace("آ","ا").split())
 
@@ -48,10 +45,19 @@ ALIASES = {
 }
 ROUTES = {normalize_request(a): k for k, aliases in ALIASES.items() for a in aliases}
 
-def local_answer(prompt):
-    script = ROUTES.get(normalize_request(prompt))
+def local_answer(prompt, offered=None):
+    normalized = normalize_request(prompt)
+    if normalized in ("/tools", "ما الادوات المتاحة", "شو الادوات المتاحة", "list my tools"):
+        eligible = set(CATALOG) if offered is None else offered
+        lines = ["الأدوات المدمجة وحالة الإذن (لم تُفحص متطلبات التشغيل):"]
+        for name, row in CATALOG.items():
+            lines.append(row["ar"] + " — " + ("مسموح بطلب الموافقة" if name in eligible else "غير مسموح حالياً") + " [" + name + "]")
+        return "\n".join(lines)
+    script = ROUTES.get(normalized)
     if script is None:
         return None
+    if offered is not None and script not in offered:
+        return "هذه المهمة غير مسموحة حالياً ضمن Guardian: " + CATALOG[script]["ar"] + ". راجع الصلاحيات قبل إعادة الطلب. لم تُنفذ أي مهمة."
     if script == "session_learn":
         return ("خطة التعلم: مراجعة آخر جلسة مكتملة، حفظ الأدلة المجمعة في ذاكرة الأبحاث، استرجاع نتائج متوافقة من الجلسات السابقة، وتحديد اختبار للتحقق من الفرضية. لا تعديل للاستراتيجيات أو تنفيذ تداول. وافق مرة واحدة على قراءة السجل وحفظ المعرفة محلياً.\n" + MARKER + " " + script)
     if script == "session_research":
@@ -70,11 +76,11 @@ class Proposals:
         with self.lock:
             self.pending = None
 
-    def issue(self, answer, session, request):
+    def issue(self, answer, session, request, offered=None):
         name = parse_proposal(answer)
         with self.lock:
             self.pending = None
-            if name is None:
+            if name is None or (offered is not None and name not in offered):
                 return None
             row = {"ticket": str(uuid.uuid4()), "session": session,
                    "request": request, "script": name}
