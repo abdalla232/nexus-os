@@ -385,8 +385,8 @@ class MarketEngine:
                     if self.mission_goal is not None:
                         with self.ledger.transaction() as db:
                             report=session_report(db,session)
-                            finalize_mission(db,session,report,{m:self.social.snapshot(m) for m in mints})
-                except (sqlite3.Error, OSError):
+                            finalize_mission(db,session,report,{m:self.social.snapshot(m,session) for m in mints})
+                except (sqlite3.Error, OSError, ValueError, TypeError, KeyError):
                     outcome = "STORAGE_UNAVAILABLE"
                 self.status = outcome
 
