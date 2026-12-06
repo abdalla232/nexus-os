@@ -108,7 +108,7 @@ internal class NexusChatState(context: Context) {
         check(!busy && !agentBusy)
         sessions=load()
         select(sessions.first().id)
-        connected=false;token="";models=emptyList();model="";effort="";fast=false
+        disconnect()
     }
     fun choose(m: ChatModel) { model = m.id; effort = m.default; fast = false }
     suspend fun pair(code:String, rememberCode:Boolean){
@@ -122,7 +122,9 @@ internal class NexusChatState(context: Context) {
     }
     suspend fun reconnectSaved(){
         val key=withContext(Dispatchers.IO){vault.read()}?:return
-        pair(key,true)
+        val bearer=SavedBridgePairing.connect(key)
+        LabBridge.health(bearer)
+        token=bearer; connected=true; localOnly=true; models=emptyList();model="";effort="";fast=false
     }
     suspend fun enableCodex(){
         check(connected)
@@ -311,7 +313,7 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
                     singleLine = true, enabled = !state.busy, visualTransformation = PasswordVisualTransformation(),
                     textStyle = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Ltr, textAlign = TextAlign.Left),
                     label = { Text(if(rememberCode)tr("رمز الإعداد الدائم","Saved pairing code")else tr("رمز الربط المؤقت","Temporary pairing token")) })
-                Button(enabled = !state.busy && if(rememberCode)Regex("[0-9a-f]{64}").matches(pairingInput)else pairingInput.length>=32, onClick = {
+                Button(enabled = !state.busy && (if(rememberCode)Regex("[0-9a-f]{64}").matches(pairingInput)else pairingInput.length>=32), onClick = {
                     state.busy = true; state.error = ""
                     scope.launch {
                         try {
