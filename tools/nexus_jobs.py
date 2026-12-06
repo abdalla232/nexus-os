@@ -12,6 +12,7 @@ import uuid
 from pathlib import Path
 
 CATALOG = {
+    "session_learn": {"id": "session_learn", "en": "Learn from paper sessions", "ar": "التعلم من جلسات التداول الورقي", "scope": "local-read and research-memory-write (no trading changes)"},
     "session_research": {"id": "session_research", "en": "Review latest paper session", "ar": "بحث ومراجعة آخر جلسة ورقية", "scope": "local-read-only (paper ledger; bounded replay)"},
     "python_check": {"id": "python_check", "en": "Python self-test", "ar": "اختبار Python", "scope": "read-only"},
     "tools_check": {"id": "tools_check", "en": "Tool availability", "ar": "فحص الأدوات", "scope": "read-only"},
@@ -194,13 +195,15 @@ class Registry:
             with tempfile.TemporaryDirectory(prefix="nexus-job-") as work:
                 env = {"PREFIX": prefix, "PATH": prefix + "/bin:/system/bin",
                        "HOME": work, "TMPDIR": work, "LANG": "C.UTF-8"}
-                if row["script"] == "session_research":
+                if row["script"] in ("session_research", "session_learn"):
                     env["NEXUS_RESEARCH_DB"] = str(Path.home() / "nexus-builder/market-data/autotrade.sqlite3")
+                if row["script"] == "session_learn":
+                    env["NEXUS_MEMORY_DB"] = str(Path.home() / "nexus-builder/knowledge-data/core-memory.sqlite3")
                 # Fixed, repository-owned code only. No arbitrary paths or arguments.
                 p = subprocess.Popen([sys.executable, "-I", str(ROOT / "tools" / "nexus_job_tasks.py"), row["script"]],
                                      cwd=work, env=env, stdin=subprocess.DEVNULL,
                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
-                limit = 25 if row["script"] == "session_research" else 10
+                limit = 25 if row["script"] in ("session_research", "session_learn") else 10
                 deadline = time.monotonic() + limit
                 while True:
                     if stop.is_set():
@@ -238,6 +241,8 @@ class Registry:
                 if stop.is_set() and status == "COMPLETED":
                     # A late cancel does not undo completed work.
                     log += "\nStop requested at completion."
+                if row["script"] == "session_learn" and status in {"STOPPED", "TIMEOUT"}:
+                    log += " Memory commit may already have completed; a repeated approved review is deduplicated."
                 row.update(status=status, log=log[:4096],
                            elapsed_ms=int((time.monotonic()-started)*1000))
                 self.cancel.pop(row["id"], None)
