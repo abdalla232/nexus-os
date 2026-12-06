@@ -155,9 +155,58 @@ internal fun AgentActionPanel(state:NexusChatState,arabic:Boolean,scope:Coroutin
             }
         }
     }
-    if(inspect&&detail!=null)AlertDialog(onDismissRequest={inspect=false},title={Text(tr("سجل المهمة","Job log"))},
-        text={Column(Modifier.heightIn(max=300.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
-            TechnicalText(detail!!.optString("status")+" · "+detail!!.optLong("elapsed_ms")+" ms")
-            TechnicalText(detail!!.optString("log").take(4096))
-        }},confirmButton={TextButton(onClick={inspect=false}){Text(tr("إغلاق","Close"))}})
+    if(inspect&&detail!=null){
+        val row=detail!!
+        AlertDialog(onDismissRequest={inspect=false},title={Text(tr("نتيجة الأداة","Tool result"))},
+            text={Column(Modifier.heightIn(max=440.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
+                TechnicalText(row.optString("status")+" · "+row.optLong("elapsed_ms")+" ms")
+                NexusJobResult(row.optString("log").take(4096),arabic)
+            }},confirmButton={TextButton(onClick={inspect=false}){Text(tr("إغلاق","Close"))}})
+    }
+}
+
+
+@Composable internal fun NexusJobResult(log:String,arabic:Boolean){
+    fun tr(a:String,e:String)=if(arabic)a else e
+    val parsed=remember(log){runCatching{JSONObject(log)}.getOrNull()}
+    var raw by remember(log){mutableStateOf(false)}
+    if(parsed?.optString("provider")=="api-anything"){
+        val result=parsed.optJSONObject("result")
+        Text("API Anything"+parsed.optString("version").takeIf{it.isNotBlank()}?.let{" · "+it}.orEmpty(),
+            style=MaterialTheme.typography.titleLarge)
+        if(parsed.optBoolean("mcp_initialized")){
+            Text(tr("تمت تهيئة MCP","MCP initialized"),color=MaterialTheme.colorScheme.tertiary,style=MaterialTheme.typography.labelMedium)
+        }
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+            Column(Modifier.weight(1f)){
+                Text(tr("أدوات MCP المكتشفة","Discovered MCP tools"),style=MaterialTheme.typography.labelSmall)
+                Text(if(parsed.has("upstream_tools_count"))parsed.optInt("upstream_tools_count").toString() else "—",
+                    style=MaterialTheme.typography.headlineSmall)
+            }
+            Column(Modifier.weight(1f)){
+                Text(tr("النتائج المستخرجة","Extracted records"),style=MaterialTheme.typography.labelSmall)
+                val count=when{
+                    result?.has("observed_count")==true->result.optInt("observed_count").toString()
+                    result?.has("site_count")==true->result.optInt("site_count").toString()
+                    else->"—"
+                }
+                Text(count,style=MaterialTheme.typography.headlineSmall)
+            }
+        }
+        result?.let{data->
+            if(data.has("site")) Text(data.optString("site")+" / "+data.optString("operation"),style=MaterialTheme.typography.titleMedium)
+            if(data.optInt("tier")==1)Text("HTTP · Tier 1",style=MaterialTheme.typography.labelMedium)
+            val samples=data.optJSONArray("sample_titles")?:data.optJSONArray("sample_sites")
+            if(samples!=null){
+                Text(tr("عينة من النتائج","Result preview"),style=MaterialTheme.typography.titleMedium)
+                for(i in 0 until minOf(samples.length(),15)){
+                    HorizontalDivider()
+                    ConversationText(samples.optString(i),style=MaterialTheme.typography.bodyMedium)
+                }
+            }
+        }
+        if(parsed.has("reason"))Text(parsed.optString("reason"),color=MaterialTheme.colorScheme.error)
+        TextButton(onClick={raw=!raw}){Text(if(raw)tr("إخفاء JSON","Hide JSON")else tr("عرض JSON الأصلي","View original JSON"))}
+        if(raw)TechnicalText(log)
+    }else if(log.isNotBlank())TechnicalText(log)
 }

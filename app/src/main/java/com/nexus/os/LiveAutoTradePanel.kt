@@ -257,37 +257,58 @@ private fun marketLabel(value: String, arabic: Boolean): String {
         validSolanaMint(first.trim()) && chosen.distinct() == chosen && chosen.all(::validSolanaMint)
 
     AutoCard {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text("NEXUS / AUTOTRADE", style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-                Text(tr("محطة التداول", "Trading terminal"), style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold)
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
+            AutoTag(tr("ورقي فقط","PAPER ONLY"),MaterialTheme.colorScheme.primary)
+            Column(Modifier.weight(1f)){
+                Text(if(bridgeReady)tr("استجاب الجسر","Bridge responded")else tr("الجسر غير جاهز","Bridge not ready"),
+                    style=MaterialTheme.typography.labelMedium,
+                    color=if(bridgeReady)MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(stream?.let(::label)?:tr("حالة غير مؤكدة","State unverified"),
+                    style=MaterialTheme.typography.labelSmall,maxLines=2)
             }
-            AutoTag(tr("ورقي فقط", "PAPER ONLY"), MaterialTheme.colorScheme.primary)
+            TextButton(onClick={refresh++},enabled=state.connected&&!busy){Text(tr("تحديث","Refresh"))}
         }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            AutoTag(if (bridgeReady) tr("استجاب الجسر", "Bridge responded") else tr("الجسر غير جاهز", "Bridge not ready"),
-                if (bridgeReady) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
-            Spacer(Modifier.weight(1f))
-            TextButton(onClick = { refresh++ }, enabled = state.connected && !busy) {
-                Text(tr("تحديث", "Refresh"))
+        if(!state.connected)NexusConnection(false,arabic)
+        if(error.isNotEmpty())Text(error,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.error)
+        lastReadAt?.let{stamp->
+            Text(tr("آخر رد محلي: ","Last local response: ")+java.text.SimpleDateFormat("HH:mm:ss",Locale.US).format(java.util.Date(stamp)),
+                style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if(!active&&session?.optString("state")=="RECOVERED")Text(label("RECOVERED"),color=MaterialTheme.colorScheme.primary)
+        HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+            Column(Modifier.weight(1f)){
+                Text(tr("الجلسة","Session"),style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(label(if(active)session?.optString("strategy",strategy)?:strategy else strategy),style=MaterialTheme.typography.titleMedium)
+            }
+            TextButton(onClick={setup=true}){Text(tr("الإعدادات","Setup"))}
+        }
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+            if(active){
+                Button(onClick={lease=false;request("stop")},enabled=enabled,
+                    colors=ButtonDefaults.buttonColors(containerColor=MaterialTheme.colorScheme.error,contentColor=MaterialTheme.colorScheme.onError),
+                    modifier=Modifier.weight(1f).heightIn(min=48.dp)){
+                    Text(tr("إيقاف الجلسة","Stop session"))
+                }
+                OutlinedButton(onClick={request(if(paused)"resume" else "pause",JSONObject().put("approved",true))},
+                    enabled=enabled&&lease,modifier=Modifier.weight(1f).heightIn(min=48.dp)){
+                    Text(if(paused)tr("استئناف الدخول","Resume entries")else tr("تعليق الدخول","Pause entries"))
+                }
+            }else{
+                Button(onClick={if(startAllowed)confirmStart=true else setup=true},enabled=enabled&&!labActive,
+                    modifier=Modifier.weight(1f).heightIn(min=48.dp)){
+                    Icon(Icons.Outlined.PlayArrow,null);Spacer(Modifier.width(6.dp))
+                    Text(if(startAllowed)tr("بدء جلسة ورقية","Start paper session")else tr("إعداد الجلسة","Configure session"))
+                }
             }
         }
-        if (!state.connected) NexusConnection(false, arabic)
-        if (error.isNotEmpty()) Text(error, style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.error)
-        lastReadAt?.let { stamp ->
-            Text(tr("آخر رد محلي: ", "Last local response: ") + java.text.SimpleDateFormat("HH:mm:ss", Locale.US).format(java.util.Date(stamp)),
-                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        if (stream != null) Text(label(stream), style = MaterialTheme.typography.labelMedium)
-        if (!active && session?.optString("state") == "RECOVERED")
-            Text(label("RECOVERED"), color = MaterialTheme.colorScheme.primary)
+        Text(tr("جلسة أمامية حتى 15 دقيقة · رسوم 1٪ وانزلاق 0.5٪ لكل جانب (افتراضي).",
+            "Foreground session up to 15 min · assumed 1% fee and 0.5% slippage per side."),
+            style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
     }
 
-    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .65f)) {
+    Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.surface) {
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             listOf(
@@ -576,36 +597,6 @@ private fun marketLabel(value: String, arabic: Boolean): String {
         }
     }
 
-    AutoCard {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(tr("التحكم بالجلسة", "Session controls"), style = MaterialTheme.typography.titleMedium)
-                Text(label(if (active) session?.optString("strategy", strategy) ?: strategy else strategy),
-                    style = MaterialTheme.typography.labelMedium)
-            }
-            TextButton(onClick = { setup = true }) { Text(tr("الإعدادات", "Setup")) }
-        }
-        if (active) {
-            Button(onClick = { lease = false; request("stop") }, enabled = enabled,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Icon(Icons.Outlined.Stop, null); Spacer(Modifier.width(6.dp)); Text(tr("إيقاف الجلسة", "Stop session"))
-            }
-            OutlinedButton(onClick = { request(if (paused) "resume" else "pause", JSONObject().put("approved", true)) },
-                enabled = enabled && lease, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Text(if (paused) tr("استئناف الدخول", "Resume entries") else tr("تعليق الدخول", "Pause entries"))
-            }
-        } else {
-            Button(onClick = { if (startAllowed) confirmStart = true else setup = true },
-                enabled = enabled && !labActive, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Icon(Icons.Outlined.PlayArrow, null); Spacer(Modifier.width(6.dp))
-                Text(if (startAllowed) tr("بدء جلسة ورقية", "Start paper session") else tr("إعداد الجلسة", "Configure session"))
-            }
-        }
-        Text(tr("جلسة أمامية حتى 15 دقيقة · رسوم 1٪ وانزلاق 0.5٪ لكل جانب (افتراضي).",
-            "Foreground session up to 15 min · assumed 1% fee and 0.5% slippage per side."),
-            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-
     if (setup) AlertDialog(
         onDismissRequest = { setup = false },
         title = { Text(tr("إعداد الجلسة", "Session setup")) },
@@ -669,17 +660,17 @@ private fun autoShortMint(mint: String) = when {
 }
 
 @Composable private fun AutoCard(content: @Composable ColumnScope.() -> Unit) {
-    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surface, tonalElevation = 1.dp,
+    Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp,
         border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = .55f))) {
-        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
+        Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
     }
 }
 
 @Composable private fun AutoMetric(label: String, value: String, modifier: Modifier = Modifier) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
+        Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
             softWrap = true, overflow = TextOverflow.Clip)
     }
 }
@@ -725,8 +716,8 @@ private fun autoShortMint(mint: String) = when {
     val left = (total-count-offset).coerceIn(0,total-count)
     val rows = observed.filter { (it.optLong("time")-start)/step in left.toLong() until (left+count).toLong() }
     val inspected = if (selected == null) rows.lastOrNull() else rows.firstOrNull { it.optLong("time") == selected }
-    val up = Color(0xff16845c)
-    val down = Color(0xffc95165)
+    val up = MaterialTheme.colorScheme.tertiary
+    val down = MaterialTheme.colorScheme.error
     val grid = MaterialTheme.colorScheme.outlineVariant
     val ink = MaterialTheme.colorScheme.onSurfaceVariant
     val accent = MaterialTheme.colorScheme.primary
@@ -738,17 +729,17 @@ private fun autoShortMint(mint: String) = when {
             AutoMetric(label, marketNumber(inspected?.value(field)), Modifier.weight(1f))
         }
     }
-    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .4f)) {
+    Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest) {
         Column(Modifier.fillMaxWidth().padding(8.dp)) {
             if (low == null || high == null) {
-                Box(Modifier.fillMaxWidth().height(220.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.fillMaxWidth().height(260.dp), contentAlignment = Alignment.Center) {
                     Text(if (arabic) "لا توجد شموع في هذه النافذة" else "No candles in this window")
                 }
             } else {
                 Text(marketNumber(high), style = MaterialTheme.typography.labelSmall, color = ink)
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                    Canvas(Modifier.fillMaxWidth().height(220.dp)
+                    Canvas(Modifier.fillMaxWidth().height(260.dp)
                         .pointerInput(total, count, left, start, step) {
                             detectTapGestures { point ->
                                 val slot = (point.x / size.width * count).toInt().coerceIn(0,count-1)

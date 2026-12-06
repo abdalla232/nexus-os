@@ -1,13 +1,42 @@
-# Nexus OS — master UI reference
+# Nexus OS — professional workspace candidate (V30)
 
-Owner approved the Sage/Mint glass-style mobile mockups (Paper, AutoTrade and Technical Analysis). This document records their visual rules; the raster reference is not embedded in this commit.
+Owner requested an app-wide professional trading-application visual quality
+instead of the previous large Sage/Mint glass cards. This branch is a candidate
+on top of the API Intelligence candidate (V29), not a released APK.
 
-- Native portrait Compose, Arabic RTL and English LTR. No webview or actual live-money trading.
-- Sage background, emerald primary accent, soft pale surfaces, 18–28dp rounded corners, low elevations, thin borders, readable text. Preserve existing color preference; green is default for new installs. Dark palette remains supported.
-- Shared header icon surfaces, compact dock, section hierarchy, glass-like cards and clear primary/secondary action labels. Use 48dp minimum targets where possible. No purely decorative fake controls.
-- Wallets show only verified local ledger data. Disconnected is not zero. Research wallet remains distinct from manual paper ledger.
-- Paper chart embedded in trade form and Chart tab; choose open position chart via icon. Explicit start/stop, foreground only, no automatic trades. Chart preview is read-only and does not update ledger marks; mark polling and chart polling are mutually exclusive. Start/stop may be temporarily disabled during a request to avoid overlapping actions.
-- Auto research chart consumes existing quote observations and schedules one candle request after the price delay at most once per 30s attempt. Sequential, no additional concurrent polling. A candle request can lengthen the quote cycle. No change to policy or ledger.
-- 30s/1m/5m/15m/1h. Closed candles from GMGN, unfilled gaps, volume from source only. Provisional candle from observed retrieval-time samples only, transparent, not authoritative OHLC; provider source timestamp unknown. Show only when it matches the next closed-window bucket. Paper chart can show recorded entry line. EMA, OBV, zoom, full screen and trade markers are follow-up work. 
-- App-wide theme, header and dock affect all screens; initial detailed layout work is limited to Paper and AutoTrade. Other modules need individual review. 
-- Existing Guardian, read-only API, 3s backend admission interval and account cooldown remain. Stop external bots sharing the account. No credentials in repository. Build and live device validation required before marking complete.
+## Shared design
+- Native Compose, portrait-first, Arabic RTL and English LTR. No webview.
+- Neutral graphite/navy dark palette, white/cool-gray light palette, consistent
+  dividers, 8–16dp component radii, restrained accents and denser typography.
+  Respect an explicitly saved dark/light preference and accent. Dark is the
+  default when no dark preference is saved; select Dark in Settings if needed.
+- Shared shell, headings, icons and cards; bottom navigation: Home, Market,
+  Trade, Nexus AI, More. Existing tools, activity, Guardian and settings remain
+  accessible in More/Apps. AI keeps its dedicated composer layout.
+- Market section tabs link GMGN, Meme Desk, manual Paper and AutoTrade.
+  These switch screens, not keep a running session alive. Existing lifecycle,
+  lease and stop behavior is unchanged.
+- Home prioritizes the trading terminal and real module/task/bridge state;
+  it does not display invented token prices, balances or chart series.
+- GMGN discovery shows a divided market list with logos, price and change,
+  capitalization, liquidity, volumes and existing lifecycle data.
+- AutoTrade has more compact cards, enlarged chart, semantic gain/loss colors,
+  and session stop/pause/start controls near the top before the research tabs.
+  All existing owner confirmation, payloads, limits and risk logic remain.
+- Paper preserves its separate virtual wallet and chart, makes unknown wallet
+  state explicit, and uses the same shared visual system.
+- Nexus AI uses a compact model header and a single-row composer; existing
+  chat/session/model and task approval behavior is unchanged.
+- API Anything results in Agent and Jobs are structured metrics and preview
+  rows with optional original JSON. No new upstream permissions or API calls.
+
+## Required verification
+Source review only. No Android compile, screenshot, layout, runtime or latency
+claims for V30. Build with the project's pinned Gradle/JDK/AAPT2 environment;
+verify dark/light and Arabic/English, 360dp and larger screens, IME, large font,
+all navigation and accessibility, chart gestures, session cancellation,
+wallet persistence, approvals, and the V29 API Anything smoke tests. Do not
+promote to stable without device evidence. Remaining individual modules
+(Forge, Guardian, Files, Tools, Recovery, Supervisor, Terminal) inherit shared
+theme and navigation but still need detailed workflow-specific screen passes.
+No backend or database schema changes relative to V29.

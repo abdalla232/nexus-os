@@ -245,37 +245,55 @@ private fun mintShort(s:String)=if(s.length>14)s.take(6)+"…"+s.takeLast(4) els
                 val filtered=rows.filter{it.optString("symbol").contains(search,true)||it.optString("name").contains(search,true)||it.optString("address").contains(search,true)}
                 val ordered=if(sort=="provider")filtered else filtered.sortedByDescending{it.metric(sort)?:Double.NEGATIVE_INFINITY}
                 if(ordered.isEmpty())Text(tr("لا نتائج مطابقة","No matching results"),style=MaterialTheme.typography.bodyMedium)
-                ordered.forEach{row->key(row.optString("address")){
-                    Card(Modifier.fillMaxWidth().clickable(enabled=!busy){select(row)},shape=RoundedCornerShape(12.dp)){
-                        Column(Modifier.padding(horizontal=10.dp,vertical=8.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
-                            Row(verticalAlignment=Alignment.CenterVertically){
-                                TokenLogo(row.optString("logo"),"GMGN",row.optString("symbol"),46.dp)
-                                Spacer(Modifier.width(8.dp))
-                                Column(Modifier.weight(1f)){
-                                    Text(row.optString("symbol").ifBlank{mintShort(row.optString("address"))},fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)
-                                    val name=row.optString("name")
-                                    if(name.isNotBlank()&&!name.equals(row.optString("symbol"),true))Text(name,style=MaterialTheme.typography.bodySmall,maxLines=1,overflow=TextOverflow.Ellipsis)
-                                    Text(row.optString("platform")+" · "+mintShort(row.optString("address")),style=MaterialTheme.typography.labelSmall,maxLines=1,overflow=TextOverflow.Ellipsis)
-                                }
-                                Column(horizontalAlignment=Alignment.End){
-                                    Text(compactUsd(row.metric("price")),style=MaterialTheme.typography.labelMedium,maxLines=1)
-                                    Delta(row.metric("price_change_percent"))
-                                }
-                            }
-                            TokenLifecycle(row,clockSeconds,arabic)
-                            Row(Modifier.fillMaxWidth()){
-                                MarketStat("MCAP",compactUsd(row.metric("market_cap")),Modifier.weight(1f))
-                                MarketStat("LIQ",compactUsd(row.metric("liquidity")),Modifier.weight(1f))
-                                MarketStat("VOL 24h",compactUsd(row.metric("volume_24h")),Modifier.weight(1f))
-                            }
-                            Row(Modifier.fillMaxWidth()){
-                                MarketStat("VOL 5m",compactUsd(row.metric("volume_5m")),Modifier.weight(1f))
-                                MarketStat("VOL 1h",compactUsd(row.metric("volume_1h")),Modifier.weight(1f))
-                                Box(Modifier.weight(1f).align(Alignment.CenterVertically),contentAlignment=Alignment.CenterEnd){Icon(Icons.Outlined.ChevronRight,tr("فتح التفاصيل","Open details"),tint=MaterialTheme.colorScheme.onSurfaceVariant)}
-                            }
+                if(ordered.isNotEmpty()) Surface(Modifier.fillMaxWidth(),shape=MaterialTheme.shapes.medium,
+                    color=MaterialTheme.colorScheme.surface,
+                    border=androidx.compose.foundation.BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)){
+                    Column{
+                        Row(Modifier.fillMaxWidth().padding(horizontal=10.dp,vertical=8.dp),
+                            verticalAlignment=Alignment.CenterVertically){
+                            Text(tr("العملة / الرمز","Token / symbol"),Modifier.weight(1.3f),style=MaterialTheme.typography.labelSmall,
+                                color=MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(tr("السعر / التغير","Price / change"),Modifier.weight(1f),style=MaterialTheme.typography.labelSmall,
+                                color=MaterialTheme.colorScheme.onSurfaceVariant,textAlign=androidx.compose.ui.text.style.TextAlign.End)
                         }
+                        ordered.forEach{row->key(row.optString("address")){
+                            HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
+                            Column(Modifier.fillMaxWidth().clickable(enabled=!busy){select(row)}.padding(horizontal=10.dp,vertical=10.dp),
+                                verticalArrangement=Arrangement.spacedBy(6.dp)){
+                                Row(verticalAlignment=Alignment.CenterVertically){
+                                    TokenLogo(row.optString("logo"),"GMGN",row.optString("symbol"),38.dp)
+                                    Spacer(Modifier.width(8.dp))
+                                    Column(Modifier.weight(1f)){
+                                        Text(row.optString("symbol").ifBlank{mintShort(row.optString("address"))},fontWeight=FontWeight.Bold,
+                                            maxLines=1,overflow=TextOverflow.Ellipsis)
+                                        val name=row.optString("name")
+                                        Text(name.takeIf{it.isNotBlank()&&!it.equals(row.optString("symbol"),true)}
+                                            ?:mintShort(row.optString("address")),style=MaterialTheme.typography.labelSmall,
+                                            color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=1,overflow=TextOverflow.Ellipsis)
+                                    }
+                                    Column(horizontalAlignment=Alignment.End){
+                                        Text(compactUsd(row.metric("price")),style=MaterialTheme.typography.titleMedium,maxLines=1)
+                                        Delta(row.metric("price_change_percent"))
+                                    }
+                                }
+                                TokenLifecycle(row,clockSeconds,arabic)
+                                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(5.dp)){
+                                    MarketStat("MCAP",compactUsd(row.metric("market_cap")),Modifier.weight(1f))
+                                    MarketStat("LIQ",compactUsd(row.metric("liquidity")),Modifier.weight(1f))
+                                    MarketStat("VOL 5m",compactUsd(row.metric("volume_5m")),Modifier.weight(1f))
+                                }
+                                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(5.dp)){
+                                    MarketStat("VOL 1h",compactUsd(row.metric("volume_1h")),Modifier.weight(1f))
+                                    MarketStat("VOL 24h",compactUsd(row.metric("volume_24h")),Modifier.weight(1f))
+                                    Box(Modifier.weight(1f).align(Alignment.CenterVertically),contentAlignment=Alignment.CenterEnd){
+                                        Icon(Icons.Outlined.ChevronRight,tr("فتح التفاصيل","Open details"),
+                                            tint=MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
+                        }}
                     }
-                }}
+                }
             }?:Card(Modifier.fillMaxWidth()){Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                 Text(tr("اكتشف سوق Pump.fun وPumpSwap","Discover Pump.fun and PumpSwap"))
                 Button(onClick={request(route)},enabled=enabled,modifier=Modifier.fillMaxWidth()){Text(tr("جلب العملات","Fetch tokens"))}
