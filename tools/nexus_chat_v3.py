@@ -23,6 +23,7 @@ from nexus_forge_ui_builder import Builder, preview as builder_preview
 from nexus_gmgn import Engine as GmgnEngine
 from nexus_paper import PaperEngine, PaperError
 from nexus_market.engine import MarketEngine
+from nexus_market.shrine_live import ShrineLive
 from nexus_social import SocialEngine
 from nexus_forge_planner import Planner, metadata as forge_metadata, read_plan as forge_read_plan
 from nexus_agent import Proposals, instructions_for, local_answer
@@ -43,6 +44,7 @@ FORGE_BUILDER = Builder(LOCK, GUARDIAN, lambda:close_engine())
 GMGN = GmgnEngine(LOCK, GUARDIAN)
 PAPER = PaperEngine(GMGN, GUARDIAN)
 MARKET = MarketEngine(GMGN, GUARDIAN)
+SHRINE = ShrineLive(GMGN, GUARDIAN)
 SOCIAL = SocialEngine(LOCK, GUARDIAN, research_idle=lambda: not MARKET.active() and not MARKET.lab_running())
 SUPERVISOR = Supervisor()
 PROPOSALS = Proposals(GUARDIAN)
@@ -183,7 +185,7 @@ class Engine(base.WarmCodex):
         size = 0
         first = None
         market_tools = MarketTools(GMGN, MARKET, GUARDIAN, self.cancel, social=SOCIAL,
-                                   social_enabled=os.environ.get("NEXUS_CHAT_SOCIAL_READS") == "1") if self.experimental_api else None
+                                   social_enabled=os.environ.get("NEXUS_CHAT_SOCIAL_READS") == "1", shrine=SHRINE) if self.experimental_api else None
         seen_calls = set()
         while True:
             m = self.recv(deadline)
@@ -353,6 +355,15 @@ class Handler(base.Handler):
         global ACTIVE
         if not self.auth():
             self.fixed(401, {"error": "unauthorized"})
+            return
+        if self.path in ("/shrine/start","/shrine/status","/shrine/stop"):
+            try:
+                code,result=SHRINE.handle(self.path.rsplit("/",1)[-1],self.payload())
+                self.fixed(code,result)
+            except (ValueError,TypeError,KeyError,RuntimeError):
+                self.fixed(400,{"error":"SHRINE_INVALID_REQUEST"})
+            except (OSError,sqlite3.Error):
+                self.fixed(503,{"error":"SHRINE_STORAGE"})
             return
         if self.path == "/social/read":
             try:
@@ -650,6 +661,7 @@ def main():
                 if ACTIVE is not None:
                     ACTIVE[1].set()
         finally:
+            SHRINE.shutdown()
             MARKET.shutdown()
             FORGE_BUILDER.stop.set()
             JOBS.shutdown()
