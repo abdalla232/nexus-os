@@ -1,6 +1,6 @@
 import unittest
 from unittest.mock import Mock
-from nexus_agent import Proposals,parse_proposal
+from nexus_agent import Proposals,parse_proposal,local_answer
 
 class AgentTests(unittest.TestCase):
     def setUp(self):
@@ -16,6 +16,10 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(parse_proposal("Check.\nNEXUS_ACTION: tools_check"),"tools_check")
         for bad in ("NEXUS_ACTION: sh","NEXUS_ACTION: python_check --help","NEXUS_ACTION: tools_check\nNEXUS_ACTION: python_check","NEXUS_ACTION: python_check\nmore","ordinary answer"):
             self.assertIsNone(parse_proposal(bad))
+    def test_api_proposal(self):
+        self.assertEqual(parse_proposal(local_answer("/check api")),"api_anything_check")
+        self.assertEqual(parse_proposal(local_answer("/check api public")),"api_anything_read")
+        self.assertIsNone(parse_proposal("NEXUS_ACTION: api_anything_read https://example.com"))
     def test_proposal_does_not_run(self):
         self.issue()
         self.jobs.start.assert_not_called()
