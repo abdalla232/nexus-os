@@ -208,7 +208,7 @@ internal fun ForgePanel(state:NexusChatState,arabic:Boolean,open:(String)->Unit)
         Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
                 Text("Nexus Forge",style=MaterialTheme.typography.titleLarge)
-                Text("V0.16",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Core Feedback",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if(!state.connected)Button(onClick={open("ai")}){Text(tr("ربط الوكيل","Pair agent"))}
             else Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){
@@ -249,6 +249,40 @@ internal fun ForgePanel(state:NexusChatState,arabic:Boolean,open:(String)->Unit)
             FilterChip(selected=history,onClick={history=true},label={Text(tr("الإصدارات والاستعادة","Build & recovery"))})
         }
         if(!history){
+        val feedback=r.optJSONObject("feedback")
+        if(feedback!=null){
+            Card(Modifier.fillMaxWidth()){
+                Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                    Text(tr("مقترحات تطوير من Nexus Core","Nexus Core improvement suggestions"),style=MaterialTheme.typography.titleMedium)
+                    Text(tr("مبنية على سجل المهام المحلي؛ ليست تشخيصاً مؤكداً ولا تعديلات تلقائية.","Based on recorded local jobs; not confirmed diagnoses or automatic edits."),style=MaterialTheme.typography.bodySmall)
+                    val items=feedback.optJSONArray("items")
+                    if(items==null||items.length()==0){
+                        Text(if(feedback.optString("state")=="LEDGER_UNAVAILABLE")tr("سجل الأدلة غير متاح","Evidence ledger unavailable")else tr("لا توجد ملاحظات مسجلة مؤهلة حالياً","No eligible recorded findings"),style=MaterialTheme.typography.labelMedium)
+                    }else for(i in 0 until minOf(items.length(),3)){
+                        val item=items.optJSONObject(i)?:continue
+                        val proposedTitle=item.optString("title")
+                        val proposedTask=item.optString("task")
+                        if(item.optString("scope")!="docs"||proposedTitle.length !in 1..80||proposedTask.length !in 1..500)continue
+                        HorizontalDivider()
+                        Text(when(item.optString("code")){
+                            "COVERAGE"->tr("تحقق من تغطية تسجيلات السوق","Review recording coverage")
+                            "ENTRY_EVIDENCE"->tr("تحقق من أدلة قرارات الدخول","Review entry evidence")
+                            "REPRODUCIBILITY"->tr("اختبر قابلية تكرار نتائج الأبحاث","Test research reproducibility")
+                            "TOOLS_PARTIAL"->tr("تحقق من توفر أدوات التشغيل","Review runtime tool availability")
+                            "WORKFLOW_PARTIAL"->tr("راجع النتيجة الجزئية للخطة","Review incomplete workflow")
+                            else->tr("تحقق من فشل المهمة المسجل","Investigate recorded job failure")
+                        },style=MaterialTheme.typography.titleSmall)
+                        TechnicalText(item.optString("source_tool")+" · "+item.optString("source_status"))
+                        Text(proposedTask,style=MaterialTheme.typography.bodySmall)
+                        OutlinedButton(enabled=state.connected&&!sending&&!state.busy&&!state.agentBusy,onClick={
+                            taskName=proposedTitle;task=proposedTask;kind="docs";create=true
+                        },modifier=Modifier.fillMaxWidth()){
+                            Text(tr("مراجعة مسودة تطوير","Review development draft"))
+                        }
+                    }
+                }
+            }
+        }
         Text(tr("مهام التطوير","Development tasks"),style=MaterialTheme.typography.titleLarge)
         if(candidates.length()==0)Text(tr("لا يوجد مرشح مسجّل","No recorded candidates"))
         for(i in 0 until candidates.length()){
