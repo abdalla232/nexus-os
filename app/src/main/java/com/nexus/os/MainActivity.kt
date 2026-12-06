@@ -24,6 +24,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -98,7 +102,7 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
     LaunchedEffect(Unit) {
         if(!prefs.getBoolean("pro_theme_initialized",false)) prefs.edit().putBoolean("dark",true).putBoolean("pro_theme_initialized",true).apply()
     }
-    var screen by remember { mutableStateOf("home") }
+    var screen by rememberSaveable { mutableStateOf("home") }
     var accent by remember { mutableIntStateOf(prefs.getInt("experience_accent",2).coerceIn(0,3)) }
     var compact by remember { mutableStateOf(prefs.getBoolean("experience_compact",true)) }
     var showClock by remember { mutableStateOf(prefs.getBoolean("experience_clock",true)) }
@@ -114,12 +118,25 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
     var taskEdit by remember { mutableStateOf<Int?>(null) }
     var taskEditText by remember { mutableStateOf("") }
     var taskDelete by remember { mutableStateOf<Int?>(null) }
-    val bridge = remember { NexusChatState(ctx.applicationContext) }
-    val chatScope = rememberCoroutineScope()
-    LaunchedEffect(bridge) {
-        if(bridge.savedPairing && !bridge.connected && !bridge.busy){
-            bridge.busy=true
-            try{bridge.reconnectSaved()}catch(e:kotlinx.coroutines.CancellationException){throw e}catch(_:Exception){bridge.error=if(arabic)"شغّل جسر Nexus ثم اضغط إعادة الاتصال المحفوظ" else "Start Nexus bridge and reconnect saved pairing"}finally{bridge.busy=false}
+    val bridge = remember { NexusSession.state(ctx.applicationContext) }
+    val chatScope = NexusSession.scope
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var resumed by remember(lifecycle){mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))}
+    DisposableEffect(lifecycle){
+        val observer=LifecycleEventObserver{_,_->resumed=lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)}
+        lifecycle.addObserver(observer)
+        onDispose{lifecycle.removeObserver(observer)}
+    }
+    LaunchedEffect(resumed,bridge.keepAlive,bridge.wantsConnection){
+        if(!bridge.keepAlive||!bridge.wantsConnection) NexusConnectionService.stop(ctx)
+        else if(resumed){
+            try{NexusConnectionService.start(ctx)}
+            catch(_:Exception){bridge.error=if(arabic)"تعذر تشغيل خدمة الخلفية؛ سيعاد الاتصال عند فتح التطبيق" else "Background service unavailable; reconnect on resume"}
+        }
+    }
+    LaunchedEffect(resumed,bridge.wantsConnection){
+        if(resumed&&bridge.wantsConnection){
+            while(true){bridge.refreshConnection();delay(15000)}
         }
     }
     var tasks by remember { mutableStateOf(loadTasks(ctx)) }
