@@ -313,7 +313,7 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                             }else false
                         }
                         "updates" -> Glass(Modifier.fillMaxWidth()) {
-                            Text("V0.21.0 — Nexus Pro · Build 30",style=MaterialTheme.typography.titleLarge)
+                            Text("V0.21.1 — Nexus Pro · Build 31",style=MaterialTheme.typography.titleLarge)
                             Text(tr("التثبيت يدوي؛ لا تحديث تلقائي. استعمل الاستعادة للنسخ المدعومة.","Manual installation; no automatic updater. Use Recovery for supported backups."))
                             OutlinedButton(onClick={screen="recovery"}){Text(tr("الاستعادة","Recovery"))}
                         }
