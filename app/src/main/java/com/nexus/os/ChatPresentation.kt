@@ -5,6 +5,8 @@ internal object ChatPresentation {
     private val action = Regex("NEXUS_ACTION: (python_check|tools_check|workspace_check|api_anything_check|api_anything_read|session_research|session_learn)")
     private const val marker = "NEXUS_ACTION:"
     private const val planMarker = "NEXUS_PLAN:"
+    private const val adaptMarker = "NEXUS_ADAPT:"
+    private val adapt = Regex("NEXUS_ADAPT: [a-z_]+,[a-z_]+,[a-z_]+")
     private val plan = Regex("NEXUS_PLAN: [a-z_]+(,[a-z_]+){1,2}")
     fun isCommand(value: String): Boolean = value.trimStart().startsWith("/")
     // Recognize only the exact app-owned GMGN prompt envelope. Payload may be truncated.
@@ -17,7 +19,7 @@ internal object ChatPresentation {
     fun displayAnswer(raw: String, streaming: Boolean = false): String {
         val tail = raw.trimEnd()
         val last = tail.substringAfterLast('\n').trimEnd('\r')
-        val exact = action.matches(last) || plan.matches(last)
+        val exact = action.matches(last) || plan.matches(last) || adapt.matches(last)
         // Withhold a partial protocol line while receiving text; don't change history.
         val partial = streaming && last.isNotEmpty() &&
             (marker.startsWith(last) || (last.startsWith(marker) &&
@@ -25,6 +27,7 @@ internal object ChatPresentation {
                     (marker + " " + it).startsWith(last)
                 }))
         val partialPlan = streaming && last.isNotEmpty() && (planMarker.startsWith(last) || last.startsWith(planMarker))
-        return if (exact || partial || partialPlan) tail.substringBeforeLast('\n', "").trimEnd() else raw
+        val partialAdapt = streaming && last.isNotEmpty() && (adaptMarker.startsWith(last) || last.startsWith(adaptMarker))
+        return if (exact || partial || partialPlan || partialAdapt) tail.substringBeforeLast('\n', "").trimEnd() else raw
     }
 }
