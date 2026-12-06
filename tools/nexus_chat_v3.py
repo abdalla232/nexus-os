@@ -258,7 +258,7 @@ class Handler(base.Handler):
             self.fixed(401, {"error": "unauthorized"})
             return
         if self.path == "/health":
-            self.fixed(200, {"service": "nexus-lab-v2"})
+            self.fixed(200, {"service": "nexus-lab-v2", "local_only_supported":True, "saved_pairing":PAIRING is not None})
         elif self.path == "/forge/dashboard":
             try:
                 self.fixed(200, {**dashboard(), "feedback": forge_feedback(JOBS.list())})
