@@ -43,6 +43,10 @@ internal data class ChatModel(val id: String, val efforts: List<String>, val def
 
 internal class NexusChatState(context: Context) {
     private val prefs = context.getSharedPreferences("nexus_chat_v3", Context.MODE_PRIVATE)
+    private val vault = PairingVault(context)
+    var savedPairing by mutableStateOf(vault.hasSaved())
+    var localOnly by mutableStateOf(true)
+    var lastRoute by mutableStateOf("")
     var sessions by mutableStateOf(load())
     var selected by mutableStateOf(sessions.first().id)
     val current get() = sessions.first { it.id == selected }
@@ -107,6 +111,34 @@ internal class NexusChatState(context: Context) {
         connected=false;token="";models=emptyList();model="";effort="";fast=false
     }
     fun choose(m: ChatModel) { model = m.id; effort = m.default; fast = false }
+    suspend fun pair(code:String, rememberCode:Boolean){
+        val bearer=if(rememberCode) SavedBridgePairing.connect(code) else code
+        LabBridge.health(bearer)
+        if(rememberCode){
+            withContext(Dispatchers.IO){vault.save(code)}
+            savedPairing=true
+        }
+        token=bearer; connected=true; localOnly=true; models=emptyList();model="";effort="";fast=false
+    }
+    suspend fun reconnectSaved(){
+        val key=withContext(Dispatchers.IO){vault.read()}?:return
+        pair(key,true)
+    }
+    suspend fun enableCodex(){
+        check(connected)
+        models=LabBridge.models(token)
+        choose(models.firstOrNull{it.preferred}?:models.first())
+        localOnly=false
+    }
+    suspend fun forgetPairing(){
+        disconnect()
+        withContext(Dispatchers.IO){vault.forget()}
+        savedPairing=false
+    }
+    fun disconnect(){
+        connected=false;token="";proposal=null;agentJob=null;localOnly=true
+        models=emptyList();model="";effort="";fast=false
+    }
 }
 
 private object LabBridge {
@@ -124,6 +156,14 @@ private object LabBridge {
         c.setFixedLengthStreamingMode(bytes.size)
         c.outputStream.use { it.write(bytes) }
         check(c.responseCode == 200) { "Bridge HTTP " + c.responseCode }
+    }
+    suspend fun health(token:String)=withContext(Dispatchers.IO){
+        val c=connection("/health",token)
+        try{
+            c.readTimeout=3000
+            check(c.responseCode==200){"Bridge HTTP "+c.responseCode}
+            check(JSONObject(c.inputStream.bufferedReader().use{it.readText()}).optString("service")=="nexus-lab-v2"){"Unexpected bridge"}
+        }finally{c.disconnect()}
     }
     suspend fun models(token: String): List<ChatModel> = withContext(Dispatchers.IO) {
         val c = connection("/models", token)
@@ -189,6 +229,8 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
     var history by remember { mutableStateOf(false) }
     var delete by remember { mutableStateOf(false) }
     var editSnapshot by remember(state.selected) { mutableStateOf(false) }
+    var rememberCode by remember { mutableStateOf(false) }
+    var pairingInput by remember { mutableStateOf("") }
     LaunchedEffect(state.prompt) { if(state.prompt.isBlank()) editSnapshot=false }
     LaunchedEffect(state.sent, state.selected, state.current.turns.size) {
         val count = state.current.turns.size + if (state.sent.isNotBlank()) 1 else 0
@@ -202,12 +244,12 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
         val request = uid()
         val body = JSONObject().put("id", request).put("session", state.selected)
             .put("prompt", prompt).put("history", past).put("model", state.model)
-            .put("effort", state.effort).put("tier", if (state.fast) "priority" else "default")
+            .put("effort", state.effort).put("tier", if (state.fast && !state.localOnly) "priority" else "default").put("local_only",state.localOnly)
         val token = state.token
         state.proposal = null
         state.agentJob = null
         state.requestId = request; state.sent = prompt; state.prompt = ""; state.reply = ""; state.error = ""
-        state.stage = "connecting"; state.restored = false; state.busy = true; state.firstMs = null; state.totalMs = null
+        state.lastRoute=""; state.stage = "connecting"; state.restored = false; state.busy = true; state.firstMs = null; state.totalMs = null
         val started = SystemClock.elapsedRealtime()
         scope.launch {
             try {
@@ -215,7 +257,7 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
                 val completed = LabBridge.chat(token, body) { e ->
                     withContext(Dispatchers.Main) {
                         when(e.optString("type")) {
-                            "stage" -> { state.stage = e.optString("stage"); state.restored = e.optBoolean("restored") }
+                            "stage" -> { state.stage = e.optString("stage"); state.restored = e.optBoolean("restored"); if(e.has("source"))state.lastRoute=e.optString("source") }
                             "proposal" -> { candidate = AgentProposal.parse(e, state.selected, request) }
                             "delta" -> {
                                 if (state.firstMs == null) state.firstMs = SystemClock.elapsedRealtime()-started
@@ -239,7 +281,7 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
             Column(Modifier.weight(1f)) {
                 Text("Nexus Codex",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold)
                 Text(if(state.connected) tr("مرتبط بالجسر","Bridge paired") else tr("غير مرتبط","Not paired"),style=MaterialTheme.typography.labelSmall,color=if(state.connected)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                if(state.connected) TechnicalText(state.model + " · " + state.effort + if (state.fast) " · Fast" else "",style=MaterialTheme.typography.labelSmall)
+                if(state.connected) TechnicalText(if(state.localOnly)tr("محلي فقط · دون استدعاء Codex","Local only · no Codex turn") else state.model + " · " + state.effort + if (state.fast) " · Fast" else "",style=MaterialTheme.typography.labelSmall)
             }
             if(state.busy) CircularProgressIndicator(Modifier.size(20.dp),strokeWidth=2.dp)
         }
@@ -247,30 +289,44 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
         Row(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.SpaceEvenly) {
             TextButton(enabled = !state.busy && !state.agentBusy, onClick = { history = true }) { Text(tr("الجلسات", "Chats")) }
             TextButton(enabled = !state.busy && !state.agentBusy && state.sessions.size < 8, onClick = { state.newChat() }) { Text(tr("+ جديدة", "+ New")) }
-            TextButton(enabled = !state.busy && !state.agentBusy && state.connected, onClick = { settings = true }) { Text(tr("النموذج", "Model")) }
-            if (state.connected) TextButton(enabled = !state.busy && !state.agentBusy, onClick = { state.connected = false; state.token = ""; state.proposal = null; state.agentJob = null }) { Text(tr("فصل", "Disconnect")) }
+            TextButton(enabled = !state.busy && !state.agentBusy && state.connected && !state.localOnly, onClick = { settings = true }) { Text(tr("النموذج", "Model")) }
+            if (state.connected) TextButton(enabled = !state.busy && !state.agentBusy, onClick = { state.disconnect() }) { Text(tr("فصل", "Disconnect")) }
         }
         if (!state.connected) Text(tr("مختبر محلي", "Local lab"), style = MaterialTheme.typography.labelSmall)
+        if(state.connected) Row(verticalAlignment=Alignment.CenterVertically){
+            Text(if(state.localOnly)tr("الأدوات المحلية","Local tools")else tr("Codex عند الحاجة","Codex when needed"),Modifier.weight(1f),style=MaterialTheme.typography.labelMedium)
+            TextButton(enabled=!state.busy&&!state.agentBusy,onClick={
+                if(!state.localOnly){state.localOnly=true;state.fast=false}else{
+                    state.busy=true;state.error="";scope.launch{
+                        try{state.enableCodex()}catch(e:CancellationException){throw e}catch(e:Exception){state.error=e.message?: "Codex unavailable"}finally{state.busy=false}
+                    }
+                }
+            }){Text(if(state.localOnly)tr("تفعيل Codex","Enable Codex")else tr("محلي فقط","Local only"))}
+        }
         }}
         if (!state.connected) {
             Text(tr("مختبر نصي فقط. لا تستخدم بيانات حساسة. المحادثات تحفظ محلياً.", "Text-only lab. No sensitive data. Chats are stored locally."), style = MaterialTheme.typography.bodySmall)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(state.token, { state.token = it.trim().take(128) }, Modifier.weight(1f),
+                OutlinedTextField(pairingInput, { pairingInput = it.trim().take(128) }, Modifier.weight(1f),
                     singleLine = true, enabled = !state.busy, visualTransformation = PasswordVisualTransformation(),
                     textStyle = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Ltr, textAlign = TextAlign.Left),
-                    label = { Text(tr("رمز الربط", "Pairing token")) })
-                Button(enabled = !state.busy && state.token.length >= 32, onClick = {
+                    label = { Text(if(rememberCode)tr("رمز الإعداد الدائم","Saved pairing code")else tr("رمز الربط المؤقت","Temporary pairing token")) })
+                Button(enabled = !state.busy && if(rememberCode)Regex("[0-9a-f]{64}").matches(pairingInput)else pairingInput.length>=32, onClick = {
                     state.busy = true; state.error = ""
                     scope.launch {
                         try {
-                            state.models = LabBridge.models(state.token)
-                            state.choose(state.models.firstOrNull { it.preferred } ?: state.models.first())
-                            state.connected = true
+                            state.pair(pairingInput,rememberCode)
+                            pairingInput=""
                         } catch (e: CancellationException) { throw e }
                         catch (e: Exception) { state.error = e.message ?: "Connection failed" }
                         finally { state.busy = false }
                     }
                 }) { Text(tr("ربط", "Connect")) }
+            }
+            Row(verticalAlignment=Alignment.CenterVertically){Checkbox(rememberCode,{rememberCode=it},enabled=!state.busy);Text(tr("حفظ رمز الإعداد في مخزن Android المشفر","Remember setup code in encrypted Android storage"),style=MaterialTheme.typography.bodySmall)}
+            if(state.savedPairing)Row{
+                TextButton(enabled=!state.busy,onClick={state.busy=true;state.error="";scope.launch{try{state.reconnectSaved()}catch(e:CancellationException){throw e}catch(e:Exception){state.error=tr("شغّل جسر Nexus أو تحقق من الربط","Start Nexus bridge or check pairing")}finally{state.busy=false}}}){Text(tr("إعادة الاتصال المحفوظ","Reconnect saved"))}
+                TextButton(enabled=!state.busy,onClick={state.busy=true;scope.launch{try{state.forgetPairing()}catch(e:CancellationException){throw e}catch(e:Exception){state.error=tr("تعذر حذف الربط","Could not forget pairing")}finally{state.busy=false}}}){Text(tr("نسيان الربط","Forget pairing"))}
             }
         }
         val status = when (state.stage) {
@@ -291,6 +347,7 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
             }.joinToString(" · ")
             Text(timing,style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        if(state.lastRoute.isNotBlank())Text(if(state.lastRoute=="local")tr("آخر طلب: محلي، دون استدعاء النموذج","Last request: local, no model call")else tr("آخر طلب: Codex","Last request: Codex"),style=MaterialTheme.typography.labelSmall)
         if (state.error.isNotBlank()) Text(state.error, color = MaterialTheme.colorScheme.error)
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, verticalArrangement = Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(vertical=6.dp)) {
             if(state.current.turns.isEmpty() && state.sent.isBlank()) item {
