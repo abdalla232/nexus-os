@@ -24,6 +24,7 @@ from .providers import liquidity_sample, reserves, usd_rate, verify_pool
 from .research import codex_brief, experiment
 from .review import session_report, review_brief
 from .mission import GOALS, security_check, mission_status, finalize_mission
+from .setup import plan_setup
 
 DATA = Path("~/nexus-builder/market-data").expanduser()
 STREAM = Path(__file__).parent / "shrine" / "stream.cjs"
@@ -286,6 +287,15 @@ class MarketEngine:
                         social=self.social.snapshot(address))
             if address == (mint or next(iter(self.market))):
                 item["chart"] = candles(rows, now, frame)
+                if snapshot["mission"] is not None:
+                    # Only current, connected session evidence; never a trade input.
+                    latest = max(rows, key=trade_order, default=None)
+                    fresh = (connected and self.active() and not self.stop.is_set()
+                             and self.allowed() and now <= self.marks.get(address,(None,0))[1]
+                             and latest is not None and 0 <= now-latest.event_ms <= MAX_AGE)
+                    item["trade_setup"] = plan_setup(item["chart"] if frame==15 else candles(rows,now,15),
+                        summary, latest.price if latest else None, now, fresh=fresh,
+                        security=self.mission_security.get(address,{}).get("state"))
             monitors.append(item)
         return dict(snapshot, stream_state=self.status, active=self.active(), entries_paused=self.paused,
                     monitors=monitors, currency="USD", price_currency="SOL", fill_model="REFERENCE_V1")
