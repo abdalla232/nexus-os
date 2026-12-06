@@ -164,17 +164,27 @@ class MarketEngine:
     def _handle(self, action, body):
         self.acquire_owner()
         if action == "status":
-            if set(body)-{"mint", "frame", "lease"} or ("lease" in body and body["lease"] is not True):
+            if set(body)-{"mint", "frame", "lease", "session"} or ("lease" in body and body["lease"] is not True):
                 raise ValueError("INVALID_REQUEST")
             mint = body.get("mint")
             frame = body.get("frame", 5)
             if ("mint" in body and not valid_mint(mint)) or type(frame) is not int or frame not in FRAMES:
                 raise ValueError("INVALID_CHART_SELECTION")
+            if "session" in body:
+                with self.ledger.transaction() as db:
+                    row=db.execute("SELECT id FROM sessions WHERE state!='ARCHIVE' ORDER BY rowid DESC LIMIT 1").fetchone()
+                if not row or body["session"]!=row[0]:
+                    return 409,{"error":"MISSION_SESSION_MISMATCH"}
             if body.get("lease") and self.active() and self.allowed() and time.monotonic() < self.deadline:
                 self.deadline = time.monotonic()+LEASE_SECONDS
             return 200, self.snapshot(mint, frame)
 
-        if action == "stop" and body == {}:
+        if action == "stop" and (body=={} or set(body)=={"session"}):
+            if "session" in body:
+                with self.ledger.transaction() as db:
+                    row=db.execute("SELECT id FROM sessions WHERE ended_ms IS NULL").fetchone()
+                if not row or body["session"]!=row[0]:
+                    return 409,{"error":"MISSION_SESSION_MISMATCH"}
             self.stop.set()
             self.paused = True
             self.marks.clear()
@@ -391,6 +401,8 @@ class MarketEngine:
             self.paused=True
         next_chart=0
         while self.running(end):
+            if not job_gate():
+                raise ValueError("MEMORY_PRESSURE")
             try:
                 sample=quote_reserves(pool)
                 previous=state["latest"]
