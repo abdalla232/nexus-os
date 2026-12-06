@@ -303,7 +303,7 @@ def project(action,raw,address="",now=None,frame="1m"):
         for k in ("renounced_mint","renounced_freeze_account","is_wash_trading"):
             result[k]=data.get(k) if type(data.get(k)) is bool else None
         result["is_honeypot"]=data.get("is_honeypot") if data.get("is_honeypot") in ("yes","no","unknown") else None
-        return {"metrics":result}
+        return {"metrics":result,"identity_verified":data.get("address")==address}
     if action=="info":
         p=data.get("price") if isinstance(data.get("price"),dict) else {}
         stat=data.get("stat") if isinstance(data.get("stat"),dict) else {}
