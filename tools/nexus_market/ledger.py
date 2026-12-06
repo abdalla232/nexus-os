@@ -28,6 +28,9 @@ CREATE TABLE IF NOT EXISTS sessions(
 CREATE TABLE IF NOT EXISTS missions(
     session TEXT PRIMARY KEY REFERENCES sessions(id), goal TEXT NOT NULL CHECK(goal IN ('observe','paper')),
     security TEXT NOT NULL, summary TEXT);
+CREATE TABLE IF NOT EXISTS quote_observations(
+    session TEXT NOT NULL REFERENCES sessions(id), slot INTEGER NOT NULL, observed_ms INTEGER NOT NULL,
+    evidence TEXT NOT NULL, PRIMARY KEY(session,slot));
 CREATE TABLE IF NOT EXISTS positions(
     mint TEXT PRIMARY KEY, pool TEXT NOT NULL, cost INTEGER NOT NULL CHECK(cost>0),
     quantity TEXT NOT NULL, entry_usd TEXT NOT NULL, opened_ms INTEGER NOT NULL,
