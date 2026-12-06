@@ -1,4 +1,6 @@
 import tempfile
+import json
+from pathlib import Path
 import unittest
 from unittest.mock import Mock,patch
 from nexus_guardian import Guardian
@@ -12,6 +14,22 @@ class GuardianTests(unittest.TestCase):
         self.jobs.stop_all.return_value=1
         self.guard=Guardian(self.jobs)
         self.guard.attach(self.temp.name)
+    def test_api_defaults_disabled(self):
+        self.assertFalse(self.guard.snapshot()["allowed"]["api_anything_check"])
+        self.assertFalse(self.guard.snapshot()["allowed"]["api_anything_read"])
+        self.assertIsNone(self.guard.start("api_anything_read"))
+        self.jobs.start.assert_not_called()
+    def test_old_policy_migrates_without_widening(self):
+        path=Path(self.temp.name)/"guardian.json"
+        data=json.loads(path.read_text())
+        data["allowed"]={"python_check":False,"tools_check":True,"workspace_check":True}
+        data["paused"]=True
+        path.write_text(json.dumps(data))
+        restored=Guardian(self.jobs)
+        restored.attach(self.temp.name)
+        self.assertTrue(restored.snapshot()["paused"])
+        self.assertFalse(restored.snapshot()["allowed"]["python_check"])
+        self.assertFalse(restored.snapshot()["allowed"]["api_anything_read"])
     def test_approved(self):
         self.assertEqual(self.guard.start("python_check")["id"],"test-job")
         self.assertEqual(self.guard.snapshot()["audit"][0]["event"],"DISPATCHED")
