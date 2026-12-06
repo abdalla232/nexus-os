@@ -10,8 +10,8 @@ android {
         applicationId = "com.nexus.os.preview"
         minSdk = 26
         targetSdk = 35
-        versionCode = 27
-        versionName = "0.20.1-auto-research"
+        versionCode = 28
+        versionName = "0.20.2-autotrade-terminal"
     }
     buildFeatures { compose = true; aidl = false }
     sourceSets.getByName("main").java.srcDir(rootProject.file("ipc/src/main/java"))

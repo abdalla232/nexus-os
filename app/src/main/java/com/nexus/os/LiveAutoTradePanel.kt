@@ -1,9 +1,13 @@
 package com.nexus.os
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
@@ -14,6 +18,16 @@ import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
+import kotlin.math.roundToInt
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -29,6 +43,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
 import java.util.UUID
+
+private enum class AutoPage { TERMINAL, PORTFOLIO, INTELLIGENCE, LAB, RISK }
 
 private val strategies = listOf("MOMENTUM", "WALLET_CONFIRM", "PULLBACK_RECOVERY", "CASH")
 
@@ -134,10 +150,15 @@ private fun marketLabel(value: String, arabic: Boolean): String {
     var frame by remember { mutableIntStateOf(5) }
     var chartMint by remember { mutableStateOf("") }
     var response by remember(state.token) { mutableStateOf<JSONObject?>(null) }
+    var lastReadAt by remember(state.token) { mutableStateOf<Long?>(null) }
     var error by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var lease by remember { mutableStateOf(false) }
     var confirmStart by remember { mutableStateOf(false) }
+    var page by remember { mutableStateOf(AutoPage.TERMINAL) }
+    var setup by remember { mutableStateOf(false) }
+    var funding by remember { mutableStateOf(false) }
+    var refresh by remember { mutableIntStateOf(0) }
     var funds by remember { mutableStateOf("") }
     var fundingId by remember { mutableStateOf(UUID.randomUUID().toString()) }
     val active = response?.optBoolean("active") == true
@@ -156,6 +177,7 @@ private fun marketLabel(value: String, arabic: Boolean): String {
         scope.launch {
             try {
                 response = send(action, data)
+                lastReadAt = System.currentTimeMillis()
                 if (action == "start") lease = foreground
                 if (action == "fund") {
                     funds = ""
@@ -192,7 +214,7 @@ private fun marketLabel(value: String, arabic: Boolean): String {
         onDispose { lifecycle.removeObserver(observer) }
     }
 
-    LaunchedEffect(state.connected, state.token, foreground, lease, frame, chartMint, labActive) {
+    LaunchedEffect(state.connected, state.token, foreground, lease, frame, chartMint, labActive, refresh) {
         if (!state.connected || !foreground) return@LaunchedEffect
         do {
             try {
@@ -201,6 +223,8 @@ private fun marketLabel(value: String, arabic: Boolean): String {
                 if (validSolanaMint(chartMint)) body.put("mint", chartMint)
                 val result = send("status", body)
                 response = result
+                lastReadAt = System.currentTimeMillis()
+                if (!busy) error = ""
                 if (lease && !result.optBoolean("active")) lease = false
                 delay(if (lease) 1000 else 2000)
             } catch (e: CancellationException) {
@@ -213,222 +237,584 @@ private fun marketLabel(value: String, arabic: Boolean): String {
         } while (isActive && (lease || labActive || response?.optBoolean("active") == true))
     }
 
-    ModuleHeading("auto", "Nexus AutoTrade", tr("محاكاة ورقية · بيانات Shrine", "Paper simulation · Shrine data"),
-        Icons.Outlined.SmartToy)
-    if (!state.connected) NexusConnection(false, arabic)
-    if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
     val wallet = response?.optJSONObject("wallet")
     val positions = response?.rows("positions").orEmpty()
     val session = response?.optJSONObject("last_session")
     val stream = response?.optString("stream_state")
-    NexusGlassCard {
-        Text(tr("المحفظة الورقية", "Paper wallet"), style = MaterialTheme.typography.titleMedium)
-        Text(wallet?.usd("equity_cents") ?: "—", style = MaterialTheme.typography.headlineLarge)
-        Text(tr("السيولة المتاحة ", "Free cash ") + (wallet?.usd("cash_cents") ?: "—"))
-        Text(tr("التمويل ", "Funding ") + (wallet?.usd("contributed_cents") ?: "—") +
-            tr(" · ربح/خسارة محققة ", " · Realized P&L ") + (wallet?.usd("realized_cents") ?: "—"))
-        Text(tr("ربح/خسارة صافية ", "Net P&L ") + (wallet?.usd("pnl_cents") ?: "—") +
-            tr(" · أقصى تراجع ", " · Max drawdown ") +
-            (wallet?.value("drawdown")?.let { marketNumber(100 * it) + "%" } ?: "—"))
-        if (stream != null) Text(label(stream), style = MaterialTheme.typography.labelLarge)
-        if (!active && session?.optString("state") == "RECOVERED") Text(label("RECOVERED"))
+    val monitors = response?.rows("monitors").orEmpty()
+    val selected = monitors.firstOrNull { it.optString("mint") == chartMint }
+        ?: monitors.firstOrNull()
+    val selectedMint = selected?.optString("mint").orEmpty()
+    val evidence = selected?.optJSONObject("evidence")
+    val rpc = selected?.optJSONObject("rpc")
+    val gmgn = selected?.optJSONObject("gmgn")
+    val decisions = response?.rows("decisions").orEmpty()
+    val fills = response?.rows("fills").orEmpty()
+    val lab = response?.optJSONObject("lab")
+    val paused = response?.optBoolean("entries_paused") == true
+    val bridgeReady = state.connected && error.isEmpty() && response != null
+    val startAllowed = enabled && !active && !labActive &&
+        validSolanaMint(first.trim()) && chosen.distinct() == chosen && chosen.all(::validSolanaMint)
+
+    AutoCard {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text("NEXUS / AUTOTRADE", style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                Text(tr("محطة التداول", "Trading terminal"), style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold)
+            }
+            AutoTag(tr("ورقي فقط", "PAPER ONLY"), MaterialTheme.colorScheme.primary)
+        }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            AutoTag(if (bridgeReady) tr("استجاب الجسر", "Bridge responded") else tr("الجسر غير جاهز", "Bridge not ready"),
+                if (bridgeReady) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = { refresh++ }, enabled = state.connected && !busy) {
+                Text(tr("تحديث", "Refresh"))
+            }
+        }
+        if (!state.connected) NexusConnection(false, arabic)
+        if (error.isNotEmpty()) Text(error, style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error)
+        lastReadAt?.let { stamp ->
+            Text(tr("آخر رد محلي: ", "Last local response: ") + java.text.SimpleDateFormat("HH:mm:ss", Locale.US).format(java.util.Date(stamp)),
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (stream != null) Text(label(stream), style = MaterialTheme.typography.labelMedium)
+        if (!active && session?.optString("state") == "RECOVERED")
+            Text(label("RECOVERED"), color = MaterialTheme.colorScheme.primary)
     }
 
-    NexusGlassCard {
-        Text(tr("الرموز والاستراتيجية", "Mints and strategy"), style = MaterialTheme.typography.titleMedium)
-        OutlinedTextField(first, { first = it.trim().take(44) }, singleLine = true,
-            enabled = !active && !busy, label = { Text(tr("عنوان Solana", "Solana mint")) },
-            modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(second, { second = it.trim().take(44) }, singleLine = true,
-            enabled = !active && !busy, label = { Text(tr("عنوان ثانٍ اختياري", "Optional second mint")) },
-            modifier = Modifier.fillMaxWidth())
-        TextButton(onClick = openMarket, modifier = Modifier.heightIn(min = 48.dp)) {
-            Text(tr("اختيار من GMGN", "Choose from GMGN"))
+    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .65f)) {
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            listOf(
+                AutoPage.TERMINAL to tr("السوق", "Terminal"),
+                AutoPage.PORTFOLIO to tr("المحفظة", "Portfolio"),
+                AutoPage.INTELLIGENCE to tr("الذكاء", "Intelligence"),
+                AutoPage.LAB to tr("المختبر", "Lab"),
+                AutoPage.RISK to tr("المخاطر", "Risk")
+            ).forEach { (target, title) ->
+                FilterChip(page == target, { page = target }, { Text(title) },
+                    modifier = Modifier.heightIn(min = 48.dp))
+            }
         }
-        if (!active && positions.isNotEmpty() && session != null) {
-            OutlinedButton(onClick = {
-                val values = session.optJSONArray("mints") ?: JSONArray()
-                first = values.optString(0)
-                second = values.optString(1)
-                strategy = session.optString("strategy", strategies.first())
-            }, modifier = Modifier.heightIn(min = 48.dp)) { Text(tr("استعادة الاختيار", "Restore selection")) }
-        }
-        strategies.chunked(2).forEach { pair ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                pair.forEach { name ->
-                    FilterChip(strategy == name, { strategy = name }, { Text(label(name)) },
-                        enabled = !active && !busy, modifier = Modifier.weight(1f).heightIn(min = 48.dp))
+    }
+
+    if (page == AutoPage.TERMINAL) {
+        AutoCard {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(tr("السعر المرصود / SOL", "Observed price / SOL"), style = MaterialTheme.typography.labelMedium)
+                    Text(autoShortMint(selectedMint.ifBlank { first }), style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold)
+                    Text(if (selected != null) "PumpSwap · Shrine" else tr("مصدر الشموع: Shrine", "Candle source: Shrine"), style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                OutlinedButton(onClick = { setup = true }) { Text(tr("الاختيار", "Select")) }
+            }
+            if (monitors.size > 1) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                monitors.forEach { row ->
+                    val mint = row.optString("mint")
+                    FilterChip(mint == selectedMint, { chartMint = mint }, { Text(autoShortMint(mint), maxLines = 1) },
+                        modifier = Modifier.weight(1f))
                 }
             }
+            val chart = selected?.optJSONObject("chart")
+            val recent = chart?.optJSONObject("forming") ?: chart?.rows("candles")?.lastOrNull()
+            Text(marketNumber(recent?.value("close")), style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.SemiBold)
+            recent?.value("time")?.let { stamp ->
+                Text(tr("بداية الشمعة: ", "Candle start: ") + java.text.SimpleDateFormat("HH:mm:ss", Locale.US).format(java.util.Date(stamp.toLong())),
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(1,5,15,30).forEach { seconds ->
+                    FilterChip(frame == seconds, { frame = seconds }, { Text("${seconds}s") })
+                }
+            }
+            if (chart != null) {
+                key(selectedMint, frame) {
+                    AutoCandleChart(chart, arabic, evidence?.value("vwap"))
+                }
+            } else {
+                Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .5f)) {
+                    Column(Modifier.fillMaxWidth().padding(20.dp).heightIn(min = 150.dp),
+                        verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(Icons.Outlined.SmartToy, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(tr("لا توجد شموع مرصودة", "No observed candles"),
+                            style = MaterialTheme.typography.titleMedium)
+                        Text(tr("اختر رمزاً وابدأ جلسة ورقية، أو استخدم مراقب GMGN للقراءة دون تداول.",
+                            "Select a mint and start a paper session, or use the GMGN monitor for read-only quotes."),
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+            if (!active || selected?.optBoolean("connected") != true || !bridgeReady) {
+                Text(tr("التحديث اللحظي غير مؤكد حالياً.", "Live updates currently unverified."),
+                    color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
+            }
+            Text(tr("سعر رصد لا عرض تنفيذ. وقت الشمعة، لا وقت وصول آخر صفقة.",
+                    "Observed price, not an execution quote. Candle bucket time, not last trade arrival."),
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AutoMetric("CVD · SOL", marketNumber(evidence?.value("cvd")), Modifier.weight(1f))
+                AutoMetric("OBV", marketNumber(evidence?.value("obv")), Modifier.weight(1f))
+                AutoMetric("VWAP · SOL", marketNumber(evidence?.value("vwap")), Modifier.weight(1f))
+            }
+        }
+        AutoCard {
+            Text(tr("تدفق التداول · 60 ثانية", "Order flow · 60 seconds"),
+                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            AutoFlowBar(tr("بالحجم", "By SOL amount"), evidence?.value("buy_pct"), arabic)
+            val buys = evidence?.value("buys")
+            val sells = evidence?.value("sells")
+            AutoFlowBar(tr("بعدد الصفقات", "By trade count"),
+                if (buys != null && sells != null && buys + sells > 0) 100 * buys / (buys + sells) else null, arabic)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AutoMetric(tr("المحافظ", "Wallets"), marketNumber(evidence?.value("wallets")), Modifier.weight(1f))
+                AutoMetric(tr("احتياطي SOL", "SOL reserve"), marketNumber(rpc?.value("sol_reserve")), Modifier.weight(1f))
+                AutoMetric(tr("سيولة GMGN", "GMGN USD"), marketNumber(gmgn?.value("liquidity")), Modifier.weight(1f))
+            }
+            Text(tr("النظام: ", "Regime: ") + label(evidence?.optString("regime", "UNKNOWN") ?: "UNKNOWN"),
+                style = MaterialTheme.typography.bodyMedium)
+            TextButton(onClick = { page = AutoPage.INTELLIGENCE }) { Text(tr("عرض الأدلة والقرارات", "View evidence and decisions")) }
+        }
+        AutoCard {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(tr("قيمة المحفظة", "Portfolio equity"), style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(wallet?.usd("equity_cents") ?: "—", style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold)
+                }
+                TextButton(onClick = { page = AutoPage.PORTFOLIO }) { Text(tr("التفاصيل", "Details")) }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AutoMetric(tr("الصافي", "Net P&L"), wallet?.usd("pnl_cents") ?: "—", Modifier.weight(1f))
+                AutoMetric(tr("السيولة", "Cash"), wallet?.usd("cash_cents") ?: "—", Modifier.weight(1f))
+                AutoMetric(tr("المراكز", "Positions"), if (response == null) "—" else positions.size.toString(), Modifier.weight(1f))
+            }
+        }
+    }
+
+    if (page == AutoPage.PORTFOLIO) {
+        AutoCard {
+            Text(tr("المحفظة الافتراضية", "Virtual portfolio"), style = MaterialTheme.typography.titleMedium)
+            Text(wallet?.usd("equity_cents") ?: "—", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AutoMetric(tr("السيولة", "Cash"), wallet?.usd("cash_cents") ?: "—", Modifier.weight(1f))
+                AutoMetric(tr("التمويل", "Funding"), wallet?.usd("contributed_cents") ?: "—", Modifier.weight(1f))
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AutoMetric(tr("المحقق", "Realized P&L"), wallet?.usd("realized_cents") ?: "—", Modifier.weight(1f))
+                AutoMetric(tr("الصافي", "Net P&L"), wallet?.usd("pnl_cents") ?: "—", Modifier.weight(1f))
+            }
+            AutoMetric(tr("أقصى تراجع", "Max drawdown"),
+                wallet?.value("drawdown")?.let { marketNumber(100 * it) + "%" } ?: "—")
+            OutlinedButton(onClick = { funding = true }, enabled = enabled && !active && positions.isEmpty(),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Icon(Icons.Outlined.Add, null)
+                Spacer(Modifier.width(6.dp))
+                Text(tr("إضافة تمويل افتراضي", "Add virtual funding"))
+            }
+        }
+        AutoCard {
+            Text(tr("المراكز المفتوحة", "Open positions"), style = MaterialTheme.typography.titleMedium)
+            if (positions.isEmpty()) Text(if (response == null) tr("لا توجد بيانات", "No data") else tr("لا توجد مراكز", "No positions"))
+            positions.forEach { item ->
+                val mint = item.optString("mint")
+                HorizontalDivider()
+                Text(autoShortMint(mint), fontWeight = FontWeight.SemiBold)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AutoMetric(tr("الكلفة", "Cost"), item.usd("cost"), Modifier.weight(1f))
+                    AutoMetric(tr("سعر الرصد", "Mark USD"), item.value("mark_usd")?.let { marketNumber(it) } ?: "—", Modifier.weight(1f))
+                }
+                val closeRequested = item.optBoolean("close_requested")
+                OutlinedButton(onClick = { request("close", JSONObject().put("mint", mint).put("approved", true)) },
+                    enabled = enabled && active && lease && !closeRequested, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                    Text(if (closeRequested) tr("بانتظار رصد صالح", "Waiting for a valid observation") else tr("طلب إغلاق ورقي", "Request paper close"))
+                }
+            }
+        }
+        AutoCard {
+            Text(tr("آخر عمليات التنفيذ", "Recent fills"), style = MaterialTheme.typography.titleMedium)
+            if (fills.isEmpty()) Text(tr("لا توجد عمليات متاحة", "No fills available"))
+            fills.forEach { item ->
+                HorizontalDivider()
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(autoShortMint(item.optString("mint")), fontWeight = FontWeight.SemiBold)
+                        Text(label(item.optString("side")), style = MaterialTheme.typography.labelMedium)
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(item.usd("cash_delta"), fontWeight = FontWeight.Medium)
+                        Text(tr("الصافي ", "Net ") + item.usd("pnl"), style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+        }
+    }
+
+    if (page == AutoPage.INTELLIGENCE) {
+        AutoCard {
+            Text(tr("أدلة المحرك", "Engine evidence"), style = MaterialTheme.typography.titleLarge)
+            Text(label(evidence?.optString("regime", "UNKNOWN") ?: "UNKNOWN"),
+                color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleMedium)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AutoMetric(tr("الزخم البطيء %", "Slow change %"), marketNumber(evidence?.value("slow")), Modifier.weight(1f))
+                AutoMetric(tr("الزخم السريع %", "Fast change %"), marketNumber(evidence?.value("quick")), Modifier.weight(1f))
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AutoMetric(tr("صافي مشترين", "Net buyers"), marketNumber(evidence?.value("net_buyers")), Modifier.weight(1f))
+                AutoMetric(tr("بائعون فقط", "Sell only"), marketNumber(evidence?.value("sell_only")), Modifier.weight(1f))
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AutoMetric(tr("اتجاه المحافظ %", "Direction %"), marketNumber(evidence?.value("direction_pct")), Modifier.weight(1f))
+                AutoMetric(tr("تركيز التداول %", "Concentration %"), marketNumber(evidence?.value("wallet_concentration")?.times(100)), Modifier.weight(1f))
+            }
+            if (evidence?.optBoolean("risk") == true) Text(label("MARKET_RISK"), color = MaterialTheme.colorScheme.error)
+        }
+        AutoCard {
+            Text(tr("سجل القرارات", "Decision timeline"), style = MaterialTheme.typography.titleMedium)
+            if (decisions.isEmpty()) Text(tr("لا توجد قرارات متاحة", "No decisions available"))
+            decisions.forEach { item ->
+                HorizontalDivider()
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                    AutoTag(label(item.optString("action")), MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(8.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(label(item.optString("reason")), fontWeight = FontWeight.Medium)
+                        Text(autoShortMint(item.optString("mint")) + " · " + label(item.optString("strategy")),
+                            style = MaterialTheme.typography.labelSmall)
+                        item.value("at_ms")?.let { stamp ->
+                            Text(java.text.SimpleDateFormat("HH:mm:ss", Locale.US).format(java.util.Date(stamp.toLong())),
+                                style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (page == AutoPage.LAB) AutoCard {
+        Text(tr("مختبر الاستراتيجيات", "Strategy laboratory"), style = MaterialTheme.typography.titleLarge)
+        Text(tr("تجارب منفصلة عن التنفيذ الورقي · نتائج غير مثبتة الربحية",
+            "Research separate from paper execution · profitability unproven"), style = MaterialTheme.typography.bodySmall)
+        val source = lab?.optString("session").orEmpty()
+        NexusAction(if (labActive) tr("جارٍ الاختبار", "Running replay") else tr("اختبار آخر تسجيل", "Replay latest recording"),
+            Icons.Outlined.Science, { request("lab", JSONObject().put("approved", true).put("session", source)) },
+            Modifier.fillMaxWidth(), enabled && !active && !labActive && source.length in listOf(36,64), false)
+        if (source.isEmpty() || source == "null") Text(tr("سجّل دقيقتين على الأقل للمقارنة الزمنية.",
+            "Record at least two minutes for a chronological comparison."), style = MaterialTheme.typography.labelSmall)
+        lab?.optString("error")?.takeUnless { it.isBlank() || it == "null" }?.let { Text(label(it)) }
+        val held = lab?.optJSONObject("result")?.optJSONObject("held_out")
+        val metrics = held?.optJSONObject("metrics")
+        Text(tr("نتائج خارج العينة · مجموع عوائد SOL المحاكية", "Held-out results · sum of simulated SOL returns"),
+            style = MaterialTheme.typography.labelMedium)
+        strategies.forEach { name ->
+            HorizontalDivider()
+            val m = metrics?.optJSONObject(name)
+            Text(label(name), style = MaterialTheme.typography.titleMedium)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AutoMetric(tr("مغلقة", "Closed"), marketNumber(m?.value("closed")), Modifier.weight(1f))
+                AutoMetric(tr("مجموع العائد %", "Return sum %"), marketNumber(m?.value("net_return_sum")?.times(100)), Modifier.weight(1f))
+            }
+            held?.optJSONObject("counterfactuals")?.optJSONObject(name)?.takeIf { name != "CASH" }?.let {
+                Text(tr("بديلة فقط ", "Alternate-only ") + it.optInt("alternate_only_closed") +
+                    tr(" · مقارنات ", " · Paired ") + it.optInt("paired_closed"), style = MaterialTheme.typography.labelSmall)
+            }
+        }
+        held?.optJSONObject("rejected_entry_diagnostic")?.let { diagnostic ->
+            val sampled = diagnostic.optInt("sampled")
+            val evaluated = diagnostic.optJSONObject("outcomes")?.optInt("EVALUATED") ?: 0
+            Text(tr("فرص مرفوضة قابلة للتقييم ", "Evaluable rejected entries ") + "$evaluated/$sampled")
+        }
+        val brief = lab?.optString("codex_brief").orEmpty()
+        OutlinedButton(onClick = {
+            if (!openResearch(brief)) error = tr("مسودة Codex غير متاحة الآن.", "Codex draft is currently unavailable.")
+        }, enabled = brief.isNotBlank() && brief != "null" && !active, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+            Text(tr("إعداد مسودة بحث لـ Codex", "Draft Codex research"))
+        }
+    }
+
+    if (page == AutoPage.RISK) {
+        AutoCard {
+            Text(tr("حالة المصادر والمخاطر", "Sources and risk"), style = MaterialTheme.typography.titleLarge)
+            AutoMetric("Shrine", if (selected == null) "—" else if (selected.optBoolean("connected") && bridgeReady && active) tr("اشتراك متصل بحسب آخر رد", "Subscription connected at last response") else tr("غير متصل أو غير مؤكد", "Disconnected or unverified"))
+            AutoMetric("GMGN", if (gmgn == null) tr("لا توجد بيانات", "No data") else tr("سياق مرصود", "Observed context"))
+            AutoMetric("Solana RPC", if (rpc == null) tr("لا توجد بيانات", "No data") else tr("احتياطي مرصود", "Observed reserves"))
+            AutoMetric(tr("حالة المحرك", "Engine status"), stream?.let(::label) ?: "—")
+            if (monitors.isEmpty()) Text(tr("ابدأ جلسة للحصول على أدلة المجمع.", "Start a session for pool evidence."))
+            monitors.forEach { row ->
+                val mint = row.optString("mint")
+                val reserve = row.optJSONObject("rpc")
+                val audit = row.optJSONObject("audit")
+                val auditing = audit?.optBoolean("running") == true
+                HorizontalDivider()
+                Text(autoShortMint(mint), fontWeight = FontWeight.SemiBold)
+                AutoMetric(tr("احتياطي SOL", "SOL reserve"), marketNumber(reserve?.value("sol_reserve")))
+                if (reserve?.optBoolean("risk") == true) Text(label("RESERVE_DECLINE"), color = MaterialTheme.colorScheme.error)
+                OutlinedButton(onClick = { request("audit", JSONObject().put("mint", mint).put("approved", true)) },
+                    enabled = enabled && lease && row.optBoolean("connected") && !auditing,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                    Text(if (auditing) tr("جارٍ الفحص", "Checking") else tr("فحص السيولة", "Check liquidity"))
+                }
+                if (audit != null && !auditing && audit.has("scanned")) {
+                    Text(tr("عينة نهائية ", "Finalized sample ") + audit.optInt("scanned") +
+                        tr(" · إضافات ", " · Adds ") + audit.optInt("deposits") +
+                        tr(" · سحوبات ", " · Removes ") + audit.optInt("withdrawals") +
+                        tr(" · غير متاح ", " · Unavailable ") + audit.optInt("unavailable"), style = MaterialTheme.typography.bodySmall)
+                } else if (audit?.optBoolean("unavailable") == true) Text(tr("عينة غير متاحة", "Sample unavailable"))
+            }
+            if (positions.isNotEmpty() && !active) Text(tr("توجد مراكز محفوظة تتطلب استعادة الاختيار وبدء جلسة صريحة.",
+                "Saved positions require selection recovery and an explicit new session."), color = MaterialTheme.colorScheme.error)
+        }
+    }
+
+    AutoCard {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(tr("التحكم بالجلسة", "Session controls"), style = MaterialTheme.typography.titleMedium)
+                Text(label(if (active) session?.optString("strategy", strategy) ?: strategy else strategy),
+                    style = MaterialTheme.typography.labelMedium)
+            }
+            TextButton(onClick = { setup = true }) { Text(tr("الإعدادات", "Setup")) }
         }
         if (active) {
-            val paused = response?.optBoolean("entries_paused") == true
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                NexusAction(tr("إيقاف", "Stop"), Icons.Outlined.Stop, {
-                    lease = false
-                    request("stop")
-                }, Modifier.weight(1f), enabled)
-                OutlinedButton(onClick = { request(if (paused) "resume" else "pause", JSONObject().put("approved", true)) },
-                    enabled = enabled && lease, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                    Text(if (paused) tr("استئناف الدخول", "Resume entries") else tr("تعليق الدخول", "Pause entries"))
-                }
+            Button(onClick = { lease = false; request("stop") }, enabled = enabled,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Icon(Icons.Outlined.Stop, null); Spacer(Modifier.width(6.dp)); Text(tr("إيقاف الجلسة", "Stop session"))
+            }
+            OutlinedButton(onClick = { request(if (paused) "resume" else "pause", JSONObject().put("approved", true)) },
+                enabled = enabled && lease, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Text(if (paused) tr("استئناف الدخول", "Resume entries") else tr("تعليق الدخول", "Pause entries"))
             }
         } else {
-            NexusAction(tr("بدء جلسة ورقية", "Start paper session"), Icons.Outlined.PlayArrow,
-                { confirmStart = true }, Modifier.fillMaxWidth(),
-                enabled && !labActive && validSolanaMint(first.trim()) && chosen.distinct() == chosen &&
-                    chosen.all(::validSolanaMint))
+            Button(onClick = { if (startAllowed) confirmStart = true else setup = true },
+                enabled = enabled && !labActive, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Icon(Icons.Outlined.PlayArrow, null); Spacer(Modifier.width(6.dp))
+                Text(if (startAllowed) tr("بدء جلسة ورقية", "Start paper session") else tr("إعداد الجلسة", "Configure session"))
+            }
         }
-        Text(tr("جلسة أمامية حتى 15 دقيقة. افتراض الرسوم 1٪ والانزلاق 0.5٪ لكل جانب.",
-            "Foreground session up to 15 minutes. Assumed fee 1% and slippage 0.5% per side."),
-            style = MaterialTheme.typography.labelSmall)
+        Text(tr("جلسة أمامية حتى 15 دقيقة · رسوم 1٪ وانزلاق 0.5٪ لكل جانب (افتراضي).",
+            "Foreground session up to 15 min · assumed 1% fee and 0.5% slippage per side."),
+            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 
+    if (setup) AlertDialog(
+        onDismissRequest = { setup = false },
+        title = { Text(tr("إعداد الجلسة", "Session setup")) },
+        text = {
+            Column(Modifier.fillMaxWidth().heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(first, { first = it.trim().take(44) }, singleLine = true,
+                    enabled = !active && !busy, label = { Text(tr("عنوان Solana", "Solana mint")) }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(second, { second = it.trim().take(44) }, singleLine = true,
+                    enabled = !active && !busy, label = { Text(tr("عنوان ثانٍ اختياري", "Optional second mint")) }, modifier = Modifier.fillMaxWidth())
+                TextButton(onClick = { setup = false; openMarket() }, enabled = !active && !busy) {
+                    Text(tr("اختيار من GMGN", "Choose from GMGN"))
+                }
+                if (!active && positions.isNotEmpty() && session != null) OutlinedButton(onClick = {
+                    val values = session.optJSONArray("mints") ?: JSONArray()
+                    first = values.optString(0); second = values.optString(1)
+                    strategy = session.optString("strategy", strategies.first())
+                }, modifier = Modifier.fillMaxWidth()) { Text(tr("استعادة الاختيار", "Restore selection")) }
+                Text(tr("الاستراتيجية", "Strategy"), style = MaterialTheme.typography.titleSmall)
+                strategies.forEach { name ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(strategy == name, { strategy = name }, enabled = !active && !busy)
+                        Text(label(name), Modifier.weight(1f))
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { setup = false; confirmStart = true }, enabled = startAllowed) { Text(tr("متابعة للبدء", "Continue to start")) } },
+        dismissButton = { TextButton(onClick = { setup = false }) { Text(tr("تم", "Done")) } }
+    )
     if (confirmStart) AlertDialog(
         onDismissRequest = { confirmStart = false },
         title = { Text(tr("بدء المحاكاة الورقية؟", "Start paper simulation?")) },
         text = { Text(tr("سيقرأ المحرك بيانات السوق للرموز المختارة ويجري محاكاة بأموال افتراضية.",
-            "The engine will read market data for the selected mints and simulate trades with virtual funds.")) },
+            "The engine will read market data for selected mints and simulate trades with virtual funds.")) },
         confirmButton = { TextButton(onClick = {
             confirmStart = false
             request("start", JSONObject().put("approved", true).put("strategy", strategy).put("mints", JSONArray(chosen)))
-        }, enabled = enabled) { Text(tr("بدء", "Start")) } },
+        }, enabled = startAllowed) { Text(tr("بدء", "Start")) } },
         dismissButton = { TextButton(onClick = { confirmStart = false }) { Text(tr("إلغاء", "Cancel")) } }
     )
-
-    NexusGlassCard {
-        Text(tr("تمويل افتراضي", "Virtual funding"), style = MaterialTheme.typography.titleMedium)
-        val amount = funds.toBigDecimalOrNull()?.let {
-            runCatching { it.movePointRight(2).longValueExact() }.getOrNull()
-        }
-        OutlinedTextField(funds, { funds = it.take(12); fundingId = UUID.randomUUID().toString() },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true,
-            label = { Text(tr("المبلغ بالدولار", "Amount in USD")) }, modifier = Modifier.fillMaxWidth())
-        NexusAction(tr("إضافة تمويل", "Add funds"), Icons.Outlined.Add, {
-            request("fund", JSONObject().put("id", fundingId).put("cents", amount).put("approved", true))
-        }, Modifier.fillMaxWidth(), enabled && !active && positions.isEmpty() && amount != null && amount in 1L..100000L, false)
-        if (positions.isNotEmpty()) Text(tr("التمويل متاح بعد تسوية المراكز.", "Funding is available once open positions are settled."),
-            style = MaterialTheme.typography.labelSmall)
+    if (funding) {
+        val amount = funds.toBigDecimalOrNull()?.let { runCatching { it.movePointRight(2).longValueExact() }.getOrNull() }
+        AlertDialog(onDismissRequest = { funding = false },
+            title = { Text(tr("تمويل افتراضي", "Virtual funding")) },
+            text = { OutlinedTextField(funds, { funds = it.take(12); fundingId = UUID.randomUUID().toString() },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true,
+                label = { Text(tr("المبلغ بالدولار", "Amount in USD")) }, modifier = Modifier.fillMaxWidth()) },
+            confirmButton = { TextButton(onClick = {
+                funding = false
+                request("fund", JSONObject().put("id", fundingId).put("cents", amount).put("approved", true))
+            }, enabled = enabled && !active && positions.isEmpty() && amount != null && amount in 1L..100000L) { Text(tr("إضافة", "Add")) } },
+            dismissButton = { TextButton(onClick = { funding = false }) { Text(tr("إلغاء", "Cancel")) } })
     }
+}
 
-    if (positions.isNotEmpty()) NexusGlassCard {
-        Text(tr("المراكز المفتوحة", "Open positions"), style = MaterialTheme.typography.titleMedium)
-        positions.forEach { item ->
-            val mint = item.getString("mint")
-            TechnicalText(mint)
-            Text(tr("الكلفة ", "Cost ") + item.usd("cost") + tr(" · سعر الرصد ", " · Mark ") +
-                (item.value("mark_usd")?.let { "$" + marketNumber(it) } ?: "—"))
-            val closeRequested = item.optBoolean("close_requested")
-            OutlinedButton(onClick = { request("close", JSONObject().put("mint", mint).put("approved", true)) },
-                enabled = enabled && active && lease && !closeRequested, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text(if (closeRequested) tr("بانتظار رصد صالح", "Waiting for a valid observation") else tr("طلب إغلاق ورقي", "Request paper close"))
-            }
+private fun autoShortMint(mint: String) = when {
+    mint.isBlank() -> "—"
+    mint.length > 14 -> mint.take(6) + "…" + mint.takeLast(4)
+    else -> mint
+}
+
+@Composable private fun AutoCard(content: @Composable ColumnScope.() -> Unit) {
+    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface, tonalElevation = 1.dp,
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = .55f))) {
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
+    }
+}
+
+@Composable private fun AutoMetric(label: String, value: String, modifier: Modifier = Modifier) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
+            softWrap = true, overflow = TextOverflow.Clip)
+    }
+}
+
+@Composable private fun AutoTag(label: String, tint: Color) {
+    Surface(shape = RoundedCornerShape(10.dp), color = tint.copy(alpha = .12f)) {
+        Text(label, Modifier.padding(horizontal = 8.dp, vertical = 5.dp), color = MaterialTheme.colorScheme.onSurface,
+            style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable private fun AutoFlowBar(title: String, buy: Double?, arabic: Boolean) {
+    val value = buy?.takeIf { it.isFinite() && it in 0.0..100.0 }
+    Text(title, style = MaterialTheme.typography.labelMedium)
+    if (value == null) {
+        Text("—")
+    } else {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text((if (arabic) "شراء " else "Buy ") + marketNumber(value) + "%", style = MaterialTheme.typography.labelSmall)
+            Text((if (arabic) "بيع " else "Sell ") + marketNumber(100-value) + "%", style = MaterialTheme.typography.labelSmall)
+        }
+        Canvas(Modifier.fillMaxWidth().height(9.dp)) {
+            drawRect(Color(0xffc95165))
+            drawRect(Color(0xff16845c), size = androidx.compose.ui.geometry.Size(size.width * (value/100).toFloat(), size.height))
         }
     }
+}
 
-    val monitors = response?.rows("monitors").orEmpty()
-    if (monitors.isNotEmpty()) NexusGlassCard {
-        Text(tr("مراقبة السوق", "Market monitor"), style = MaterialTheme.typography.titleMedium)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            listOf(1, 5, 15, 30).forEach { seconds ->
-                FilterChip(frame == seconds, { frame = seconds }, { Text("${seconds}s") },
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp))
-            }
+@Composable private fun AutoCandleChart(chart: JSONObject, arabic: Boolean, vwap: Double?) {
+    val start = chart.optLong("window_start_ms")
+    val end = chart.optLong("window_end_ms")
+    val step = chart.optLong("step_ms", 5000).coerceAtLeast(1)
+    val total = chart.optInt("expected_count", 60).coerceIn(1, 200) + 1
+    val closed = chart.rows("candles")
+    val live = chart.optJSONObject("forming")?.takeIf { it.optLong("time") == end }
+    val observed = (closed + listOfNotNull(live)).filter { candle ->
+        listOf("open","high","low","close").all { (candle.value(it) ?: 0.0) > 0 }
+    }
+    var visible by remember { mutableIntStateOf(total) }
+    var offset by remember { mutableIntStateOf(0) }
+    var selected by remember { mutableStateOf<Long?>(null) }
+    val count = visible.coerceIn(minOf(10,total), total)
+    val left = (total-count-offset).coerceIn(0,total-count)
+    val rows = observed.filter { (it.optLong("time")-start)/step in left.toLong() until (left+count).toLong() }
+    val inspected = if (selected == null) rows.lastOrNull() else rows.firstOrNull { it.optLong("time") == selected }
+    val up = Color(0xff16845c)
+    val down = Color(0xffc95165)
+    val grid = MaterialTheme.colorScheme.outlineVariant
+    val ink = MaterialTheme.colorScheme.onSurfaceVariant
+    val accent = MaterialTheme.colorScheme.primary
+    val low = rows.minOfOrNull { it.value("low")!! }
+    val high = rows.maxOfOrNull { it.value("high")!! }
+    val maxVol = (rows.maxOfOrNull { it.value("volume_tokens") ?: 0.0 } ?: 0.0).coerceAtLeast(1e-18)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        listOf("open" to "O","high" to "H","low" to "L","close" to "C").forEach { (field,label) ->
+            AutoMetric(label, marketNumber(inspected?.value(field)), Modifier.weight(1f))
         }
-        monitors.forEach { row ->
-            val mint = row.getString("mint")
-            TextButton(onClick = { chartMint = mint }, modifier = Modifier.heightIn(min = 48.dp)) {
-                TechnicalText(mint)
-            }
-            val features = row.getJSONObject("evidence")
-            val rpc = row.optJSONObject("rpc")
-            val gmgn = row.optJSONObject("gmgn")
-            fun metric(objectValue: JSONObject?, key: String) = marketNumber(objectValue?.value(key))
-            Text(label(features.optString("regime", "UNKNOWN")) + tr(" · محافظ ", " · Wallets ") +
-                features.optInt("wallets") + tr(" · صافي مشترين ", " · Net buyers ") + features.optInt("net_buyers"))
-            Text("CVD " + metric(features, "cvd") + " SOL · OBV " + metric(features, "obv") +
-                " · VWAP " + metric(features, "vwap") + " SOL")
-            Text(tr("احتياطي RPC ", "RPC reserve ") + metric(rpc, "sol_reserve") + " SOL" +
-                tr(" · سيولة GMGN ", " · GMGN liquidity ") + metric(gmgn, "liquidity") + " USD")
-            if (rpc?.optBoolean("risk") == true) Text(label("RESERVE_DECLINE"), color = MaterialTheme.colorScheme.error)
-            val audit = row.optJSONObject("audit")
-            val auditing = audit?.optBoolean("running") == true
-            OutlinedButton(onClick = { request("audit", JSONObject().put("mint", mint).put("approved", true)) },
-                enabled = enabled && lease && row.optBoolean("connected") && !auditing,
-                modifier = Modifier.heightIn(min = 48.dp)) {
-                Text(if (auditing) tr("جارٍ فحص السيولة", "Checking liquidity") else tr("فحص السيولة", "Check liquidity"))
-            }
-            if (audit != null && !auditing && audit.has("scanned")) {
-                Text(tr("عينة RPC نهائية ", "Finalized RPC sample ") + audit.optInt("scanned") +
-                    tr(" · إضافات ", " · Adds ") + audit.optInt("deposits") +
-                    tr(" · سحوبات ", " · Removes ") + audit.optInt("withdrawals") +
-                    tr(" · غير متاح ", " · Unavailable ") + audit.optInt("unavailable"),
-                    style = MaterialTheme.typography.labelSmall)
-            } else if (audit?.optBoolean("unavailable") == true) {
-                Text(tr("عينة السيولة غير متاحة", "Liquidity sample unavailable"))
-            }
-            row.optJSONObject("chart")?.let { chart ->
-                val live = chart.optJSONObject("forming")?.let {
-                    SampleCandle(it.getLong("time"), it.getDouble("open"), it.getDouble("high"),
-                        it.getDouble("low"), it.getDouble("close"), it.getLong("time"))
+    }
+    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .4f)) {
+        Column(Modifier.fillMaxWidth().padding(8.dp)) {
+            if (low == null || high == null) {
+                Box(Modifier.fillMaxWidth().height(220.dp), contentAlignment = Alignment.Center) {
+                    Text(if (arabic) "لا توجد شموع في هذه النافذة" else "No candles in this window")
                 }
-                MarketChart(chart, arabic, estimate = live, shrine = true)
-            }
-        }
-    }
-
-    val decisions = response?.rows("decisions").orEmpty()
-    val fills = response?.rows("fills").orEmpty()
-    if (decisions.isNotEmpty() || fills.isNotEmpty()) NexusGlassCard {
-        Text(tr("سجل القرارات والتنفيذ", "Decisions and fills"), style = MaterialTheme.typography.titleMedium)
-        decisions.take(6).forEach {
-            Text(it.optString("mint").take(7) + " · " + label(it.optString("action")) + " · " + label(it.optString("reason")))
-        }
-        fills.take(6).forEach {
-            Text(it.optString("mint").take(7) + " · " + label(it.optString("side")) +
-                " · " + it.usd("cash_delta") + tr(" · صافي ", " · Net ") + it.usd("pnl"))
-        }
-    }
-
-    val lab = response?.optJSONObject("lab")
-    NexusGlassCard {
-        Text(tr("مختبر الاستراتيجيات", "Strategy lab"), style = MaterialTheme.typography.titleMedium)
-        val source = lab?.optString("session").orEmpty()
-        NexusAction(if (labActive) tr("جارٍ الاختبار", "Running replay") else tr("إعادة تشغيل آخر تسجيل", "Replay latest recording"),
-            Icons.Outlined.Science, { request("lab", JSONObject().put("approved", true).put("session", source)) },
-            Modifier.fillMaxWidth(), enabled && !active && !labActive && source.length in listOf(36, 64), false)
-        if (source.isEmpty() || source == "null") Text(tr("سجّل دقيقتين على الأقل للمقارنة الزمنية.",
-            "Record at least two minutes for a chronological comparison."), style = MaterialTheme.typography.labelSmall)
-        lab?.optString("error")?.takeUnless { it.isBlank() || it == "null" }?.let { Text(label(it)) }
-        lab?.optJSONObject("result")?.let { result ->
-            Text(tr("اختبار خارج العينة · مقياس عائد SOL الافتراضي", "Held-out test · simulated SOL returns"),
-                style = MaterialTheme.typography.labelLarge)
-            val heldOut = result.getJSONObject("held_out")
-            val metrics = heldOut.getJSONObject("metrics")
-            val alternatives = heldOut.getJSONObject("counterfactuals")
-            strategies.forEach { name ->
-                val metric = metrics.getJSONObject(name)
-                val returns = metric.value("net_return_sum")?.times(100)
-                Text(label(name) + " · " + metric.optInt("closed") + tr(" مغلقة", " closed") +
-                    " · " + marketNumber(returns) + "%")
-                alternatives.optJSONObject(name)?.takeIf { name != "CASH" }?.let {
-                    Text(tr("صفقات بديلة فقط ", "Alternate-only trades ") + it.optInt("alternate_only_closed") +
-                        tr(" · مقارنات مزدوجة ", " · Paired comparisons ") + it.optInt("paired_closed"),
-                        style = MaterialTheme.typography.labelSmall)
+            } else {
+                Text(marketNumber(high), style = MaterialTheme.typography.labelSmall, color = ink)
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Canvas(Modifier.fillMaxWidth().height(220.dp)
+                        .pointerInput(total, count, left, start, step) {
+                            detectTapGestures { point ->
+                                val slot = (point.x / size.width * count).toInt().coerceIn(0,count-1)
+                                selected = start + (left+slot)*step
+                            }
+                        }
+                        .pointerInput(total) {
+                            detectTransformGestures { _, pan, zoom, _ ->
+                                val oldCount = visible.coerceIn(minOf(10,total),total)
+                                val nextCount = (oldCount / zoom).roundToInt().coerceIn(minOf(10,total),total)
+                                visible = nextCount
+                                offset = (offset + (pan.x / size.width * oldCount).roundToInt()).coerceIn(0,total-nextCount)
+                            }
+                        }) {
+                        val h = size.height*.79f
+                        val span = (high-low).takeIf { it > 0 } ?: high.coerceAtLeast(1e-18)
+                        val slotWidth = size.width/count
+                        fun y(price: Double) = if (high == low) h/2 else (6+(high-price)/span*(h-12)).toFloat().coerceIn(0f,h)
+                        for (i in 0..4) drawLine(grid.copy(alpha=.55f), Offset(0f,h*i/4), Offset(size.width,h*i/4))
+                        for (i in 1..5) drawLine(grid.copy(alpha=.25f), Offset(size.width*i/6,0f), Offset(size.width*i/6,size.height))
+                        rows.forEach { row ->
+                            val slot = ((row.optLong("time")-start)/step).toInt()-left
+                            val x = slotWidth*(slot+.5f)
+                            val open = row.value("open")!!
+                            val close = row.value("close")!!
+                            val raw = if (close >= open) up else down
+                            val color = if (row.optLong("time")==end) raw.copy(alpha=.55f) else raw
+                            drawLine(color, Offset(x,y(row.value("high")!!)), Offset(x,y(row.value("low")!!)), 1.5f)
+                            drawLine(color, Offset(x,y(open)), Offset(x,if(y(open)==y(close))y(close)+1f else y(close)), (slotWidth*.65f).coerceAtLeast(1f))
+                            row.value("volume_tokens")?.takeIf { it>=0 }?.let {
+                                drawLine(color.copy(alpha=.5f), Offset(x,size.height), Offset(x,size.height-(it/maxVol*size.height*.18).toFloat()), (slotWidth*.65f).coerceAtLeast(1f))
+                            }
+                        }
+                        vwap?.takeIf { it in low..high }?.let {
+                            drawLine(accent, Offset(0f,y(it)), Offset(size.width,y(it)), strokeWidth=1.5f,
+                                pathEffect=PathEffect.dashPathEffect(floatArrayOf(6f,4f)))
+                        }
+                        selected?.let { timestamp ->
+                            val slot = ((timestamp-start)/step).toInt()-left
+                            if (slot in 0 until count) {
+                                val x=slotWidth*(slot+.5f)
+                                drawLine(ink, Offset(x,0f), Offset(x,size.height), strokeWidth=1f,
+                                    pathEffect=PathEffect.dashPathEffect(floatArrayOf(5f,4f)))
+                                rows.firstOrNull { it.optLong("time") == timestamp }?.value("close")?.let { price ->
+                                    drawLine(ink, Offset(0f,y(price)), Offset(size.width,y(price)), strokeWidth=1f,
+                                        pathEffect=PathEffect.dashPathEffect(floatArrayOf(5f,4f)))
+                                }
+                            }
+                        }
+                    }
                 }
+                Text(marketNumber(low), style = MaterialTheme.typography.labelSmall, color = ink)
             }
-            heldOut.optJSONObject("rejected_entry_diagnostic")?.let { diagnostic ->
-                val sampled = diagnostic.optInt("sampled")
-                val evaluated = diagnostic.optJSONObject("outcomes")?.optInt("EVALUATED") ?: 0
-                Text(tr("فرص دخول مرفوضة قابلة للتقييم ", "Evaluable rejected entries ") + "$evaluated/$sampled",
-                    style = MaterialTheme.typography.labelSmall)
-            }
-            val brief = lab.optString("codex_brief")
-            OutlinedButton(onClick = {
-                if (!openResearch(brief)) error = tr("مسودة Codex غير متاحة الآن.", "Codex draft is currently unavailable.")
-            }, enabled = brief.isNotBlank() && !active, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text(tr("إعداد مسودة بحث لـ Codex", "Draft Codex research"))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = { visible=(count-10).coerceAtLeast(minOf(10,total)); offset=offset.coerceAtMost(total-visible) },
+                    enabled = count>minOf(10,total)) { Text("+") }
+                TextButton(onClick = { visible=(count+10).coerceAtMost(total); offset=offset.coerceAtMost(total-visible) },
+                    enabled = count<total) { Text("−") }
+                TextButton(onClick = { visible=total; offset=0; selected=null }) { Text(if(arabic) "الأحدث" else "Latest") }
             }
         }
     }
+    Text((if (arabic) "شموع مغلقة " else "Closed candles ") + closed.size + "/" + (total-1) +
+        (if (arabic) " · فجوات " else " · gaps ") + chart.optInt("missing_count", total-1-closed.size),
+        style = MaterialTheme.typography.labelSmall)
+    Text(if (arabic) "SOL · حجم بالرمز · الشمعة الحالية مؤقتة · الخط المتقطع VWAP إن توفر"
+        else "SOL · token volume · forming candle provisional · dashed VWAP when in range",
+        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
