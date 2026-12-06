@@ -45,7 +45,8 @@ internal fun GuardianPanel(state:NexusChatState,arabic:Boolean,open: (String)->U
         "workspace_check" to tr("اختبار مساحة مؤقتة","Temporary workspace"),
         "api_anything_check" to tr("فحص API Anything MCP","API Anything MCP check"),
         "api_anything_read" to tr("قراءة API عامة (Hacker News)","Public API read (Hacker News)"),
-        "session_research" to tr("بحث الجلسة الورقية · Nexus Core","Paper session research · Nexus Core"))
+        "session_research" to tr("بحث الجلسة الورقية · Nexus Core","Paper session research · Nexus Core"),
+        "session_learn" to tr("ذاكرة الأبحاث والتعلم","Research memory and learning"))
     fun request(path:String="/guardian",body:JSONObject?=null){
         if(!state.connected||busy)return
         busy=true;error=""
