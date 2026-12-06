@@ -17,6 +17,7 @@ import uuid
 
 from nexus_gmgn import number, valid_mint
 from nexus_supervisor import job_gate
+from nexus_social_auto import SessionSocial
 from .ledger import Ledger, ORDER_CENTS, FEE, SLIPPAGE, cents, decimal
 from .market import FRAMES, MAX_AGE, STRATEGIES, candles, evidence, invalidation, shrine_trade, signal, trade_order
 from .providers import liquidity_sample, reserves, usd_rate, verify_pool
@@ -99,6 +100,7 @@ class MarketEngine:
         self.gmgn = gmgn
         self.guardian = guardian
         self.ledger = Ledger(directory / "autotrade.sqlite3")
+        self.social = SessionSocial(directory / "social-observations.sqlite3")
         self.enabled = os.environ.get("NEXUS_AUTOTRADE_ENABLED") == "1" if enabled is None else enabled
         self.lock = threading.RLock()
         self.worker = None
@@ -266,7 +268,8 @@ class MarketEngine:
         monitors = []
         for address, (rows, summary, liquidity, connected) in self.market.items():
             item = dict(mint=address, evidence=summary, rpc=liquidity, connected=connected,
-                        gmgn=self.gmgn_context.get(address), audit=self.audit_results.get(address))
+                        gmgn=self.gmgn_context.get(address), audit=self.audit_results.get(address),
+                        social=self.social.snapshot(address))
             if address == (mint or next(iter(self.market))):
                 item["chart"] = candles(rows, now, frame)
             monitors.append(item)
@@ -314,6 +317,7 @@ class MarketEngine:
                     **{k: number(metrics.get(k), True) for k in (
                         "liquidity", "holder_count", "market_cap", "top_10_holder_rate", "smart_wallets")},
                     "retrieved_ms": row.get("retrieved_ms"), "pool": pool["pool"],
+                    "social": token.get("social") or {},
                 }
         with self.ledger.transaction() as db:
             for mint, position in self.ledger.positions(db).items():
@@ -327,6 +331,10 @@ class MarketEngine:
         try:
             pools = self.discover(mints, end)
             if pools and self.running(end):
+                try:
+                    self.social.start(session, self.gmgn_context, lambda: self.running(end) and job_gate())
+                except (RuntimeError, ValueError, OSError):
+                    self.social.stop()
                 self.stream(session, strategy, pools, end)
             if not self.stop.is_set():
                 outcome = "SESSION_EXPIRED" if self.allowed() else "GUARDIAN_PAUSED"
@@ -334,6 +342,7 @@ class MarketEngine:
                 TypeError, IndexError, ArithmeticError, subprocess.SubprocessError):
             outcome = "DATA_UNAVAILABLE"
         finally:
+            self.social.stop()
             with self.lock:
                 self.paused = True
                 self.close_requests.clear()
@@ -526,6 +535,7 @@ class MarketEngine:
         return locked
 
     def shutdown(self):
+        self.social.stop()
         self.stop.set()
         if self.worker:
             self.worker.join(timeout=30)
