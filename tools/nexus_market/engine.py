@@ -122,6 +122,7 @@ class MarketEngine:
         self.lab_error = None
         self.mission_goal = None
         self.mission_security = {}
+        self.setup_joined = {}
 
     def lab_running(self):
         return self.lab_worker is not None and self.lab_worker.is_alive()
@@ -221,6 +222,7 @@ class MarketEngine:
             session = self.ledger.start(mints, strategy, ms(), goal=goal) if goal is not None else self.ledger.start(mints, strategy, ms())
             self.mission_goal = goal
             self.mission_security = {}
+            self.setup_joined.clear()
             self.stop.clear()
             self.deadline = time.monotonic()+LEASE_SECONDS
             self.paused = False
@@ -290,7 +292,9 @@ class MarketEngine:
                 if snapshot["mission"] is not None:
                     # Only current, connected session evidence; never a trade input.
                     latest = max(rows, key=trade_order, default=None)
-                    fresh = (connected and self.active() and not self.stop.is_set()
+                    joined = self.setup_joined.get(address)
+                    fresh = (connected and joined is not None and joined <= now//15000*15000-90000
+                             and self.active() and not self.stop.is_set()
                              and self.allowed() and now <= self.marks.get(address,(None,0))[1]
                              and latest is not None and 0 <= now-latest.event_ms <= MAX_AGE)
                     item["trade_setup"] = plan_setup(item["chart"] if frame==15 else candles(rows,now,15),
@@ -546,6 +550,7 @@ class MarketEngine:
                     self.marks[mint] = (price, min(mark.event_ms+MAX_AGE, basis["seen_ms"]+RESERVE_MAX_AGE,
                                                   rate["event_ms"]+RATE_MAX_AGE))
                 self.market[mint] = (rows, summary, basis, joined is not None)
+                self.setup_joined[mint] = joined
                 observations[mint] = (joined, mark, summary, basis, price)
             wallet = self.ledger.marked_wallet(db, positions, {mint: v[0] for mint, v in self.marks.items()})
             locked = locked or wallet["drawdown"] >= float(MAX_DRAWDOWN)
