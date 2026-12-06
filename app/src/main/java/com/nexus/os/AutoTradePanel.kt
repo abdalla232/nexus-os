@@ -24,19 +24,25 @@ import java.util.Locale
 
 private const val START_CENTS=10000L
 private const val MAX_CENTS=100000000L
-private data class AutoWallet(val cash:Long,val funding:Long,val count:Int,val journal:List<AutoRow>)
+private data class AutoPosition(val mint:String,val cost:Long,val qty:String,val entry:Double,val strategy:String,val opened:Long)
+private data class AutoWallet(val cash:Long,val funding:Long,val count:Int,val journal:List<AutoRow>,val positions:List<AutoPosition>,val realized:Long,val closed:Int)
 private data class AutoRow(val mint:String,val action:String,val reason:String,val time:Long)
 private data class AutoQuote(val price:Double,val retrieved:Long,val latency:Long?)
 private const val PRICE_POLL_DELAY_MS=3500L
 private const val RESEARCH_SAMPLE_MS=35000L
-private class AutoStore(context:Context):SQLiteOpenHelper(context,"nexus-auto-research-v1.db",null,1){
+private class AutoStore(context:Context):SQLiteOpenHelper(context,"nexus-auto-research-v1.db",null,2){
     override fun onCreate(db:SQLiteDatabase){
         db.execSQL("CREATE TABLE treasury(id INTEGER PRIMARY KEY CHECK(id=1),cash INTEGER NOT NULL CHECK(cash>=0),funding INTEGER NOT NULL CHECK(funding>=0))")
         db.execSQL("INSERT INTO treasury VALUES(1,10000,10000)")
         db.execSQL("CREATE TABLE funding(id TEXT PRIMARY KEY,amount INTEGER NOT NULL CHECK(amount>0),time INTEGER NOT NULL)")
         db.execSQL("CREATE TABLE journal(id INTEGER PRIMARY KEY AUTOINCREMENT,session TEXT NOT NULL,mint TEXT NOT NULL,time INTEGER NOT NULL,action TEXT NOT NULL,reason TEXT NOT NULL,version TEXT NOT NULL,evidence TEXT NOT NULL)")
+    createTrades(db)
     }
-    override fun onUpgrade(db:SQLiteDatabase,oldVersion:Int,newVersion:Int){error("Unsupported auto ledger upgrade")}
+    private fun createTrades(db:SQLiteDatabase){
+        db.execSQL("CREATE TABLE auto_positions(mint TEXT PRIMARY KEY,cost INTEGER NOT NULL CHECK(cost>0),qty TEXT NOT NULL,entry REAL NOT NULL CHECK(entry>0),strategy TEXT NOT NULL,opened INTEGER NOT NULL)")
+        db.execSQL("CREATE TABLE auto_closed(id INTEGER PRIMARY KEY AUTOINCREMENT,mint TEXT NOT NULL,cost INTEGER NOT NULL,proceeds INTEGER NOT NULL,entry REAL NOT NULL,exit REAL NOT NULL,strategy TEXT NOT NULL,opened INTEGER NOT NULL,closed INTEGER NOT NULL,reason TEXT NOT NULL)")
+    }
+    override fun onUpgrade(db:SQLiteDatabase,oldVersion:Int,newVersion:Int){check(oldVersion==1&&newVersion==2);createTrades(db)}
     fun read():AutoWallet{
         val db=readableDatabase
         val (cash,funding)=db.rawQuery("SELECT cash,funding FROM treasury WHERE id=1",null).use{check(it.moveToFirst());it.getLong(0) to it.getLong(1)}
@@ -45,7 +51,10 @@ private class AutoStore(context:Context):SQLiteOpenHelper(context,"nexus-auto-re
         db.rawQuery("SELECT mint,action,reason,time FROM journal ORDER BY id DESC LIMIT 20",null).use{
             while(it.moveToNext())rows.add(AutoRow(it.getString(0),it.getString(1),it.getString(2),it.getLong(3)))
         }
-        return AutoWallet(cash,funding,count,rows)
+        val positions=mutableListOf<AutoPosition>()
+        db.rawQuery("SELECT mint,cost,qty,entry,strategy,opened FROM auto_positions",null).use{while(it.moveToNext())positions.add(AutoPosition(it.getString(0),it.getLong(1),it.getString(2),it.getDouble(3),it.getString(4),it.getLong(5)))}
+        val (realized,closed)=db.rawQuery("SELECT COALESCE(SUM(proceeds-cost),0),COUNT(*) FROM auto_closed",null).use{check(it.moveToFirst());it.getLong(0) to it.getInt(1)}
+        return AutoWallet(cash,funding,count,rows,positions,realized,closed)
     }
     fun topup(id:String,amount:Long){
         require(amount in 1..MAX_CENTS)
@@ -61,6 +70,49 @@ private class AutoStore(context:Context):SQLiteOpenHelper(context,"nexus-auto-re
                 db.execSQL("UPDATE treasury SET cash=cash+?,funding=funding+? WHERE id=1",arrayOf<Any>(amount,amount))
             }
             db.setTransactionSuccessful()
+        }finally{db.endTransaction()}
+    }
+    // Atomic virtual ledger mutation and evidence journal. Never uses the manual ledger.
+    fun experiment(session:String,e:AutoEvidence,p:AutoEvidence?,choice:AutoStrategyChoice?,security:JSONObject?,snapshot:JSONObject,allowed:Set<String>):AutoDecision{
+        require(allowed.size in 1..2&&e.mint in allowed&&allowed.all{validSolanaMint(it)})
+        val db=writableDatabase
+        db.beginTransaction()
+        try{
+            val w=read()
+            check(w.count<20000)
+            val now=System.currentTimeMillis()
+            val pos=w.positions.firstOrNull{it.mint==e.mint}
+            val strategy=pos?.strategy?:choice?.name?:"WAIT"
+            var decision=AutoDecision("WAIT","AUTO_NO_ENTRY")
+            val fresh=AutoExperiment.fresh(e,now)&&snapshot.optLong("elapsed_ms",-1) in 0L..5000L
+            if(!fresh)decision=AutoDecision("WAIT","STALE_OR_CACHED")
+            else if(pos!=null){
+                val why=AutoExperiment.exit(pos.entry,p,e,now)
+                if(why!=null){
+                    val amount=AutoExperiment.proceeds(pos.qty,e.price!!)
+                    db.execSQL("INSERT INTO auto_closed(mint,cost,proceeds,entry,exit,strategy,opened,closed,reason) VALUES(?,?,?,?,?,?,?,?,?)",arrayOf<Any>(e.mint,pos.cost,amount,pos.entry,e.price,pos.strategy,pos.opened,now,why))
+                    db.execSQL("DELETE FROM auto_positions WHERE mint=?",arrayOf(e.mint))
+                    db.execSQL("UPDATE treasury SET cash=cash+? WHERE id=1",arrayOf(amount))
+                    decision=AutoDecision("EXIT",why)
+                }else decision=AutoDecision("HOLD","AUTO_MONITOR")
+            }else if(choice!=null&&choice.sample<e.time&&AutoExperiment.entry(strategy,p,e,now)){
+                val cost=minOf(500L,w.cash/20)
+                if(w.positions.size>=2||w.realized < -(w.funding/20)||cost<100)decision=AutoDecision("WAIT","AUTO_RISK_LIMIT")
+                else if(!AutoExperiment.security(security,e.mint,now))decision=AutoDecision("WAIT","AUTO_SECURITY")
+                else{
+                    val qty=AutoExperiment.quantity(cost,e.price!!)
+                    db.execSQL("INSERT INTO auto_positions VALUES(?,?,?,?,?,?)",arrayOf<Any>(e.mint,cost,qty,e.price,strategy,now))
+                    db.execSQL("UPDATE treasury SET cash=cash-? WHERE id=1",arrayOf(cost))
+                    decision=AutoDecision("ENTER",strategy)
+                }
+            }
+            val audit=JSONObject().put("current",snapshot).put("previous",p?.let{evidenceJson(it)}?:JSONObject.NULL)
+                .put("strategy",strategy).put("advisor_model",choice?.model?:JSONObject.NULL).put("advisor_sample",choice?.sample?:JSONObject.NULL)
+                .put("security",security?:JSONObject.NULL).put("fee_per_side_pct",1).put("slippage_per_side_pct",0.5)
+            val record=audit.toString();check(record.length<=16384)
+            db.execSQL("INSERT INTO journal(session,mint,time,action,reason,version,evidence) VALUES(?,?,?,?,?,?,?)",arrayOf<Any>(session,e.mint,now,decision.action,decision.reason,AutoExperiment.VERSION,record))
+            db.setTransactionSuccessful()
+            return decision
         }finally{db.endTransaction()}
     }
     fun append(session:String,mint:String,time:Long,decision:AutoDecision,evidence:JSONObject){
@@ -111,6 +163,9 @@ private fun autoReason(reason:String,ar:Boolean):String=if(!ar)reason else when(
     var second by remember{mutableStateOf("")}
     var amount by remember{mutableStateOf("")}
     var running by remember{mutableStateOf(false)}
+    var codexMode by remember{mutableStateOf(false)}
+    var advisorBusy by remember{mutableStateOf(false)}
+    var choices by remember{mutableStateOf<Map<String,AutoStrategyChoice>>(emptyMap())}
     var fundingBusy by remember{mutableStateOf(false)}
     var error by remember{mutableStateOf("")}
     var latest by remember{mutableStateOf<Map<String,AutoRow>>(emptyMap())}
@@ -133,6 +188,8 @@ private fun autoReason(reason:String,ar:Boolean):String=if(!ar)reason else when(
         onDispose{lifecycle?.removeObserver(observer)}
     }
     val valid=validSolanaMint(first)&&(second.isBlank()||validSolanaMint(second)&&second!=first)
+    val held=wallet?.positions.orEmpty()
+    val canResume=held.all{it.mint in listOf(first,second)}&&(held.isEmpty()||codexMode)
     // Runs only while this panel is composed and the connection is authorized.
     LaunchedEffect(running,state.connected,state.token){
         if(!running)return@LaunchedEffect
@@ -142,6 +199,9 @@ private fun autoReason(reason:String,ar:Boolean):String=if(!ar)reason else when(
         val session=UUID.randomUUID().toString()
         val previous=mutableMapOf<String,AutoEvidence>()
         val lastJournal=mutableMapOf<String,Long>()
+        val reviewed=mutableMapOf<String,Long>()
+        val security=mutableMapOf<String,JSONObject>()
+        val experimentMode=codexMode
         while(isActive&&running){
             for(mint in mints){
                 if(!isActive||!running)break
@@ -164,9 +224,47 @@ private fun autoReason(reason:String,ar:Boolean):String=if(!ar)reason else when(
                     // Fast display refresh is separate from strategy observations.
                     // Preserve the research policy's 15–90 s comparison window.
                     if(last==null||tick-last>=RESEARCH_SAMPLE_MS){
-                        val decision=if(e==null)AutoDecision("WAIT","IDENTITY")else AutoPolicy.evaluate(previous[mint],e,now)
-                        if(e!=null&&!e.cached&&now-e.time in 0L..30_000L&&e.time>(previous[mint]?.time?:0L))previous[mint]=e
-                        wallet=withContext(Dispatchers.IO){store.append(session,mint,now,decision,j);store.read()}
+                        val prior=previous[mint]
+                        val baseline=if(e==null)AutoDecision("WAIT","IDENTITY")else AutoPolicy.evaluate(prior,e,now)
+                        var decision=baseline
+                        if(experimentMode&&e!=null){
+                            // Only a later observed quote can execute; AI is advisory and never writes the ledger.
+                            val choice=choices[mint]
+                            val active=wallet?.positions.orEmpty()
+                            val candidate=choice!=null&&AutoExperiment.entry(choice.name,prior,e,now)
+                            if(candidate&&active.none{it.mint==mint}&&!AutoExperiment.security(security[mint],mint,now)){
+                                wallet=withContext(Dispatchers.IO){store.append(session,mint,now,AutoDecision("WAIT","AUTO_SECURITY"),j);store.read()}
+                                delay(PRICE_POLL_DELAY_MS)
+                                ensureActive()
+                                if(!running)break
+                                val sec=gmgnRequest(token,"read",JSONObject().put("action","security").put("address",mint).put("approved",true))
+                                ensureActive()
+                                security[mint]=sec
+                                decision=AutoDecision("WAIT","AUTO_SECURITY")
+                            }else{
+                                ensureActive()
+                                if(!running)break
+                                // Small bounded local transaction, on main dispatcher so Stop cannot interleave.
+                                decision=store.experiment(session,e,prior,choice,security[mint],j,mints.toSet())
+                                wallet=withContext(Dispatchers.IO){store.read()}
+                            }
+                            if(active.isEmpty()&&wallet?.positions.orEmpty().isEmpty()&&prior!=null&&AutoExperiment.fresh(e,now)&&
+                                baseline.reason !in setOf("INCOMPLETE","INVALID","GAP","STALE_OR_CACHED","LOW_ACTIVITY","LIQUIDITY_RISK")&&
+                                (choice==null||choice.name=="WAIT")&&(reviewed[mint]==null||tick-reviewed.getValue(mint)>=180000L)){
+                                reviewed[mint]=tick
+                                advisorBusy=true
+                                try{
+                                    val suggestion=autoAdvisor(token,prior,e)
+                                    ensureActive()
+                                    if(running)choices=choices+(mint to suggestion)
+                                }catch(c:CancellationException){throw c}
+                                catch(ex:Exception){
+                                    error=tr("تعذر تحليل Codex؛ لا دخول جديد","Codex review unavailable; no new entry")
+                                    choices=choices-mint
+                                }finally{advisorBusy=false}
+                            }
+                        }else wallet=withContext(Dispatchers.IO){store.append(session,mint,now,decision,j);store.read()}
+                        if(e!=null&&!e.cached&&now-e.time in 0L..30_000L&&e.time>(prior?.time?:0L))previous[mint]=e
                         latest=latest+(mint to AutoRow(mint,decision.action,decision.reason,now))
                         lastJournal[mint]=tick
                     }
@@ -187,12 +285,17 @@ private fun autoReason(reason:String,ar:Boolean):String=if(!ar)reason else when(
         }
     }
     NexusConnection(state.connected,arabic)
-    ModuleHeading("auto", "Nexus AutoTrade",tr("مختبر مراقبة · لا تنفيذ صفقات","Research monitor · no trade execution"),Icons.Outlined.SmartToy)
+    ModuleHeading("auto", "Nexus AutoTrade",tr("مختبر Codex · تداول ورقي فقط","Codex lab · paper only"),Icons.Outlined.SmartToy)
     NexusGlassCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
         Text(tr("محفظة التلقائي المستقلة","Independent auto wallet"),style=MaterialTheme.typography.titleMedium)
         Text(wallet?.let{autoMoney(it.cash)}?:"—",style=MaterialTheme.typography.headlineLarge)
         Text(tr("إجمالي التمويل: ","Total funding: ")+(wallet?.let{autoMoney(it.funding)}?:"—"))
-        Text(tr("النسخة البحثية لا تفتح مراكز؛ الأرباح والخسائر صفر.","Research build does not open positions; P&L is zero."),style=MaterialTheme.typography.bodySmall)
+        Text(tr("الرصيد الحر · لا أموال حقيقية","Free cash · no real funds"),style=MaterialTheme.typography.labelSmall)
+        Text(tr("ربح/خسارة محققة: ","Realized P&L: ")+(wallet?.let{autoMoney(it.realized)}?:"—")+" · "+tr("مغلقة: ","Closed: ")+(wallet?.closed?:0),style=MaterialTheme.typography.bodyMedium)
+        wallet?.positions?.forEach{pos->
+            Text(pos.mint.take(8)+"… · "+pos.strategy+" · "+autoMoney(pos.cost),style=MaterialTheme.typography.labelMedium)
+            if(!running)Text(tr("مركز ورقي معلق؛ أعد المراقبة بنفس العملة للإدارة.","Suspended paper position; resume with the same mint."),color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.labelSmall)
+        }
         OutlinedTextField(amount,{amount=it.take(20)},label={Text(tr("تجديد الرصيد الافتراضي USD","Virtual top-up USD"))},singleLine=true,modifier=Modifier.fillMaxWidth(),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),enabled=!fundingBusy)
         val cents=try{BigDecimal(amount).movePointRight(2).longValueExact()}catch(_:Exception){0L}
         Button(onClick={
@@ -209,14 +312,22 @@ private fun autoReason(reason:String,ar:Boolean):String=if(!ar)reason else when(
         OutlinedTextField(first,{first=it.trim().take(44)},singleLine=true,label={Text(tr("عقد العملة الأولى","First mint"))},enabled=!running,modifier=Modifier.fillMaxWidth())
         OutlinedTextField(second,{second=it.trim().take(44)},singleLine=true,label={Text(tr("عقد العملة الثانية (اختياري)","Second mint (optional)"))},enabled=!running,modifier=Modifier.fillMaxWidth())
         NexusAction(tr("اختيار من GMGN","Choose from GMGN"),Icons.Outlined.Search,openMarket,Modifier.fillMaxWidth(),!running,false)
+        Row(Modifier.fillMaxWidth()){
+            Text(tr("السماح بتجربة صفقات Codex الورقية","Enable Codex paper experiment"),modifier=Modifier.weight(1f))
+            Switch(checked=codexMode,onCheckedChange={codexMode=it},enabled=!running)
+        }
+        if(codexMode)Text(tr("حد 5$ للمركز و5% من الرصيد الحر؛ تكاليف افتراضية 1% و0.5% لكل جهة. يعمل داخل الشاشة فقط.","Max $5 per position and 5% of free cash; simulated costs 1% and 0.5% per side. Foreground only."),style=MaterialTheme.typography.labelSmall)
+        if(!canResume)Text(tr("أدرج جميع المراكز المعلقة وفعّل الوضع الورقي لاستئنافها.","Include all suspended positions and enable paper mode to resume."),color=MaterialTheme.colorScheme.error)
+        if(advisorBusy)Text(tr("Codex يحلل الاستراتيجية؛ قد يتوقف تحديث السعر مؤقتاً.","Codex reviewing strategy; price refresh may pause."),style=MaterialTheme.typography.labelMedium)
+        choices.forEach{(m,c)->Text(m.take(6)+"… · "+c.name+" · "+c.model,style=MaterialTheme.typography.labelSmall)}
         if(running)LinearProgressIndicator(Modifier.fillMaxWidth())
         NexusAction(if(running)tr("إيقاف المراقبة","Stop monitoring")else tr("بدء المراقبة التجريبية","Start research monitor"),if(running)Icons.Outlined.Close else Icons.Outlined.PlayArrow,{
             if(running)running=false else{
                 prefs.edit().putString("first",first).putString("second",second).apply()
-                latest=emptyMap();quotes=emptyMap();chart.clear();error="";running=true
+                latest=emptyMap();quotes=emptyMap();choices=emptyMap();chart.clear();error="";running=true
             }
-        },Modifier.fillMaxWidth(),running||valid&&state.connected&&wallet!=null&&!fundingBusy)
-        Text(tr("تحديث السعر: طلب واحد كل 3.5 ثوانٍ على الأقل بالإضافة لزمن الجلب، بالتناوب عند اختيار عملتين. التحليل كل 35 ثانية على الأقل لكل عملة. أوقف أي بوت يستخدم الحصة نفسها قبل البدء. لا تشغيل خلفي أو صفقات.","Price polling: one request at least 3.5s apart plus fetch time, alternating for two mints. Research sampling at least every 35s per mint. Stop other bots sharing this quota before starting. No background operation or trades."),style=MaterialTheme.typography.labelSmall)
+        },Modifier.fillMaxWidth(),running||valid&&canResume&&state.connected&&wallet!=null&&!fundingBusy)
+        Text(tr("تحديث السعر: طلب واحد كل 3.5 ثوانٍ على الأقل بالإضافة لزمن الجلب، بالتناوب عند اختيار عملتين. التحليل كل 35 ثانية على الأقل لكل عملة. أوقف أي بوت يستخدم الحصة نفسها قبل البدء. لا تشغيل خلفي. الصفقات افتراضية عند تفعيل وضع Codex.","Price polling: one request at least 3.5s apart plus fetch time, alternating for two mints. Research sampling at least every 35s per mint. Stop other bots sharing this quota before starting. No background operation. Trades are simulated only when Codex mode is enabled."),style=MaterialTheme.typography.labelSmall)
         Text(tr("عمر السعر لدى المصدر غير معروف؛ العمر أدناه منذ الاستلام فقط.","Provider price age unknown; age below is since retrieval only."),style=MaterialTheme.typography.labelSmall)
         if(!running&&!state.connected)Text(tr("اربط جسر Termux لتفعيل المراقبة.","Pair Termux to enable monitoring."),color=MaterialTheme.colorScheme.error)
         else if(!running&&!valid)Text(tr("أدخل عقد سولانا صالحاً دون تكرار.","Enter a valid, distinct Solana mint."),style=MaterialTheme.typography.labelMedium)
@@ -251,5 +362,5 @@ private fun autoReason(reason:String,ar:Boolean):String=if(!ar)reason else when(
             }
         }}
     }
-    Text(tr("الإشارات للدراسة فقط، لا تعلّم ذاتي أو استراتيجية مثبتة. لا تُستخدم البيانات الناقصة لتنفيذ صفقات.","Research signals only; no self-training or proven strategy. Missing evidence never executes a trade."),style=MaterialTheme.typography.labelSmall)
+    Text(tr("تجربة ورقية فقط. لا تعلّم ذاتي أو استراتيجية مثبتة. نموذج تعبئة مرجعي مبسط، لا ضمان للسيولة أو التنفيذ.","Paper experiment only; no self-training or proven strategy. Simplified reference fills, no depth or executability guarantee."),style=MaterialTheme.typography.labelSmall)
 }

@@ -11,7 +11,8 @@ import nexus_chat_lab as base
 import nexus_tool_provider as tool_provider
 from nexus_jobs import Registry
 from nexus_guardian import Guardian
-from nexus_supervisor import Supervisor, job_gate
+from nexus_supervisor import Supervisor, job_gate, admission, memory
+from nexus_auto_advisor import review_input, prompt_for, parse_choice
 from nexus_forge import list_candidates
 from nexus_forge_dashboard import dashboard
 from nexus_forge_control import ForgeControl
@@ -115,6 +116,32 @@ class Engine(base.WarmCodex):
         if not result:
             raise RuntimeError("No compatible models")
         return result
+
+    def auto_review(self,samples,model,effort):
+        deadline=time.monotonic()+35
+        info=self.rpc("thread/start",{"cwd":self.work.name,"sandbox":"read-only","approvalPolicy":"never",
+            "ephemeral":True,"model":model,"developerInstructions":"Numeric paper research only. Return JSON. Never use tools, files or commands."},deadline)["thread"]
+        if info.get("ephemeral") is not True:raise RuntimeError("Ephemeral required")
+        thread=info["id"]
+        rid=self.request("turn/start",{"threadId":thread,"input":[{"type":"text","text":prompt_for(samples)}],"model":model,"effort":effort})
+        parts=[];size=0
+        while True:
+            msg=self.recv(deadline)
+            if msg.get("id")==rid and "error" in msg:raise RuntimeError("Turn rejected")
+            method,params=msg.get("method"),msg.get("params",{})
+            if params.get("threadId")!=thread:continue
+            if method=="error":raise RuntimeError("Turn error")
+            if method=="item/started" and params.get("item",{}).get("type") not in {"userMessage","agentMessage","reasoning","plan"}:raise RuntimeError("Tools refused")
+            if method=="item/agentMessage/delta":
+                part=params.get("delta","");size+=len(part.encode("utf-8"))
+                if size>1024:raise ValueError("Output limit")
+                parts.append(part)
+            if method=="turn/completed":
+                if params.get("turn",{}).get("status")!="completed":raise RuntimeError("Turn incomplete")
+                choice=parse_choice("".join(parts))
+                self.rpc("thread/unsubscribe",{"threadId":thread},time.monotonic()+3)
+                self.turns+=1;self.last_used=time.monotonic()
+                return choice
 
     def run_chat(self, d, emit):
         started = time.monotonic()
@@ -279,6 +306,34 @@ class Handler(base.Handler):
         global ACTIVE
         if not self.auth():
             self.fixed(401, {"error": "unauthorized"})
+            return
+        if self.path=="/auto/advisor":
+            try:samples=review_input(self.payload())
+            except (ValueError,TypeError,KeyError,OverflowError,OSError):
+                self.fixed(400,{"error":"AUTO_EVIDENCE"});return
+            if not LOCK.acquire(False):
+                self.fixed(409,{"error":"BRIDGE_BUSY"});return
+            try:
+                with GUARDIAN.lock:
+                    if GUARDIAN.paused or GUARDIAN.failed or GUARDIAN.path is None:
+                        self.fixed(409,{"error":"GUARDIAN_PAUSED"});return
+                if admission(memory())!="OK":
+                    self.fixed(409,{"error":"AUTO_RESOURCES"});return
+                available=models()
+                chosen=next((m for m in available if m["isDefault"]),available[0])
+                effort="low" if "low" in chosen["efforts"] else chosen["default"]
+                e=engine()
+                e.cancel=threading.Event()
+                try:strategy=e.auto_review(samples,chosen["model"],effort)
+                finally:e.cancel=None
+                with GUARDIAN.lock:
+                    if GUARDIAN.paused or GUARDIAN.failed or GUARDIAN.path is None:
+                        self.fixed(409,{"error":"GUARDIAN_PAUSED"});return
+                self.fixed(200,{"strategy":strategy,"mode":"PAPER_ONLY","model":chosen["model"],"sample_ms":samples["current"]["time"]})
+            except Exception:
+                close_engine()
+                self.fixed(503,{"error":"AUTO_ADVISOR_UNAVAILABLE"})
+            finally:LOCK.release()
             return
         if self.path in ("/paper/status","/paper/open","/paper/close","/paper/mark"):
             try:
