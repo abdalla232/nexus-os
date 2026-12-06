@@ -524,6 +524,35 @@ private fun marketLabel(value: String, arabic: Boolean): String {
 
     if (page == AutoPage.INTELLIGENCE) {
         AutoCard {
+            Text("Social Intelligence · X",style=MaterialTheme.typography.titleLarge)
+            val social=selected?.optJSONObject("social")
+            val evidence=social?.optJSONObject("evidence")
+            val interest=social?.optString("interest").orEmpty()
+            Text(when(interest){
+                "ACTIVE"->tr("تفاعل متزايد مرصود","Observed growing activity")
+                "WEAK_OBSERVED"->tr("تفاعل ضعيف ضمن فترة الرصد","Weak activity in observed interval")
+                "LOW_OR_MODERATE"->tr("تفاعل محدود أو متوسط","Low or moderate activity")
+                "OBSERVING"->tr("بانتظار القراءة الثانية","Waiting for second sample")
+                else->tr("غير معروف","Unknown")
+            },style=MaterialTheme.typography.titleMedium)
+            if(social!=null)TechnicalText(social.optString("reason"),style=MaterialTheme.typography.labelSmall)
+            if(evidence!=null){
+                Text(tr("ذكر العقد حرفياً: ","Exact mint mention: ")+if(evidence.optBoolean("mint_mentioned"))tr("نعم","Yes")else tr("لا","No"))
+                TechnicalText("Post: "+evidence.optString("post_id"))
+                val metrics=evidence.optJSONObject("metrics")
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                    AutoMetric(tr("الإعجابات","Likes"),marketNumber(metrics?.value("like_count")),Modifier.weight(1f))
+                    AutoMetric(tr("إعادة النشر","Reposts"),marketNumber(metrics?.value("retweet_count")),Modifier.weight(1f))
+                }
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                    AutoMetric(tr("الردود","Replies"),marketNumber(metrics?.value("reply_count")),Modifier.weight(1f))
+                    AutoMetric(tr("تفاعل / دقيقة","Interactions / min"),marketNumber(social?.value("interactions_per_minute")),Modifier.weight(1f))
+                }
+                social?.value("observed_ms")?.let{Text(tr("وقت الرصد: ","Observed: ")+java.text.SimpleDateFormat("HH:mm:ss",Locale.US).format(java.util.Date(it.toLong())),style=MaterialTheme.typography.labelSmall)}
+            }
+            Text(tr("رصد اجتماعي بحثي منفصل. العتبات أولية وغير معايرة؛ لا إثبات لتفاعل بشري أو تأييد صاحب الحساب ولا تأثير على التداول.","Separate research observations. Uncalibrated thresholds; no proof of organic engagement or endorsement and no trading effect."),style=MaterialTheme.typography.bodySmall)
+        }
+        AutoCard {
             Text(tr("أدلة المحرك", "Engine evidence"), style = MaterialTheme.typography.titleLarge)
             Text(label(evidence?.optString("regime", "UNKNOWN") ?: "UNKNOWN"),
                 color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleMedium)
@@ -674,8 +703,8 @@ private fun marketLabel(value: String, arabic: Boolean): String {
     if (confirmStart) AlertDialog(
         onDismissRequest = { confirmStart = false },
         title = { Text(tr("بدء المحاكاة الورقية؟", "Start paper simulation?")) },
-        text = { Text(tr("سيقرأ المحرك بيانات السوق للرموز المختارة ويجري محاكاة بأموال افتراضية.",
-            "The engine will read market data for selected mints and simulate trades with virtual funds.")) },
+        text = { Text(tr("سيقرأ المحرك بيانات السوق للرموز المختارة ويجري محاكاة بأموال افتراضية. إذا فُعّل مصدر X المصرّح، يرصد المنشور تلقائياً مرتين لكل رمز ضمن الجلسة.",
+            "The engine will read market data for selected mints and simulate trades with virtual funds. If an authorized X source is enabled, it observes one post twice per mint during the session.")) },
         confirmButton = { TextButton(onClick = {
             confirmStart = false
             request("start", JSONObject().put("approved", true).put("strategy", strategy).put("mints", JSONArray(chosen)))
