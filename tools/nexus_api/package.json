@@ -1,0 +1,11 @@
+{
+  "name": "nexus-api-intelligence",
+  "version": "0.1.0",
+  "private": true,
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "dependencies": {
+    "api-anything": "0.6.1"
+  }
+}
