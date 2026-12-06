@@ -160,7 +160,7 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                                     Text("NEXUS TERMINAL",style=MaterialTheme.typography.labelMedium,color=colors.primary,fontWeight=FontWeight.Bold)
                                     Text(tr("مركز السوق والأبحاث","Market & research terminal"),style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
                                     Text(tr("Solana · Pump.fun · PumpSwap · محاكاة فقط","Solana · Pump.fun · PumpSwap · Paper only"),style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
-                                    NexusConnection(bridge.connected,arabic)
+                                    Text(if(bridge.connected)tr("تم ربط الجسر","Bridge paired")else tr("الجسر غير مرتبط","Bridge not paired"),style=MaterialTheme.typography.labelMedium,color=if(bridge.connected)colors.primary else colors.onSurfaceVariant)
                                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                                         NexusAction(tr("التداول","AutoTrade"),Icons.Outlined.ShowChart,{screen="auto"},Modifier.weight(1f))
                                         NexusAction("GMGN",Icons.Outlined.Analytics,{screen="gmgn"},Modifier.weight(1f),primary=false)
@@ -246,7 +246,7 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                             NexusSection(tr("النظام","System"))
                             ModuleRow("system",tr("موارد الجهاز","Device resources"),tr("الذاكرة والمراقبة","Memory and monitoring"),Icons.Outlined.Memory){screen="system"}
                             ModuleRow("recovery",tr("النسخ والاستعادة","Backup and recovery"),tr("البيانات المدعومة","Supported data"),Icons.Outlined.Restore){screen="recovery"}
-                            ModuleRow("updates",tr("حول الإصدار","About this release"),"V0.20 · com.nexus.os.preview",Icons.Outlined.Info){screen="updates"}
+                            ModuleRow("updates",tr("حول الإصدار","About this release"),"V0.21 · com.nexus.os.preview",Icons.Outlined.Info){screen="updates"}
                         }
                         "tasks" -> {
                             Glass(Modifier.fillMaxWidth()) {
