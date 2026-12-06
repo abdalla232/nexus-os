@@ -1,0 +1,114 @@
+"""Opt-in bounded public market tools for a single Codex chat turn.
+
+No arbitrary shell, filesystem, generic HTTP, wallet writes, or trade execution.
+The caller owns the bridge lock for the entire turn.
+"""
+import json
+import time
+from nexus_gmgn import WEIGHT, FRAMES, valid_mint
+from nexus_market.providers import inspect_pool, quote_reserves
+
+MAX_CALLS = 8
+MAX_RESULT = 64000
+MARKET_FRAMES = (1, 5, 15, 30, 60, 300)
+
+def spec(name, description, properties, required):
+    return {"name": name, "description": description,
+            "inputSchema": {"type": "object", "properties": properties,
+                            "required": required, "additionalProperties": False}}
+
+ADDRESS = {"type": "string", "description": "Exact public Solana base58 address"}
+TOOLS = [
+    spec("nexus_gmgn_read", "Read public GMGN market information, security, pool, candles, holders, traders, wallet intelligence or discovery. Address is empty only for discovery/feed routes. Data includes source, cache and retrieval time.",
+         {"action": {"type": "string", "enum": sorted(WEIGHT)},
+          "address": ADDRESS, "frame": {"type": "string", "enum": list(FRAMES)}},
+         ["action", "address"]),
+    spec("nexus_market_snapshot", "Read an existing local market observation for this exact mint, including actual recorded trade candles if available. Does not start or renew a mission. A 1-second frame requires real recorded trades; missing coverage is not a candle.",
+         {"mint": ADDRESS, "frame": {"type": "integer", "enum": list(MARKET_FRAMES)}},
+         ["mint", "frame"]),
+    spec("nexus_solana_pool", "Verify a PumpSwap pool against the token mint using public Solana RPC and read both native vault balances. Reserve ratio is not a trade price. Obtain the pool address from actual GMGN evidence first.",
+         {"mint": ADDRESS, "pool": ADDRESS}, ["mint", "pool"]),
+]
+NAMES = frozenset(t["name"] for t in TOOLS)
+
+def response(success, payload):
+    raw = json.dumps(payload, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    if len(raw.encode("utf-8")) > MAX_RESULT:
+        success, raw = False, '{"error":"RESULT_TOO_LARGE"}'
+    return {"success": success, "contentItems": [{"type": "inputText", "text": raw}]}
+
+class MarketTools:
+    def __init__(self, gmgn, market, guardian, cancel, *, clock=time.monotonic,
+                 inspect=inspect_pool, reserves=quote_reserves):
+        self.gmgn, self.market, self.guardian = gmgn, market, guardian
+        self.cancel, self.clock = cancel, clock
+        self.inspect, self.reserves = inspect, reserves
+        self.calls = 0
+
+    def allowed(self):
+        with self.guardian.lock:
+            return not self.guardian.paused and not self.guardian.failed and self.guardian.path is not None
+
+    def dispatch(self, name, args, deadline):
+        self.calls += 1
+        if self.calls > MAX_CALLS:
+            return response(False, {"error": "TOOL_CALL_BUDGET"})
+        if self.cancel.is_set() or self.clock() >= deadline:
+            return response(False, {"error": "CANCELLED_OR_TIMEOUT"})
+        if not self.allowed():
+            return response(False, {"error": "GUARDIAN_PAUSED"})
+        if name not in NAMES or not isinstance(args, dict):
+            return response(False, {"error": "TOOL_NOT_ALLOWED"})
+        try:
+            if name == "nexus_gmgn_read":
+                if set(args) not in ({"action", "address"}, {"action", "address", "frame"}):
+                    raise ValueError()
+                action, address = args["action"], args["address"]
+                if not isinstance(action, str) or action not in WEIGHT or not isinstance(address, str):
+                    raise ValueError()
+                if "frame" in args and (action != "candles" or args["frame"] not in FRAMES):
+                    raise ValueError()
+                request = dict(args, approved=True)
+                # The handler already owns the same shared lock; no nested acquisition.
+                code, data = self.gmgn.query(request, _shared_held=True)
+                if code == 429 and data.get("error") == "GMGN_LOCAL_INTERVAL":
+                    delay = data.get("retry_seconds", 0)
+                    if type(delay) is int and 0 < delay <= 3 and self.clock()+delay+1 < deadline:
+                        if not self.cancel.wait(delay+0.05) and self.allowed():
+                            code, data = self.gmgn.query(request, _shared_held=True)
+                if code == 200 and (data.get("source") != "GMGN" or data.get("action") != action or data.get("address") != address):
+                    return response(False, {"error": "GMGN_IDENTITY"})
+            elif name == "nexus_market_snapshot":
+                if set(args) != {"mint", "frame"} or not valid_mint(args["mint"]) or type(args["frame"]) is not int or args["frame"] not in MARKET_FRAMES:
+                    raise ValueError()
+                code, snapshot = self.market.handle("status", args)
+                if code != 200:
+                    data = snapshot
+                else:
+                    mint = args["mint"]
+                    monitor = next((r for r in snapshot.get("monitors", []) if r.get("mint") == mint), None)
+                    quote = snapshot.get("quote_monitor")
+                    if not isinstance(quote, dict) or quote.get("mint") != mint:
+                        quote = None
+                    if monitor is None and quote is None:
+                        return response(False, {"error": "NO_OBSERVATION_FOR_MINT", "mint": mint})
+                    data = {"source": "NEXUS_MARKET", "mint": mint, "frame": args["frame"],
+                            "snapshot_ms": int(time.time()*1000), "active": snapshot.get("active"),
+                            "stream_state": snapshot.get("stream_state"), "monitor": monitor,
+                            "quote_monitor": quote, "price_currency": snapshot.get("price_currency")}
+            else:
+                if set(args) != {"mint", "pool"} or not valid_mint(args["mint"]) or not valid_mint(args["pool"]):
+                    raise ValueError()
+                if not self.market.enabled:
+                    return response(False, {"error": "MARKET_DISABLED"})
+                pool = self.inspect(args["mint"], args["pool"])
+                if self.cancel.is_set() or self.clock() >= deadline or not self.allowed():
+                    return response(False, {"error": "CANCELLED_OR_DENIED"})
+                data = {"source": "SOLANA_RPC", "identity": pool, "reserves": self.reserves(pool),
+                        "retrieved_ms": int(time.time()*1000), "kind": "NATIVE_RESERVE_RATIO_NOT_TRADE_PRICE"}
+                code = 200
+            if self.cancel.is_set() or self.clock() >= deadline or not self.allowed():
+                return response(False, {"error": "CANCELLED_OR_DENIED"})
+            return response(code == 200, data)
+        except (ValueError, TypeError, KeyError, OSError, RuntimeError, ArithmeticError, AttributeError, IndexError):
+            return response(False, {"error": "TOOL_INPUT_OR_PROVIDER_UNAVAILABLE"})
