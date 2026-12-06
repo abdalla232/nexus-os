@@ -119,13 +119,14 @@ def project(operation, raw, expected, mint):
 
 
 class SocialEngine:
-    def __init__(self, lock, guardian, path=None, read=read_x, enabled=None):
+    def __init__(self, lock, guardian, path=None, read=read_x, enabled=None, research_idle=lambda: True):
         self.lock=lock
         self.guardian=guardian
         self.path=Path(path or Path.home()/"nexus-builder/knowledge-data/social.sqlite3")
         self.read=read
         self.enabled=enabled if enabled is not None else os.environ.get("NEXUS_SOCIAL_ENABLED")=="1"
         self.last=None
+        self.research_idle=research_idle
 
     def allowed(self):
         p=self.guardian.snapshot()
@@ -143,6 +144,8 @@ class SocialEngine:
         if not self.lock.acquire(False):
             return 409, {"error":"SOCIAL_BUSY"}
         try:
+            if not self.research_idle():
+                return 409, {"error":"SOCIAL_PAUSE_MARKET_FIRST"}
             if not self.allowed() or not job_gate():
                 return 409, {"error":"SOCIAL_GUARDIAN_OR_RESOURCE_BLOCKED"}
             now=time.monotonic()
