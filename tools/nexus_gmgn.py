@@ -224,7 +224,7 @@ def intel_project(action,data,address,now):
 def project(action,raw,address="",now=None,frame="1m"):
     data=unwrap(raw);now=int(time.time() if now is None else now)
     if action in WALLET_ROUTES or action in FEEDS:return intel_project(action,data,address,now)
-    if action in TAGGED:action=TAGGED[action][0]
+    # Preserve the requested tagged route for holder metadata projection.
     if action in ("trending","trending24","new","near","completed"):
         if action in ("trending","trending24"):rows=data.get("rank") if isinstance(data,dict) else data
         else:

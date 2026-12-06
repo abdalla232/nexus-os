@@ -256,12 +256,16 @@ class CombinedHolderTests(unittest.TestCase):
             self.assertEqual(command(route,MINT),["token","holders","--chain","sol","--address",MINT,"--tag",tag,"--order-by",order,"--limit","10","--raw"])
             with self.assertRaises(ValueError):command(route,MINT+";ls")
     def test_tagged_projection(self):
-        for route in ("smart_holders","dev_holders","smart_traders","smart_sell"):
+        from nexus_gmgn import TAGGED, HOLDER_INTEL
+        filters={route:tag for route,(_,tag) in TAGGED.items()}
+        filters.update({route:tag for route,(tag,_) in HOLDER_INTEL.items()})
+        for route,tag in filters.items():
             r=project(route,{"list":[{"address":MINT,"sell_volume_cur":"42","secret":"never-forward"},{"address":"bad"}]},address=MINT)
             self.assertEqual(len(r["rows"]),1)
             self.assertEqual(r["rows"][0]["sell_volume_cur"],42)
             self.assertNotIn("secret",str(r))
-            self.assertIn("holder_filter",r)
+            self.assertEqual(r["holder_filter"],tag)
+            if route in HOLDER_INTEL:self.assertEqual(r["holder_order"],HOLDER_INTEL[route][1])
             with self.assertRaises(ValueError):project(route,{"unexpected":[]})
     def test_intelligence_shared_throttle(self):
         guard=Mock();guard.lock=threading.RLock();guard.paused=False;guard.failed=False;guard.path="ready"
