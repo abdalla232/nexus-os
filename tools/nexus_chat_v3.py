@@ -3,6 +3,7 @@
 import json
 import os
 import queue
+import sqlite3
 import threading
 import time
 import uuid
@@ -20,6 +21,7 @@ from nexus_forge_ui_tester import Tester, preview as tester_preview
 from nexus_forge_ui_builder import Builder, preview as builder_preview
 from nexus_gmgn import Engine as GmgnEngine
 from nexus_paper import PaperEngine, PaperError
+from nexus_market.engine import MarketEngine
 from nexus_forge_planner import Planner, metadata as forge_metadata, read_plan as forge_read_plan
 from nexus_agent import Proposals, INSTRUCTIONS, local_answer
 
@@ -35,6 +37,7 @@ FORGE_TESTER = Tester(LOCK, GUARDIAN)
 FORGE_BUILDER = Builder(LOCK, GUARDIAN, lambda:close_engine())
 GMGN = GmgnEngine(LOCK, GUARDIAN)
 PAPER = PaperEngine(GMGN, GUARDIAN)
+MARKET = MarketEngine(GMGN, GUARDIAN)
 SUPERVISOR = Supervisor()
 PROPOSALS = Proposals(GUARDIAN)
 ACTIVE_LOCK = threading.Lock()
@@ -279,6 +282,20 @@ class Handler(base.Handler):
         global ACTIVE
         if not self.auth():
             self.fixed(401, {"error": "unauthorized"})
+            return
+        if self.path in ("/market/status", "/market/start", "/market/stop", "/market/pause",
+                         "/market/resume", "/market/fund", "/market/close", "/market/lab", "/market/audit"):
+            try:
+                code, result = MARKET.handle(self.path.rsplit("/", 1)[-1], self.payload())
+                self.fixed(code, result)
+            except BlockingIOError:
+                self.fixed(409, {"error": "AUTOTRADE_BUSY"})
+            except (OSError, sqlite3.Error):
+                self.fixed(503, {"error": "AUTOTRADE_STORAGE"})
+            except (ValueError, TypeError, KeyError, RuntimeError) as error:
+                codes = {"AUDIT_INTERVAL", "AUTOTRADE_BUSY", "RECOVERED_SELECTION", "FUNDING_CONFLICT"}
+                code = str(error)
+                self.fixed(400, {"error": code if code in codes else "AUTOTRADE_INVALID"})
             return
         if self.path in ("/paper/status","/paper/open","/paper/close","/paper/mark"):
             try:
@@ -542,6 +559,7 @@ def main():
                 if ACTIVE is not None:
                     ACTIVE[1].set()
         finally:
+            MARKET.shutdown()
             FORGE_BUILDER.stop.set()
             JOBS.shutdown()
             with LOCK:

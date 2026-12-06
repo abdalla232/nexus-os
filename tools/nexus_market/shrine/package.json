@@ -1,0 +1,7 @@
+{
+  "name": "nexus-shrine-reader",
+  "private": true,
+  "dependencies": {
+    "socket.io-client": "4.8.4"
+  }
+}
