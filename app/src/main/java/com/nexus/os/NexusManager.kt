@@ -14,7 +14,7 @@ import java.net.HttpURLConnection
 import java.net.Proxy
 import java.net.URL
 
-private data class ScriptEntry(val id:String, val ar:String, val en:String, val scope:String)
+private data class ScriptEntry(val id:String, val ar:String, val en:String, val scope:String, val description:String, val requires:String, val policy:String, val timeout:Int)
 private data class SkillEntry(val id:String, val present:Boolean)
 private data class RunEntry(val id:String, val script:String, val status:String, val ms:Long, val log:String) {
     val active get() = status in setOf("QUEUED", "RUNNING", "STOPPING")
@@ -94,12 +94,12 @@ internal fun NexusManager(state:NexusChatState, arabic:Boolean, section:String, 
         val token=state.token
         while(isActive){
             try{
-                if(!loaded){
+                if(!loaded || section=="scripts"){
                     val c=managerRequest(token,"/catalog")
                     val s=c.getJSONArray("scripts")
                     val k=c.getJSONArray("skills")
                     check(s.length()<=10 && k.length()<=20)
-                    scripts=List(s.length()){i->val v=s.getJSONObject(i);ScriptEntry(v.getString("id"),v.getString("ar"),v.getString("en"),v.getString("scope"))}
+                    scripts=List(s.length()){i->val v=s.getJSONObject(i);ScriptEntry(v.getString("id"),v.getString("ar"),v.getString("en"),v.getString("scope"),v.optString("description"),v.optString("requires"),v.optString("policy_state","UNKNOWN"),v.optInt("timeout_seconds",0))}
                     skills=List(k.length()){i->val v=k.getJSONObject(i);SkillEntry(v.getString("id"),v.getBoolean("present"))}
                     loaded=true
                 }
@@ -111,7 +111,7 @@ internal fun NexusManager(state:NexusChatState, arabic:Boolean, section:String, 
     }
     pending?.let{entry->
         AlertDialog(onDismissRequest={pending=null},title={Text(tr("موافقة على التنفيذ","Approve execution"))},
-            text={Text(tr("تشغيل سكربت مدمج داخل Termux بصلاحياته الحالية. لا توجد أوامر أو مسارات مخصصة. النطاق: ","Run a built-in script under Termux permissions. No custom commands or paths. Scope: ")+entry.scope)},
+            text={Text(tr("تشغيل مهمة مدمجة ضمن الصلاحيات الحالية. النطاق: ","Run a built-in task under current permissions. Scope: ")+entry.scope+"\n"+entry.description+"\n"+entry.requires)},
             confirmButton={TextButton(onClick={
                 pending=null;sending=true
                 val token=state.token
@@ -166,11 +166,15 @@ internal fun NexusManager(state:NexusChatState, arabic:Boolean, section:String, 
                     }
                 }
                 else->{
-                    Text(tr("سكربتات تشخيصية مدمجة فقط. لا يتم تنفيذ كود مخصص بعد.","Built-in diagnostics only. Custom code is not enabled."))
+                    Text(tr("سجل القدرات · حالة الإذن تتحدث من Guardian؛ متطلبات التشغيل لم تُفحص.","Capability registry · live Guardian permissions; runtime prerequisites not checked."))
                     scripts.forEach{item->
                         HorizontalDivider();Text(if(arabic)item.ar else item.en,style=MaterialTheme.typography.titleMedium)
                         Text(item.scope,style=MaterialTheme.typography.labelMedium)
-                        Button(enabled=state.connected&&!state.busy&&!sending&&!ledgerError&&jobs.none{it.active},onClick={pending=item}){Text(tr("تشغيل","Run"))}
+                        if(item.description.isNotBlank()) Text(item.description,style=MaterialTheme.typography.bodySmall)
+                        if(item.requires.isNotBlank()) Text(tr("المتطلبات: ","Requires: ")+item.requires,style=MaterialTheme.typography.bodySmall)
+                        Text(when(item.policy){"ALLOWED"->tr("مسموح بطلب الموافقة","Eligible for approval");"DENIED"->tr("الصلاحية غير مفعلة","Permission denied");else->tr("موقوف أو غير متاح","Paused or unavailable")},style=MaterialTheme.typography.labelMedium,color=if(item.policy=="ALLOWED")MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                        if(item.timeout>0)Text(tr("مهلة التنفيذ: ","Timeout: ")+item.timeout+" s",style=MaterialTheme.typography.labelSmall)
+                        Button(enabled=item.policy=="ALLOWED"&&state.connected&&!state.busy&&!sending&&!ledgerError&&jobs.none{it.active},onClick={pending=item}){Text(tr("تشغيل","Run"))}
                     }
                 }
             }
