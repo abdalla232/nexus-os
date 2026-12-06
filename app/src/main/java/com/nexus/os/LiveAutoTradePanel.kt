@@ -268,6 +268,10 @@ private fun marketLabel(value: String, arabic: Boolean): String {
     val selected = monitors.firstOrNull { it.optString("mint") == chartMint }
         ?: monitors.firstOrNull()
     val selectedMint = selected?.optString("mint").orEmpty()
+    val fallbackMint=selectedMint.ifBlank{first.trim()}
+    var fallback by remember(state.token,fallbackMint){mutableStateOf<JSONObject?>(null)}
+    var fallbackBusy by remember(state.token,fallbackMint){mutableStateOf(false)}
+    var fallbackError by remember(state.token,fallbackMint){mutableStateOf("")}
     val evidence = selected?.optJSONObject("evidence")
     val rpc = selected?.optJSONObject("rpc")
     val gmgn = selected?.optJSONObject("gmgn")
@@ -452,7 +456,28 @@ private fun marketLabel(value: String, arabic: Boolean): String {
                         Text(tr("اختر رمزاً وابدأ جلسة ورقية، أو استخدم مراقب GMGN للقراءة دون تداول.",
                             "Select a mint and start a paper session, or use the GMGN monitor for read-only quotes."),
                             style = MaterialTheme.typography.bodySmall)
+                        if(failure!=null)Text(listOf(failure.optString("stage"),failure.optString("code")).filter{it.isNotBlank()&&it!="null"}.joinToString(" · "),color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.labelSmall)
+                        OutlinedButton(enabled=state.connected&&!active&&!fallbackBusy&&!busy&&validSolanaMint(fallbackMint),onClick={
+                            fallbackBusy=true;fallbackError=""
+                            val token=state.token
+                            val mint=fallbackMint
+                            scope.launch{
+                                try{
+                                    val result=gmgnRequest(token,"read",JSONObject().put("action","candles").put("address",mint).put("frame","30s").put("approved",true))
+                                    check(result.optString("source")=="GMGN"&&result.optString("address")==mint&&result.optString("action")=="candles"&&result.optString("frame")=="30s")
+                                    fallback=result
+                                }catch(e:CancellationException){throw e}
+                                catch(e:Exception){fallbackError=gmgnMessage(e,arabic)}
+                                finally{fallbackBusy=false}
+                            }
+                        }){Text(if(fallbackBusy)tr("جلب الشموع…","Loading candles…")else tr("جلب شموع GMGN · 30s","Load GMGN candles · 30s"))}
+                        if(fallbackError.isNotBlank())Text(fallbackError,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
                     }
+                }
+                fallback?.let{data->
+                    Text(tr("مصدر احتياطي: GMGN · 30 ثانية · للقراءة فقط","Fallback: GMGN · 30 seconds · read only"),style=MaterialTheme.typography.titleSmall)
+                    Text(tr("ليست شموع Shrine ذات الثانية الواحدة ولا تستخدم للتنفيذ الورقي.","Not Shrine 1-second candles; not used for paper fills."),style=MaterialTheme.typography.bodySmall)
+                    MarketChart(data,arabic)
                 }
             }
             if(idea!=null){
