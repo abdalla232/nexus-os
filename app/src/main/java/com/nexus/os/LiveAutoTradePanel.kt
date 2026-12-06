@@ -3,7 +3,6 @@ package com.nexus.os
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
@@ -806,7 +805,7 @@ private fun autoShortMint(mint: String) = when {
                                 pathEffect=PathEffect.dashPathEffect(floatArrayOf(6f,4f)))
                         }
                         rows.lastOrNull()?.value("close")?.let { price ->
-                            drawLine(up.copy(alpha=.65f),Offset(0f,y(price)),Offset(size.width,y(price)),strokeWidth=1f,pathEffect=PathEffect.dashPathEffect(floatArrayOf(3f,4f)))
+                            drawLine(ink.copy(alpha=.65f),Offset(0f,y(price)),Offset(size.width,y(price)),strokeWidth=1f,pathEffect=PathEffect.dashPathEffect(floatArrayOf(3f,4f)))
                         }
                         selected?.let { timestamp ->
                             val slot = ((timestamp-start)/step).toInt()-left
