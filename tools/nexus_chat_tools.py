@@ -8,6 +8,7 @@ import time
 from nexus_gmgn import WEIGHT, FRAMES, valid_mint
 from nexus_market.providers import inspect_pool, quote_reserves
 from nexus_api import run as api_run
+from nexus_supervisor import job_gate
 
 MAX_CALLS = 8
 MAX_RESULT = 64000
@@ -41,10 +42,11 @@ def response(success, payload):
 
 class MarketTools:
     def __init__(self, gmgn, market, guardian, cancel, *, clock=time.monotonic,
-                 inspect=inspect_pool, reserves=quote_reserves):
+                 inspect=inspect_pool, reserves=quote_reserves, admission=job_gate, api=api_run):
         self.gmgn, self.market, self.guardian = gmgn, market, guardian
         self.cancel, self.clock = cancel, clock
         self.inspect, self.reserves = inspect, reserves
+        self.admission, self.api = admission, api
         self.calls = 0
 
     def allowed(self):
@@ -59,6 +61,8 @@ class MarketTools:
             return response(False, {"error": "CANCELLED_OR_TIMEOUT"})
         if not self.allowed():
             return response(False, {"error": "GUARDIAN_PAUSED"})
+        if not self.admission():
+            return response(False, {"error": "RESOURCE_BLOCKED"})
         if not isinstance(name, str) or name not in NAMES or not isinstance(args, dict):
             return response(False, {"error": "TOOL_NOT_ALLOWED"})
         try:
@@ -101,7 +105,10 @@ class MarketTools:
             elif name == "nexus_api_catalog":
                 if args:
                     raise ValueError()
-                data = api_run("api_anything_check")
+                with self.guardian.lock:
+                    if not self.guardian.allowed.get("api_anything_check", False):
+                        return response(False, {"error": "API_CATALOG_PERMISSION_REQUIRED"})
+                data = self.api("api_anything_check")
                 code = 200
             else:
                 if set(args) != {"mint", "pool"} or not valid_mint(args["mint"]) or not valid_mint(args["pool"]):
