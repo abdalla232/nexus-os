@@ -10,8 +10,8 @@ android {
         applicationId = "com.nexus.os.preview"
         minSdk = 26
         targetSdk = 35
-        versionCode = 45
-        versionName = "0.23.1-mission-integration"
+        versionCode = 46
+        versionName = "0.23.2-live-chat-tools"
     }
     buildFeatures { compose = true; aidl = false }
     sourceSets.getByName("main").java.srcDir(rootProject.file("ipc/src/main/java"))

@@ -132,7 +132,10 @@ class SocialEngine:
         p=self.guardian.snapshot()
         return p.get("ready") is True and p.get("paused") is False
 
-    def query(self, data):
+    def query(self, data, *, _shared_held=False, _persist=True):
+        # Trusted chat path may reuse its held bridge lock only for non-persisted public reads.
+        if type(_shared_held) is not bool or type(_persist) is not bool or (_shared_held and (_persist or not self.lock.locked())):
+            raise ValueError("SOCIAL_BRIDGE_LOCK_REQUIRED")
         if not isinstance(data, dict) or set(data)!={"mint","link","operation","approved"} or data["approved"] is not True:
             raise ValueError("SOCIAL_APPROVAL_REQUIRED")
         mint, operation=data["mint"], data["operation"]
@@ -141,7 +144,7 @@ class SocialEngine:
         target, expected=target_for(data["link"],operation)
         if not self.enabled:
             return 409, {"error":"SOCIAL_DISABLED"}
-        if not self.lock.acquire(False):
+        if not _shared_held and not self.lock.acquire(False):
             return 409, {"error":"SOCIAL_BUSY"}
         try:
             if not self.research_idle():
@@ -159,7 +162,7 @@ class SocialEngine:
             with self.guardian.lock:
                 if not self.allowed():
                     return 409, {"error":"SOCIAL_GUARDIAN_BLOCKED_AFTER_READ"}
-                history=self.save(mint,target,operation,observed,evidence)
+                history=self.save(mint,target,operation,observed,evidence) if _persist else None
             return 200, {"source":"API Anything / X public tier 1", "adapter_version":VERSION,
                          "operation":operation,"target":target,"mint":mint,
                          "observed_ms":observed,"request_ms":max(0,observed-started),
@@ -169,7 +172,7 @@ class SocialEngine:
         except (OSError, sqlite3.Error):
             return 503, {"error":"SOCIAL_STORAGE_OR_RUNTIME_UNAVAILABLE"}
         finally:
-            self.lock.release()
+            if not _shared_held:self.lock.release()
 
     def save(self,mint,target,operation,observed,evidence):
         self.path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)

@@ -93,3 +93,31 @@ Redesign the existing native Compose chat without changing bridge protocol, acco
 
 ## Build 45 candidate — pool quote verification and agent mission integration
 A token mission verifies PumpSwap account ownership, discriminator, both mint identities and the corresponding vaults. Standard token-first WSOL pools retain the existing Shrine/SOL paper-execution model. Other quotes and reversed orientation take a distinct observation-only lane even if paper was requested: confirmed native vault balances and their ratio (not execution price), unique slot samples in `quote_observations`, separate 30s GMGN token candle series refreshed at most once per 35 seconds, no SOL-labelled flow, no paper entries or exits, no automatic denomination conversion, and no fabricated print counts. GMGN token candles are not asserted to be pool-specific or in the native quote unit. Security local interval/busy retries are bounded, other provider errors stop retrying. Specific recognized failures are projected and persisted in exact-session summary. New quote sample table is additive; prior SOL replay and wallet ledger unchanged. Native chat accepts a bare mint, `/observe MINT`, `/paper MINT`, or exact Arabic prefixes `راقب`, `حلل`, `تداول ورقيا`; one explicit confirmation invokes the same authenticated market/mission route, no Codex call. The inline card polls exact session, renews while chat is foreground and stops renewing on leave/background; stop is bound to the exact active session. Sessions still expire after 15 minutes. A chat mission does not authorize arbitrary tools, dynamic strategies, broader free-form execution or real trading. Social remains separately authorized/disabled by default. Four new Python fixtures authored; not run in this environment. Full cumulative Python suite, Android build, on-device quote and SOL mission checks and source validation pending.
+
+
+## Build 46 candidate — real chat-side dynamic market tools
+Based on the full Build 45 candidate, not main or an old UI branch. Enable owner-approved public reads at bridge startup with `NEXUS_CHAT_MARKET_READS=1`; existing local-only mode and diagnostic approval routes remain unchanged. The Codex app-server client negotiates experimentalApi, registers a typed dynamicTools catalog on chat thread creation, accepts only the item/tool/call request for that thread, validates each operation, dispatches to existing local adapters, and returns the actual JSON contentItems to the same turn. Unknown server interactions and non-allowlisted thread items remain rejected. This is a trusted-local candidate, not a production sandbox guarantee.
+
+- GMGN: existing public read routes, exact addresses, native rate limits, cache and source metadata. The private in-process dispatcher reuses the already held bridge lock instead of attempting a nested acquisition. HTTP clients cannot request this internal flag.
+- Market snapshot: existing Shrine-backed observations for the exact mint and 1/5/15/30s frames. Does not start or renew a mission. A 1s chart is available only when an actual matching observation exists; otherwise a typed missing-observation error. Non-SOL reserve samples do not become trades.
+- Solana RPC: verify PumpSwap pool identities and both vaults; preserve native reserve units and distinguish the ratio from execution price.
+- API Anything: bounded pinned MCP catalog check requires Guardian permission. Typed public X reads use the existing social adapter, require `NEXUS_SOCIAL_ENABLED=1`, `NEXUS_CHAT_SOCIAL_READS=1`, and Guardian API read permission, retain the shared cooldown/idle checks, and do not save evidence. Arbitrary API operations, write tools, browser, login and credentials are not exposed.
+- Native chat streams actual execution status and bounded error codes; completed traces persist per turn separately from model history. Maximum eight dispatched read calls per turn; resource gate, cancellation check and existing provider timeouts. A synchronous in-flight read may finish before cancellation takes effect; no claim of immediate interruption.
+- No paper order dispatch, shell, files, Forge writes or live trading via dynamic tools. Existing mission approvals unchanged. Future tools require explicit typed registration and policy.
+
+### Termux acceptance
+Stop the old bridge before restarting it. In the checked-out Build 46 branch:
+
+```sh
+cd ~/nexus-builder/workspace/nexus-os
+python3 -m unittest discover -s tools -p 'test_nexus*.py'
+export CODEX_HOME="$HOME/nexus-builder/codex-lab"
+export NEXUS_GMGN_ENABLED=1
+export NEXUS_AUTOTRADE_ENABLED=1
+export NEXUS_CHAT_MARKET_READS=1
+python3 -u tools/nexus_chat_v3.py
+```
+
+Preserve existing persistent pairing and GMGN direct API configuration if used. Do not copy credentials into prompts or the repository. Enable Codex in the app, connect to the running bridge, then send a natural-language question with a valid mint embedded in a sentence (not an exact local mission command). The bridge must log CHAT_TOOL with actual provider outcomes; Build 46 UI must render tool progress and persisted result status. Confirm successful GMGN identity/time/candle data or visible provider errors. Test a matching active 1s observation separately; do not infer missing history from reserve ratios. Confirm pause, stop, denied scope, old exact mission and paper-only behavior. Build the APK with existing JDK 17/SDK 35/Gradle 8.9 Termux procedure.
+
+Eleven offline tests authored, including a simulated same-turn app-server protocol exchange. No GitHub workflow run found on the development head. Python full suite, actual installed Codex app-server schema compatibility, live provider, Android build and phone acceptance have not been verified in this environment. Do not promote until verified.
