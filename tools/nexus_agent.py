@@ -4,12 +4,15 @@ import threading
 import time
 import uuid
 from nexus_capabilities import CATALOG, planner_context
+from nexus_plan import PLAN_ID, PLAN_MARKER, PLAN_TOOLS, parse_plan
 
 MARKER = "NEXUS_ACTION:"
 INSTRUCTIONS = (
     "Answer in text; never use tools, execute commands, access files, or modify anything. "
-    "Only if the current user explicitly requests an actual supported diagnostic, propose exactly one action "
-    "by ending your reply with one plain line NEXUS_ACTION: <id>. "
+    "Only if the current user explicitly requests an actual supported diagnostic, propose one action or one bounded ordered plan "
+    "by ending your reply with one plain line NEXUS_ACTION: <id>, or for a goal requiring multiple actions use NEXUS_PLAN: id,id[,id]. "
+    "Plans have two or three distinct allowed actions, no arguments, at most 60 seconds of declared step time; session_learn only as last step, api_anything_read only as a single action. "
+    "No automatic replanning or passing arbitrary outputs as arguments. Describe each step and effects before approval. "
     "Choose only an action in the current trusted capability context; permission eligibility does not guarantee runtime success. "
     "Explain what the selected diagnostic does, and that the user must approve in the app. "
     "Do not claim it ran, report invented results, propose arbitrary commands, or use the marker for examples. "
@@ -18,7 +21,7 @@ INSTRUCTIONS = (
 )
 
 def parse_proposal(answer):
-    if not isinstance(answer, str):
+    if not isinstance(answer, str) or PLAN_MARKER in answer:
         return None
     lines = answer.rstrip().splitlines()
     if not lines or answer.count(MARKER) != 1:
@@ -53,6 +56,11 @@ def local_answer(prompt, offered=None):
         for name, row in CATALOG.items():
             lines.append(row["ar"] + " — " + ("مسموح بطلب الموافقة" if name in eligible else "غير مسموح حالياً") + " [" + name + "]")
         return "\n".join(lines)
+    if normalized in ("/check environment", "افحص بيئة التشغيل ومساحة العمل", "check runtime and workspace"):
+        steps = ("python_check", "workspace_check")
+        if offered is not None and any(name not in offered for name in steps):
+            return "الخطة تحتاج إذن اختبار Python ومساحة العمل. لم تُنفذ أي مهمة."
+        return "خطة فحص البيئة: اختبار Python ثم قراءة وكتابة ملف مؤقت. وافق مرة واحدة للتنفيذ المتسلسل.\n" + PLAN_MARKER + " " + ",".join(steps)
     script = ROUTES.get(normalized)
     if script is None:
         return None
@@ -77,13 +85,17 @@ class Proposals:
             self.pending = None
 
     def issue(self, answer, session, request, offered=None):
-        name = parse_proposal(answer)
+        steps = parse_plan(answer)
+        name = PLAN_ID if steps else parse_proposal(answer)
+        required = set(steps) if steps else {name}
         with self.lock:
             self.pending = None
-            if name is None or (offered is not None and name not in offered):
+            if name is None or (offered is not None and not required <= offered):
                 return None
             row = {"ticket": str(uuid.uuid4()), "session": session,
                    "request": request, "script": name}
+            if steps:
+                row["steps"] = list(steps)
             self.pending = (row, self.clock()+300)
             return {**row, "expires_in": 300}
 
@@ -99,14 +111,16 @@ class Proposals:
                 return 409, {"error": "proposal mismatch"}
             if approved is False:
                 self.pending = None
-                if hasattr(self.registry, "reject"):
+                if row["script"] == PLAN_ID:
+                    self.registry.reject_plan()
+                elif hasattr(self.registry, "reject"):
                     self.registry.reject(row["script"])
                 return 200, {"rejected": True}
             if approved is not True:
                 return 400, {"error": "explicit decision required"}
             # Consume before dispatch; never retry automatically after uncertain network outcome.
             self.pending = None
-            job = self.registry.start(row["script"])
+            job = self.registry.start_plan(tuple(row["steps"])) if row["script"] == PLAN_ID else self.registry.start(row["script"])
             if job is None:
                 return 409, {"error": "job unavailable; request a fresh proposal"}
             return 200, {"job": job}
