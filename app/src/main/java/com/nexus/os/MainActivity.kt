@@ -10,6 +10,8 @@ import android.os.Bundle
 import android.os.StatFs
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
@@ -106,6 +108,7 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
     var navigation by rememberSaveable { mutableStateOf(arrayListOf("home")) }
     val screen = navigation.last()
     val screenState = rememberSaveableStateHolder()
+    val backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
     fun navigate(target:String){ navigation=NexusNavigation.push(navigation,target,"home") }
     fun goBack(){ navigation=NexusNavigation.back(navigation,"home") }
     var accent by remember { mutableIntStateOf(prefs.getInt("experience_accent",2).coerceIn(0,3)) }
@@ -170,7 +173,7 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
             val chatBackground=if(dark) androidx.compose.ui.graphics.Color(0xff141414) else androidx.compose.ui.graphics.Color(0xfffcfcfc)
             Column(Modifier.fillMaxSize().background(if(screen=="ai")Brush.verticalGradient(listOf(chatBackground,chatBackground))else Brush.verticalGradient(background)).safeDrawingPadding().imePadding().padding(horizontal=if(compact)12.dp else 16.dp)) {
                 if(screen!="ai") Row(Modifier.fillMaxWidth().padding(vertical=if(compact)6.dp else 12.dp),verticalAlignment=Alignment.CenterVertically) {
-                    if(screen!="home") NexusHeaderAction(Icons.Outlined.Home,tr("الرئيسية","Home")){navigate("home")}
+                    if(screen!="home") NexusHeaderAction(Icons.AutoMirrored.Outlined.ArrowBack,tr("رجوع","Back")){backDispatcher?.onBackPressed() ?: goBack()}
                     else Surface(Modifier.size(46.dp),shape=MaterialTheme.shapes.medium,color=colors.primaryContainer,border=androidx.compose.foundation.BorderStroke(1.dp,colors.primary.copy(alpha=.45f))){Box(contentAlignment=Alignment.Center){Text("N",fontSize=27.sp,fontWeight=FontWeight.Bold,color=colors.primary)}}
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
@@ -281,7 +284,7 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                             NexusSection(tr("النظام","System"))
                             ModuleRow("system",tr("موارد الجهاز","Device resources"),tr("الذاكرة والمراقبة","Memory and monitoring"),Icons.Outlined.Memory){navigate("system")}
                             ModuleRow("recovery",tr("النسخ والاستعادة","Backup and recovery"),tr("البيانات المدعومة","Supported data"),Icons.Outlined.Restore){navigate("recovery")}
-                            ModuleRow("updates",tr("حول الإصدار","About this release"),"V0.21 · com.nexus.os.preview",Icons.Outlined.Info){navigate("updates")}
+                            ModuleRow("updates",tr("حول الإصدار","About this release"),"Build 48 · com.nexus.os.preview",Icons.Outlined.Info){navigate("updates")}
                         }
                         "tasks" -> {
                             Glass(Modifier.fillMaxWidth()) {
@@ -314,7 +317,7 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                         }
                         "gmgn" -> GmgnPanel(bridge,arabic,{brief->
                             if(!bridge.busy&&!bridge.agentBusy&&bridge.prompt.isBlank()){bridge.prompt=brief;navigate("ai");true}else false
-                        },{mint->dexMint=mint;navigate("trading")},{mint->paperMint=mint;navigate("paper")},{mint->autoMint=mint;navigate("auto")})
+                        },{mint->if(dexMint!=mint)screenState.removeState("trading");dexMint=mint;navigate("trading")},{mint->if(paperMint!=mint)screenState.removeState("paper");paperMint=mint;navigate("paper")},{mint->if(autoMint!=mint)screenState.removeState("auto");autoMint=mint;navigate("auto")})
                         "auto" -> AutoTradeWorkspace(bridge,arabic,autoMint,{navigate("gmgn")}){brief->
                             if(!bridge.busy&&!bridge.agentBusy&&bridge.prompt.isBlank()){
                                 bridge.prompt=brief.take(4000);navigate("ai");true
