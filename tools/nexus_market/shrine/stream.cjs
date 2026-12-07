@@ -24,6 +24,31 @@ function send(message) {
     }
 }
 
+// Free history is globally rate-limited per IP. One attempt per pool, at least
+// 61 seconds apart. Reconnects do not reset this budget.
+const historyAttempted = new Set();
+const initialDelay = Number(process.env.NEXUS_SHRINE_HISTORY_DELAY_MS || "0");
+let nextHistory = Date.now() + (Number.isFinite(initialDelay) ? Math.min(61000,Math.max(0,initialDelay)) : 61000);
+if (observer) setInterval(() => {
+    if (!socket.connected || Date.now() < nextHistory) return;
+    const pool = pools.find(p => confirmed.has(p) && !historyAttempted.has(p));
+    if (!pool) return;
+    historyAttempted.add(pool);
+    nextHistory = Date.now() + 61000;
+    send({kind:"HISTORY_REQUEST",pool});
+    const cutoff = Math.floor(Date.now()/1000)*1000;
+    socket.timeout(10000).emit("ohlcv_history", {pool,limit:60}, (error,ack) => {
+        if (error || ack?.ok !== true || ack.pool !== pool || !Array.isArray(ack.data) || ack.data.length > 60) {
+            send({kind:"HISTORY_ERROR",pool,code:error?"TIMEOUT":ack?.error==="rate_limited"?"RATE_LIMITED":"UNAVAILABLE"});
+            return;
+        }
+        // Exclude the current/possibly partial second and unbounded provider values.
+        const data = ack.data.filter(r => Array.isArray(r) && r.length===6 &&
+            r.every(Number.isFinite) && Number.isSafeInteger(r[0]) && r[0]<cutoff);
+        send({kind:"HISTORY",pool,data});
+    });
+},250).unref();
+
 socket.on("connect", () => {
     const current = ++generation;
     confirmed.clear();
