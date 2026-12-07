@@ -281,7 +281,11 @@ private fun marketLabel(value: String, arabic: Boolean): String {
     var shrineSnapshot by remember(state.token, fallbackMint, frame) { mutableStateOf<JSONObject?>(null) }
     var shrineError by remember(state.token, fallbackMint, frame) { mutableStateOf("") }
     var shrineBusy by remember(state.token) { mutableStateOf(false) }
-    val paperChartAvailable = selected?.optJSONObject("chart")?.optLong("step_ms") == frame * 1000L
+    val paperChart = selected?.optJSONObject("chart")?.takeIf {
+        it.optLong("step_ms") == frame * 1000L &&
+            (it.rows("candles").isNotEmpty() || it.optJSONObject("forming") != null)
+    }
+    val paperChartAvailable = paperChart != null
     LaunchedEffect(state.connected, state.token, foreground, page, fallbackMint, frame, paperChartAvailable, shrineBusy) {
         if (!state.connected || !foreground || page != AutoPage.TERMINAL || !validSolanaMint(fallbackMint) || paperChartAvailable || shrineBusy) {
             shrineSnapshot = null
@@ -291,7 +295,8 @@ private fun marketLabel(value: String, arabic: Boolean): String {
             try {
                 val result = marketBridgeRequest(state.token, "shrine/status", JSONObject().put("mint", fallbackMint).put("frame", frame))
                 shrineSnapshot = result.takeIf { it.optString("source") == "SHRINE_LIVE" && it.optBoolean("read_only") }
-                shrineError = ""
+                // Keep a start failure visible until the owner retries; clear it once matching observation exists.
+                if (shrineSnapshot?.rows("monitors")?.any { it.optString("mint") == fallbackMint && it.optBoolean("connected") } == true) shrineError = ""
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 shrineSnapshot = null
@@ -438,7 +443,7 @@ private fun marketLabel(value: String, arabic: Boolean): String {
                         modifier = Modifier.weight(1f))
                 }
             }
-            val chart = selected?.optJSONObject("chart")?.takeIf { it.optLong("step_ms") == frame * 1000L }
+            val chart = paperChart
             val idea = selected?.optJSONObject("trade_setup")?.takeIf{active && bridgeReady && selected?.optBoolean("connected")==true}
             val forming = chart?.optJSONObject("forming")
             val recent = forming ?: chart?.rows("candles")?.lastOrNull()
