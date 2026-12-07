@@ -746,7 +746,7 @@ private fun TurnCard(user:String,answer:String,arabic:Boolean,streaming:Boolean=
                 }
             }
             SelectionContainer{
-                NexusAnswerText(visible.ifBlank{if(arabic)"اقتراح مهمة"else "Task proposal"},compact)
+                NexusAnswerText(visible.ifBlank{if(arabic)"اقتراح مهمة"else "Task proposal"},compact,arabic)
             }
             if(!streaming)Row(verticalAlignment=Alignment.CenterVertically){
                 IconButton(onClick=copy,enabled=visible.isNotBlank()){Icon(Icons.Outlined.ContentCopy,if(arabic)"نسخ الرد"else "Copy answer",modifier=Modifier.size(19.dp),tint=c.onSurfaceVariant)}
