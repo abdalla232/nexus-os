@@ -12,6 +12,7 @@ from dataclasses import asdict
 from collections import deque
 from nexus_gmgn import valid_mint
 from nexus_supervisor import job_gate
+from nexus_guardian import SHRINE_RULE
 from .market import FRAMES, Trade, shrine_trade, candles, evidence, trade_order, positive
 from .providers import inspect_pool, WSOL
 from .shrine_chart import history_bars, native_chart
@@ -31,6 +32,8 @@ class ShrineLive:
         self.gmgn,self.guardian,self.path,self.verify=gmgn,guardian,Path(path),verify
         self.enabled=os.environ.get("NEXUS_SHRINE_LIVE_ENABLED")=="1" if enabled is None else enabled
         self.lock=threading.RLock()
+        self.control_lock=threading.RLock()
+        self.agent_owned=False
         self.stop=threading.Event()
         self.worker=None
         self.state="STOPPED"
@@ -49,7 +52,7 @@ class ShrineLive:
         self.rejected=0
     def allowed(self):
         with self.guardian.lock:
-            return self.guardian.path is not None and not self.guardian.paused and not self.guardian.failed
+            return self.guardian.path is not None and not self.guardian.paused and not self.guardian.failed and (not self.agent_owned or self.guardian.allowed.get(SHRINE_RULE) is True)
     def active(self):
         return self.worker is not None and self.worker.is_alive()
     def running(self):
@@ -86,6 +89,85 @@ class ShrineLive:
             rows.append(t)
         return rows
     def handle(self,action,body):
+        if action=="status":
+            return self._handle(action,body)
+        if not self.control_lock.acquire(False):
+            return 409,{"error":"SHRINE_CONTROL_BUSY"}
+        try:return self._handle(action,body)
+        finally:self.control_lock.release()
+
+    def control_allowed(self):
+        with self.guardian.lock:
+            return (self.guardian.path is not None and not self.guardian.paused
+                    and not self.guardian.failed and self.guardian.allowed.get(SHRINE_RULE) is True)
+
+    def agent_control(self,action,mints,cancel,deadline):
+        """Trusted chat-only entry point. Caller holds GMGN's shared bridge lock.
+        Resolve and verify BEFORE spawning a worker; worker never borrows that lock.
+        """
+        if action not in {"start","switch","stop"}:
+            raise ValueError("SHRINE_INVALID_CONTROL")
+        if action!="stop" and not self.valid_mints(mints):
+            raise ValueError("SHRINE_INVALID_MINTS")
+        if action=="stop" and mints is not None:
+            raise ValueError("SHRINE_INVALID_CONTROL")
+        def permitted():
+            return not cancel.is_set() and time.monotonic()<deadline and self.control_allowed() and job_gate()
+        if not permitted() or not self.guardian.authorize_shrine_control(action):
+            return 403,{"error":"SHRINE_CONTROL_PERMISSION_REQUIRED"}
+        if not self.control_lock.acquire(False):
+            return 409,{"error":"SHRINE_CONTROL_BUSY"}
+        try:
+            if not permitted():return 403,{"error":"SHRINE_CONTROL_DENIED"}
+            if action=="stop":
+                code,_=self._handle("stop",{})
+                worker=self.worker
+                if worker is not None:worker.join(timeout=max(0,min(4,deadline-time.monotonic())))
+                with self.lock:
+                    return code,dict(self.snapshot(),stop_requested=True)
+            if not self.enabled:return 409,{"error":"SHRINE_DISABLED_OR_DENIED"}
+            if not shutil.which("node") or not (STREAM.parent/"node_modules/socket.io-client/package.json").is_file():
+                return 503,{"error":"SHRINE_DEPENDENCY"}
+            with self.lock:
+                if self.active() and not self.stop.is_set() and self.mints==mints:
+                    return 200,dict(self.snapshot(),already_observing=True)
+                if self.active() and action=="start":
+                    return 409,{"error":"SHRINE_ALREADY_ACTIVE","mints":list(self.mints)}
+            # Use the caller's held bridge lock only on this synchronous path.
+            pools={};quotes={}
+            for mint in mints:
+                for attempt in range(3):
+                    if not permitted():return 403,{"error":"SHRINE_CONTROL_DENIED"}
+                    code,row=self.gmgn.query({"action":"info","address":mint,"approved":True},_shared_held=True)
+                    if code==200:break
+                    delay=row.get("retry_seconds",1)
+                    if row.get("error") not in {"GMGN_BUSY","GMGN_LOCAL_INTERVAL"} or attempt==2:
+                        return code,{"error":row.get("error","GMGN_DISCOVERY")}
+                    if type(delay) is not int or not 1<=delay<=3 or time.monotonic()+delay+0.1>=deadline:
+                        return code,{"error":"GMGN_DISCOVERY_BUSY"}
+                    if cancel.wait(delay+0.05):return 409,{"error":"CANCELLED_OR_TIMEOUT"}
+                if not permitted():return 403,{"error":"SHRINE_CONTROL_DENIED"}
+                pool,quote=self.verified_identity(mint,row)
+                if pool in pools:raise ValueError("POOL_DUPLICATE")
+                pools[pool]=mint;quotes[mint]=quote
+            if not permitted():return 403,{"error":"SHRINE_CONTROL_DENIED"}
+            if self.active():
+                self._handle("stop",{})
+                self.worker.join(timeout=max(0,min(4,deadline-time.monotonic())))
+                if self.active():return 409,{"error":"SHRINE_STOP_PENDING"}
+            if not permitted():return 403,{"error":"SHRINE_CONTROL_DENIED"}
+            return self._handle("start",{"mints":mints,"approved":True},
+                                prepared=(pools,quotes),agent=True)
+        except (ValueError,OSError,RuntimeError,TypeError,KeyError) as exc:
+            code=str(exc)
+            return 503,{"error":code if len(code)<=64 and code.isascii() and code.replace("_","").isalnum() else "SHRINE_CONTROL_FAILED"}
+        finally:self.control_lock.release()
+
+    @staticmethod
+    def valid_mints(mints):
+        return isinstance(mints,list) and 1<=len(mints)<=2 and all(isinstance(m,str) and valid_mint(m) for m in mints) and len(set(mints))==len(mints)
+
+    def _handle(self,action,body,*,prepared=None,agent=False):
         if not isinstance(body,dict):
             raise ValueError("SHRINE_INVALID")
         if action=="status":
@@ -102,16 +184,19 @@ class ShrineLive:
         if action!="start" or set(body)!={"mints","approved"} or body["approved"] is not True:
             raise ValueError("SHRINE_APPROVAL_REQUIRED")
         mints=body["mints"]
-        if not isinstance(mints,list) or not 1<=len(mints)<=2 or not all(isinstance(m,str) and valid_mint(m) for m in mints) or len(set(mints))!=len(mints):
+        if not self.valid_mints(mints):
             raise ValueError("SHRINE_INVALID_MINTS")
         with self.lock:
-            if not self.enabled or not self.allowed() or not job_gate():return 409,{"error":"SHRINE_DISABLED_OR_DENIED"}
             if self.active():return 409,{"error":"SHRINE_ALREADY_ACTIVE"}
+            with self.guardian.lock:
+                permitted=self.guardian.path is not None and not self.guardian.paused and not self.guardian.failed and (not agent or self.guardian.allowed.get(SHRINE_RULE) is True)
+            if not self.enabled or not permitted or not job_gate():return 409,{"error":"SHRINE_DISABLED_OR_DENIED"}
             if not shutil.which("node") or not (STREAM.parent/"node_modules/socket.io-client/package.json").is_file():return 503,{"error":"SHRINE_DEPENDENCY"}
             self.stop.clear()
+            self.agent_owned=agent
             self.mints=list(mints)
             self.pools={}
-            self.quote_mints={}
+            self.quote_mints={} if prepared is None else dict(prepared[1])
             self.seed={m:{} for m in mints}
             self.history_status={m:"PENDING" for m in mints}
             self.connected={}
@@ -121,7 +206,7 @@ class ShrineLive:
             self.failure=None
             self.state="DISCOVERING"
             self.expires=time.monotonic()+MAX_SESSION
-            self.worker=threading.Thread(target=self.run,args=(list(mints),),daemon=True,name="shrine-live")
+            self.worker=threading.Thread(target=self.run,args=(list(mints),None if prepared is None else dict(prepared[0])),daemon=True,name="shrine-live")
             self.worker.start()
             return 200,self.snapshot()
     def snapshot(self,mint=None,frame=1):
@@ -146,7 +231,7 @@ class ShrineLive:
                 "failure":self.failure,"snapshot_ms":now,"mints":list(self.mints),"monitors":monitors,
                 "price_currency":"PER_POOL_NATIVE_QUOTE","accepted":self.accepted,"rejected":self.rejected,
                 "remaining_seconds":max(0,int(self.expires-time.monotonic())) if self.active() else 0,
-                "read_only":True,"coverage":"OBSERVED_ONLY_GAPS_POSSIBLE","retention_minutes":30}
+                "read_only":True,"origin":"CODEX" if self.agent_owned else "OWNER","coverage":"OBSERVED_ONLY_GAPS_POSSIBLE","retention_minutes":30}
     def discover(self,mints):
         pools={}
         for mint in mints:
@@ -157,25 +242,28 @@ class ShrineLive:
                 if row.get("error") not in {"BRIDGE_BUSY","GMGN_BUSY","GMGN_LOCAL_INTERVAL"}:raise ValueError("GMGN_DISCOVERY")
                 self.stop.wait(2)
             else:raise ValueError("GMGN_DISCOVERY_BUSY")
-            token=row.get("token") or {}
-            if row.get("address")!=mint or row.get("identity_verified") is not True or token.get("platform") not in {"Pump.fun","pool_pump_amm"}:
-                raise ValueError("GMGN_IDENTITY")
-            pool=token.get("pool_address")
-            # Read-only observer accepts verified token-first PumpSwap pools with any quote.
-            # Keep reversed pools unsupported until provider orientation is independently verified.
-            verified=self.verify(mint,pool)
-            if verified.get("mint")!=mint or verified.get("pool")!=pool or not valid_mint(verified.get("quote_mint")):
-                raise ValueError("POOL_IDENTITY")
-            if verified.get("token_first") is not True:raise ValueError("POOL_REVERSED_UNSUPPORTED")
+            pool,quote=self.verified_identity(mint,row)
             if pool in pools:raise ValueError("POOL_DUPLICATE")
             pools[pool]=mint
-            with self.lock:self.quote_mints[mint]=verified["quote_mint"]
+            with self.lock:self.quote_mints[mint]=quote
         return pools
-    def run(self,mints):
+
+    def verified_identity(self,mint,row):
+        token=row.get("token") or {}
+        if row.get("address")!=mint or row.get("identity_verified") is not True or token.get("platform") not in {"Pump.fun","pool_pump_amm"}:
+            raise ValueError("GMGN_IDENTITY")
+        pool=token.get("pool_address")
+        verified=self.verify(mint,pool)
+        if verified.get("mint")!=mint or verified.get("pool")!=pool or not valid_mint(verified.get("quote_mint")):
+            raise ValueError("POOL_IDENTITY")
+        if verified.get("token_first") is not True:raise ValueError("POOL_REVERSED_UNSUPPORTED")
+        return pool,verified["quote_mint"]
+
+    def run(self,mints,prepared_pools=None):
         db=None
         proc=None
         try:
-            pools=self.discover(mints)
+            pools=self.discover(mints) if prepared_pools is None else prepared_pools
             if not pools or not self.running():return
             db=self.db()
             restored={mint:self.restore(db,pool,mint) for pool,mint in pools.items()}
