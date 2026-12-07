@@ -36,15 +36,10 @@ internal fun QuoteObservationCard(data:JSONObject,arabic:Boolean,active:Boolean)
         Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
             Text(tr("رصد مجمع بعملة تسعير مختلفة","Alternate quote pool observation"),style=MaterialTheme.typography.titleMedium)
             Text(tr("مراقبة فقط · تنفيذ الصفقات معطل","Observation only · execution disabled"),color=MaterialTheme.colorScheme.primary,style=MaterialTheme.typography.labelMedium)
-            Text(tr("عنوان عملة التسعير المتحقق منها","Verified quote mint"),style=MaterialTheme.typography.labelSmall)
-            TechnicalText(data.optString("quote_mint"))
-            Text(tr("نسبة احتياطي التسعير إلى العملة","Quote reserve / base token"),style=MaterialTheme.typography.labelSmall)
-            TechnicalText(quoteNumber(sample,"quote_per_token"),style=MaterialTheme.typography.headlineSmall)
-            Text(if(fresh)tr("عينة احتياطيات حديثة، وليست سعر تنفيذ","Recent reserve sample, not execution price")else tr("آخر عينة محفوظة أو غير متاحة","Last stored sample or unavailable"),style=MaterialTheme.typography.labelSmall)
-            Text(tr("عدد عينات المجمع: ","Pool samples: ")+data.optInt("sample_count"),style=MaterialTheme.typography.bodyMedium)
-            Text(tr("احتياطي العملة: ","Base reserve: ")+quoteNumber(sample,"base_reserve"))
-            Text(tr("احتياطي التسعير: ","Quote reserve: ")+quoteNumber(sample,"quote_reserve"))
-            if(!data.isNull("error"))TechnicalText(data.optString("error"))
+            val quoteMint = data.optString("quote_mint")
+            val ratioSource = if (fresh) tr("نسبة احتياطيات حديثة", "Recent reserve ratio")
+                else tr("آخر نسبة احتياطيات مسجّلة", "Last recorded reserve ratio")
+            MarketPrice(sample?.marketDecimal("quote_per_token"), nativeQuoteLabel(quoteMint), ratioSource, arabic)
             val chart=data.optJSONObject("chart")
             if(chart!=null&&chart.optJSONArray("candles")?.length()!=0){
                 HorizontalDivider()
@@ -52,6 +47,12 @@ internal fun QuoteObservationCard(data:JSONObject,arabic:Boolean,active:Boolean)
                 Text(tr("سلسلة سعر العملة من GMGN؛ ليست بالضرورة شموع هذا المجمع أو وحدات التسعير أعلاه.","GMGN token price series; not necessarily this pool or the quote units above."),style=MaterialTheme.typography.bodySmall)
                 AutoCandleChart(chart,arabic,null,providerSeries=true)
             }
+            Text(tr("عقد التسعير المتحقق منه", "Verified quote mint"), style = MaterialTheme.typography.labelSmall)
+            androidx.compose.foundation.text.selection.SelectionContainer { TechnicalText(quoteMint) }
+            Text(tr("عدد عينات المجمع: ","Pool samples: ")+data.optInt("sample_count"),style=MaterialTheme.typography.bodyMedium)
+            Text(tr("احتياطي العملة: ","Base reserve: ")+quoteNumber(sample,"base_reserve"))
+            Text(tr("احتياطي التسعير: ","Quote reserve: ")+quoteNumber(sample,"quote_reserve"))
+            if(!data.isNull("error"))TechnicalText(data.optString("error"))
             if(!data.isNull("chart_error"))TechnicalText(data.optString("chart_error"))
         }
     }

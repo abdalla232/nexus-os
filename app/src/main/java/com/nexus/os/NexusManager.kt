@@ -39,40 +39,6 @@ private suspend fun managerRequest(token:String, path:String, body:JSONObject?=n
 }
 
 @Composable
-internal fun NexusApps(arabic:Boolean, open:(String)->Unit) {
-    fun tr(a:String,e:String)=if(arabic)a else e
-    var query by remember{mutableStateOf("")}
-    OutlinedTextField(query,{query=it.take(80)},singleLine=true,label={Text(tr("ابحث في التطبيقات","Search apps"))},modifier=Modifier.fillMaxWidth(),leadingIcon={Icon(Icons.Outlined.Search,null)})
-    val groups=listOf(
-        tr("مساحة العمل","Workspace") to listOf("ai","files","terminal","tasks","activity","library"),
-        tr("السوق والأبحاث","Market & research") to listOf("gmgn","trading","paper","auto","shrine"),
-        tr("أدوات التطوير","Developer tools") to listOf("tools","scripts","skills","jobs","forge"),
-        tr("النظام والحماية","System & security") to listOf("system","guardian","recovery","settings","updates"))
-    val extra=listOf(Tile("library","مكتبتي","Library",Icons.Outlined.Folder),
-        Tile("scripts","السكربتات","Scripts",Icons.Outlined.Code),Tile("jobs","سجل التنفيذ","Jobs",Icons.Outlined.History))
-    val all=tiles+extra
-    var hasMatches = false
-    groups.forEach{(name,ids)->
-        val matching=ids.mapNotNull{id->all.firstOrNull{it.id==id}}.filter{it.ar.contains(query,true)||it.en.contains(query,true)||it.id.contains(query,true)}
-        if(matching.isNotEmpty()){
-            hasMatches = true
-            NexusSection(name)
-            matching.forEach{t->ModuleRow(t.id,tr(t.ar,t.en),when(t.id){
-                "gmgn"->tr("بيانات السوق والاشتراك","Market data & subscription")
-                "shrine"->tr("رصد الصفقات حسب عملة التسعير","Observe trades in the pool quote currency")
-                "paper"->tr("محفظة وصفقات افتراضية","Virtual wallet & positions")
-                "auto"->tr("مختبر مراقبة وقرارات","Research monitor & decisions")
-                "files"->tr("الملفات والمحرر","Files & editor")
-                "trading"->tr("المتابعة والمحاكاة","Watchlist & paper scenarios")
-                "forge"->tr("مرشحات التطوير","Development candidates")
-                else->tr("وحدة Nexus","Nexus module")
-            },t.icon){open(t.id)}}
-        }
-    }
-    if (!hasMatches) NexusStatus(tr("لا توجد تطبيقات مطابقة", "No matching apps"))
-}
-
-@Composable
 internal fun NexusManager(state:NexusChatState, arabic:Boolean, section:String, foreground:Boolean, open:(String)->Unit){
     fun tr(ar:String,en:String)=if(arabic) ar else en
     val scope=rememberCoroutineScope()

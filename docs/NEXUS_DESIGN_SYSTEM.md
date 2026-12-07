@@ -38,3 +38,10 @@ Owner screenshot showed a GMGN candles analysis prompt rendered as a large raw J
 - Charts show only provider candles, observed samples, and recorded paper execution evidence. Paper execution marks indicate time within a candle bucket. Price and volume keep the chart source and currency. Historical gaps remain visible. Manual paper chart summaries show whether estimated P&L comes from stale marks.
 - Shrine Live refreshes UI status in the foreground, more slowly when idle. This controls the display refresh. Observation session lifetime continues under the existing bridge rules. Skills inventory is loaded on entry and no longer polls the job ledger. The existing approvals and rate limits govern market reads and paper operations.
 - In Codex, the tools menu links to provider status and the project skill inventory. Forge evidence is fetched when the owner opens the candidate records dialog. It shows recorded milestones, scoped changed files and test results for Forge candidates. The chat engine retains its existing command and approval contracts.
+
+## Build 56 — visual refinement candidate
+
+- The Build 55 reference governs the design. Translucent lavender and charcoal glass surfaces, an ambient accent gradient, a compact dock and the original Nexus monogram carry through both themes. Existing accent, density, clock and widget choices stay in the same preference store.
+- Home shows device time and battery, the actual bridge state, task count and module entry points. Apps uses a four-column launcher. Press and hold for shortcut options or open the pinned section editor to pin, unpin and move shortcuts. The old shortcut set initializes the ordered list without dropping saved pins.
+- The trading terminal opens on the chart, ahead of the portfolio and mission summaries. Shrine keeps observation setup collapsible and uses the pool's native quote. Chart readouts identify historical, mixed and observed candles, expose exact displayed values and leave unsupported historical volume unavailable. Token identity uses already received metadata matched to the exact mint.
+- The design is a review candidate pending the owner's visual approval.

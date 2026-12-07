@@ -257,6 +257,7 @@ private fun mintShort(s:String)=if(s.length>14)s.take(6)+"…"+s.takeLast(4) els
                 val ordered=if(sort=="provider")filtered else filtered.sortedByDescending{it.metric(sort)?:Double.NEGATIVE_INFINITY}
                 if(ordered.isEmpty())Text(tr("لا نتائج مطابقة","No matching results"),style=MaterialTheme.typography.bodyMedium)
                 ordered.forEach{row->key(row.optString("address")){
+                    SideEffect { rememberGmgnIdentity(row.optString("address"), row) }
                     Card(Modifier.fillMaxWidth().clickable(enabled=!busy){select(row)},shape=RoundedCornerShape(12.dp)){
                         Column(Modifier.padding(horizontal=10.dp,vertical=8.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
                             Row(verticalAlignment=Alignment.CenterVertically){
@@ -297,6 +298,7 @@ private fun mintShort(s:String)=if(s.length>14)s.take(6)+"…"+s.takeLast(4) els
             Card(Modifier.fillMaxWidth()){Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
                 Row(verticalAlignment=Alignment.CenterVertically){
                     val meta=result?.takeIf{it.optString("action")=="info"&&it.optString("address")==mint&&it.optBoolean("identity_verified")}?.optJSONObject("token")?:selected
+                    if (meta != null) SideEffect { rememberGmgnIdentity(mint, meta) }
                     val symbol=meta?.optString("symbol").orEmpty()
                     TokenLogo(meta?.optString("logo"),"GMGN",symbol,54.dp)
                     Spacer(Modifier.width(10.dp))
@@ -517,17 +519,9 @@ private fun ageLabel(stamp:Long,now:Long):String{
     val activeRow = if (selected == null) rows.lastOrNull() else rows.firstOrNull { it.optLong("time") == selected }
     val selectingEstimate = live != null && (selected == end || (selected == null && activeRow == null))
     val metrics = listOf("open" to "O", "high" to "H", "low" to "L", "close" to "C")
-    Row(Modifier.fillMaxWidth()) {
-        metrics.forEachIndexed { index, (key, label) ->
-            val price = if (selectingEstimate && live != null) when(index) {
-                0 -> live.open; 1 -> live.high; 2 -> live.low; else -> live.close
-            } else activeRow?.metric(key)
-            MarketStat(label, marketNumber(price), Modifier.weight(1f))
-        }
-    }
     val chartBg=MaterialTheme.colorScheme.surfaceVariant
     val axisColor=MaterialTheme.colorScheme.onSurfaceVariant
-    Text(marketNumber(high)+"  /  "+marketNumber(low),style=MaterialTheme.typography.labelSmall,color=axisColor)
+    Text(compactMarketPrice(high)+"  /  "+compactMarketPrice(low),style=MaterialTheme.typography.labelSmall.copy(textDirection = androidx.compose.ui.text.style.TextDirection.Ltr),color=axisColor)
     val totalSlots=count+if(live!=null)1 else 0
     val description=if(arabic) "شارت الشموع اليابانية" else "Candlestick chart"
     val dashed=remember { PathEffect.dashPathEffect(floatArrayOf(5f,5f)) }
@@ -576,6 +570,23 @@ private fun ageLabel(stamp:Long,now:Long):String{
             drawLine(c,Offset(0f,y(live.close)),Offset(size.width,y(live.close)),strokeWidth=1f,pathEffect=androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(4f,5f)))
         }
     }
+    val prices = metrics.map { (field, label) ->
+        val raw = if (selectingEstimate) when (field) {
+            "open" -> live.open
+            "high" -> live.high
+            "low" -> live.low
+            else -> live.close
+        }.toString() else activeRow?.marketDecimal(field)
+        label to raw
+    }
+    val time = if (selectingEstimate) end else activeRow?.optLong("time")
+    val source = when {
+        selectingEstimate -> if (arabic) "عينة سعر مؤقتة" else "Provisional price sample"
+        activeRow != null -> if (arabic) "شمعة تاريخية مغلقة" else "Historical closed candle"
+        else -> if (arabic) "لا توجد شمعة عند هذا الوقت" else "No candle at this time"
+    }
+    CandleReadout(prices, (if (arabic) "الحجم · وحدات العملة" else "Volume · tokens") to activeRow?.marketDecimal("volume_tokens"),
+        listOfNotNull(source, time?.let(::candleTime)).joinToString(" · "), arabic)
     if(entryLine!=null)Text((if(arabic)"خط الدخول الورقي: " else "Paper entry: ")+marketNumber(entryLine),color=axisColor,style=MaterialTheme.typography.labelSmall)
     if(selected!=null) TextButton(onClick={selectedTime=null}){Text(if(arabic) "عرض الأحدث" else "Show latest")}
     val caption = if (shrine) {

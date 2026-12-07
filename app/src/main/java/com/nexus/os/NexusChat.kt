@@ -453,37 +453,39 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
         }
     }
     Column(modifier.padding(bottom=if(compact)2.dp else 6.dp),verticalArrangement=Arrangement.spacedBy(if(compact)2.dp else 4.dp)){
-        Row(Modifier.fillMaxWidth().heightIn(min=if(compact)48.dp else 52.dp),verticalAlignment=Alignment.CenterVertically){
-            IconButton(onClick={history=true},enabled=idle){Icon(Icons.Outlined.Menu,tr("المحادثات","Chats"))}
-            TextButton(onClick={if(!state.connected)connectionDialog=true else menu=true},modifier=Modifier.weight(1f),enabled=idle){
-                Column(horizontalAlignment=Alignment.Start,modifier=Modifier.weight(1f,false)){
-                    Text("Nexus Codex",style=if(compact)MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,fontWeight=FontWeight.SemiBold,color=c.onSurface,maxLines=1)
-                    Text(if(!state.connected)tr("غير متصل","Offline")else if(state.localOnly)tr("محلي","Local")else state.model+" · "+state.effort,
-                        color=if(state.connected)c.onSurfaceVariant else c.error,style=MaterialTheme.typography.labelSmall,maxLines=1,overflow=TextOverflow.Ellipsis)
+        NexusGlassCard(Modifier.fillMaxWidth()) {
+            Row(Modifier.fillMaxWidth().heightIn(min=if(compact)48.dp else 52.dp),verticalAlignment=Alignment.CenterVertically){
+                IconButton(onClick={history=true},enabled=idle){Icon(Icons.Outlined.Menu,tr("المحادثات","Chats"))}
+                TextButton(onClick={if(!state.connected)connectionDialog=true else menu=true},modifier=Modifier.weight(1f),enabled=idle){
+                    Column(horizontalAlignment=Alignment.Start,modifier=Modifier.weight(1f,false)){
+                        Text("Nexus Codex",style=if(compact)MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,fontWeight=FontWeight.SemiBold,color=c.onSurface,maxLines=1)
+                        Text(if(!state.connected)tr("غير متصل","Offline")else if(state.localOnly)tr("محلي","Local")else state.model+" · "+state.effort,
+                            color=if(state.connected)c.onSurfaceVariant else c.error,style=MaterialTheme.typography.labelSmall,maxLines=1,overflow=TextOverflow.Ellipsis)
+                    }
+                    Icon(Icons.Outlined.KeyboardArrowDown,null,tint=c.onSurfaceVariant,modifier=Modifier.size(18.dp))
                 }
-                Icon(Icons.Outlined.KeyboardArrowDown,null,tint=c.onSurfaceVariant,modifier=Modifier.size(18.dp))
-            }
-            IconButton(onClick={state.newChat()},enabled=idle&&state.sessions.size<8){Icon(Icons.Outlined.Add,tr("محادثة جديدة","New chat"))}
-            Box{
-                IconButton(onClick={menu=true},enabled=idle){Icon(Icons.Outlined.MoreVert,tr("المزيد","More"))}
-                DropdownMenu(expanded=menu,onDismissRequest={menu=false}){
-                    DropdownMenuItem(text={Text(tr("الاتصال","Connection"))},onClick={menu=false;connectionDialog=true})
-                    DropdownMenuItem(text={Text(if(state.localOnly)tr("تفعيل Codex","Enable Codex")else tr("محلي فقط","Local only"))},enabled=state.connected&&idle,onClick={menu=false;switchMode()})
-                    DropdownMenuItem(text={Text(tr("النموذج والتفكير","Model & reasoning"))},enabled=state.connected&&!state.localOnly,onClick={menu=false;settings=true})
-                    DropdownMenuItem(text={Text(tr("الأدوات والمهارات","Tools & skills"))},onClick={menu=false;tools=true})
-                    DropdownMenuItem(text={Text(tr("الملفات والاختبارات في Forge","Files & tests in Forge"))},onClick={menu=false;forgeEvidence=true})
-                    DropdownMenuItem(text={Text(tr("سجل المهام ونتائجها","Job history & results"))},onClick={menu=false;openModule("jobs")})
-                    DropdownMenuItem(text={Text(if(compact)tr("عرض مريح أكبر","Comfortable view")else tr("عرض مدمج","Compact view"))},onClick={state.updateChatDensity(!compact);menu=false})
-                    HorizontalDivider()
-                    DropdownMenuItem(text={Text(tr("الرئيسية","Home"))},onClick={menu=false;onHome()})
-                    DropdownMenuItem(text={Text(tr("إعدادات Nexus","Nexus settings"))},onClick={menu=false;onSettings()})
+                IconButton(onClick={state.newChat()},enabled=idle&&state.sessions.size<8){Icon(Icons.Outlined.Add,tr("محادثة جديدة","New chat"))}
+                Box{
+                    IconButton(onClick={menu=true},enabled=idle){Icon(Icons.Outlined.MoreVert,tr("المزيد","More"))}
+                    DropdownMenu(expanded=menu,onDismissRequest={menu=false}){
+                        DropdownMenuItem(text={Text(tr("الاتصال","Connection"))},onClick={menu=false;connectionDialog=true})
+                        DropdownMenuItem(text={Text(if(state.localOnly)tr("تفعيل Codex","Enable Codex")else tr("محلي فقط","Local only"))},enabled=state.connected&&idle,onClick={menu=false;switchMode()})
+                        DropdownMenuItem(text={Text(tr("النموذج والتفكير","Model & reasoning"))},enabled=state.connected&&!state.localOnly,onClick={menu=false;settings=true})
+                        DropdownMenuItem(text={Text(tr("الأدوات والمهارات","Tools & skills"))},onClick={menu=false;tools=true})
+                        DropdownMenuItem(text={Text(tr("الملفات والاختبارات في Forge","Files & tests in Forge"))},onClick={menu=false;forgeEvidence=true})
+                        DropdownMenuItem(text={Text(tr("سجل المهام ونتائجها","Job history & results"))},onClick={menu=false;openModule("jobs")})
+                        DropdownMenuItem(text={Text(if(compact)tr("عرض مريح أكبر","Comfortable view")else tr("عرض مدمج","Compact view"))},onClick={state.updateChatDensity(!compact);menu=false})
+                        HorizontalDivider()
+                        DropdownMenuItem(text={Text(tr("الرئيسية","Home"))},onClick={menu=false;onHome()})
+                        DropdownMenuItem(text={Text(tr("إعدادات Nexus","Nexus settings"))},onClick={menu=false;onSettings()})
+                    }
                 }
             }
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(),state=list,verticalArrangement=Arrangement.spacedBy(if(compact)10.dp else 20.dp),contentPadding=PaddingValues(top=if(compact)6.dp else 16.dp,bottom=if(compact)8.dp else 18.dp)){
             if(state.current.turns.isEmpty()&&state.sent.isBlank())item{
-                NexusGlassCard(Modifier.fillMaxWidth().padding(top = 12.dp)) {
-                    Column(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=24.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)){
+                NexusGlassCard(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=16.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(6.dp)){
                     ModuleIcon("ai", Icons.Outlined.SmartToy, Modifier.size(48.dp))
                     Text(tr("بماذا يمكنني مساعدتك؟","How can I help?"),style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.SemiBold)
                     Text(tr("تحليل السوق، البحث، الأدوات والمهام المحلية.","Market research, analysis and local tools."),style=MaterialTheme.typography.bodyMedium,color=c.onSurfaceVariant,textAlign=TextAlign.Center)
