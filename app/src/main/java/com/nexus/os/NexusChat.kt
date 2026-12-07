@@ -4,6 +4,14 @@ import android.content.Context
 import android.os.SystemClock
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -129,9 +137,11 @@ internal class NexusChatState(context: Context) {
         sessions = (listOf(s) + sessions).take(8)
         select(s.id); save()
     }
-    fun deleteChat() {
-        sessions = sessions.filterNot { it.id == selected }.ifEmpty { listOf(ChatSession()) }
-        select(sessions.first().id); save()
+    fun deleteChat(id: String = selected) {
+        if (busy || agentBusy || sessions.none { it.id == id }) return
+        sessions = sessions.filterNot { it.id == id }.ifEmpty { listOf(ChatSession()) }
+        if (selected == id) select(sessions.first().id)
+        save()
     }
     fun complete(user: String, answer: String, tools: List<String> = emptyList(), chart: String? = null) {
         sessions = sessions.map { if (it.id == selected) it.copy(turns = (it.turns + ChatTurn(user, answer.take(8000), tools.takeLast(8), chart?.takeIf{it.length<=24000})).takeLast(12)) else it }
@@ -318,7 +328,7 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
     var tools by remember { mutableStateOf(false) }
     var forgeEvidence by remember { mutableStateOf(false) }
     var history by remember { mutableStateOf(false) }
-    var delete by remember { mutableStateOf(false) }
+    var deleteId by remember { mutableStateOf<String?>(null) }
     var editSnapshot by remember(state.selected) { mutableStateOf(false) }
     var rememberCode by remember { mutableStateOf(true) }
     var pairingInput by remember { mutableStateOf("") }
@@ -666,20 +676,26 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
             if(state.prompt.isNotBlank())Text(tr("أفرغ المسودة أولاً لتجنب استبدالها.","Clear the draft first to avoid overwriting it."),style=MaterialTheme.typography.bodySmall)
         }
     },confirmButton={TextButton(onClick={tools=false}){Text(tr("إغلاق","Close"))}})
-    if (history) AlertDialog(onDismissRequest = { history = false },
-        title = { Text(tr("المحادثات المحلية", "Local chats")) },
-        text = { LazyColumn(Modifier.heightIn(max = 320.dp)) {
-            item { Text(tr("الحد: 8 محادثات، آخر 12 تبادلاً لكل محادثة.", "Limit: 8 chats, last 12 exchanges per chat."), style = MaterialTheme.typography.bodySmall) }
-            itemsIndexed(state.sessions) { i, s ->
-                TextButton(onClick = { state.select(s.id); history = false }) { ConversationText(s.name.ifBlank { tr("محادثة ", "Chat ") + (i+1) }, style = MaterialTheme.typography.bodyMedium) }
-            }
-        } },
-        confirmButton = { TextButton(onClick = { history = false }) { Text(tr("إغلاق", "Close")) } },
-        dismissButton = { TextButton(onClick = { history = false; delete = true }) { Text(tr("حذف الحالية", "Delete current")) } })
-    if (delete) AlertDialog(onDismissRequest = { delete = false }, title = { Text(tr("حذف المحادثة؟", "Delete chat?")) },
-        text = { Text(tr("يحذف السجل المحلي فقط.", "Removes local transcript only.")) },
-        confirmButton = { TextButton(onClick = { state.deleteChat(); delete = false }) { Text(tr("حذف", "Delete")) } },
-        dismissButton = { TextButton(onClick = { delete = false }) { Text(tr("إلغاء", "Cancel")) } })
+    if (history) ChatLibrary(
+        sessions = state.sessions, selected = state.selected, arabic = arabic, idle = idle,
+        onClose = { history = false },
+        onSelect = { id -> if (idle) { if (id != state.selected) state.select(id); history = false } },
+        onNew = { if (idle && state.sessions.size < 8) { state.newChat(); history = false } },
+        onDelete = { id -> if (idle) deleteId = id }
+    )
+    deleteId?.let { id ->
+        val target = state.sessions.firstOrNull { it.id == id }
+        if (target != null) AlertDialog(onDismissRequest = { deleteId = null },
+            title = { Text(tr("حذف المحادثة؟", "Delete chat?")) },
+            text = { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(target.name.ifBlank { tr("محادثة جديدة", "New chat") }, fontWeight = FontWeight.SemiBold)
+                Text(tr("يحذف هذا السجل المحلي فقط. لا يمكن التراجع عن الحذف.", "Only this local transcript is deleted. This cannot be undone."))
+            } },
+            confirmButton = { TextButton(enabled = idle, onClick = { state.deleteChat(id); deleteId = null }) {
+                Text(tr("حذف", "Delete"), color = c.error)
+            } },
+            dismissButton = { TextButton(onClick = { deleteId = null }) { Text(tr("إلغاء", "Cancel")) } })
+    }
     if (settings) AlertDialog(onDismissRequest = { settings = false }, title = { Text(tr("إعدادات النموذج", "Model settings")) },
         text = { LazyColumn(Modifier.heightIn(max = 420.dp)) {
             itemsIndexed(state.models) { _, m ->
@@ -720,7 +736,15 @@ private fun TurnCard(user:String,answer:String,arabic:Boolean,streaming:Boolean=
                 }
             }
         }
-        Column(Modifier.fillMaxWidth().padding(horizontal=if(compact)2.dp else 6.dp),verticalArrangement=Arrangement.spacedBy(if(compact)2.dp else 8.dp)){
+        Column(Modifier.fillMaxWidth().padding(horizontal=if(compact)6.dp else 10.dp),verticalArrangement=Arrangement.spacedBy(if(compact)6.dp else 10.dp)){
+            Row(verticalAlignment=Alignment.CenterVertically, horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                ModuleIcon("ai", Icons.Outlined.SmartToy, Modifier.size(30.dp))
+                Text("Nexus", fontWeight=FontWeight.SemiBold, style=MaterialTheme.typography.titleSmall)
+                if (streaming) {
+                    CircularProgressIndicator(Modifier.size(12.dp), strokeWidth=1.5.dp)
+                    Text(if(arabic)"جارٍ الرد" else "Responding", color=c.onSurfaceVariant, style=MaterialTheme.typography.labelSmall)
+                }
+            }
             SelectionContainer{
                 NexusAnswerText(visible.ifBlank{if(arabic)"اقتراح مهمة"else "Task proposal"},compact)
             }
@@ -735,8 +759,86 @@ private fun TurnCard(user:String,answer:String,arabic:Boolean,streaming:Boolean=
                     }
                 }
             }
-            if(trace.isNotEmpty()&&(showTrace||!compact))Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(2.dp)){
-                trace.forEach{entry->Text(entry,style=MaterialTheme.typography.labelSmall.copy(textDirection=TextDirection.Ltr),color=if(entry.startsWith("✓"))c.onSurfaceVariant else c.error)}
+            if(trace.isNotEmpty()&&showTrace)Surface(Modifier.fillMaxWidth(),shape=RoundedCornerShape(14.dp),color=c.surfaceVariant.copy(alpha=.55f)){
+                Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                    trace.forEach{entry->Text(entry,style=MaterialTheme.typography.labelSmall.copy(textDirection=TextDirection.Ltr),color=if(entry.startsWith("✓"))c.onSurfaceVariant else c.error)}
+                }
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun ChatLibrary(sessions: List<ChatSession>, selected: String, arabic: Boolean, idle: Boolean,
+                        onClose: () -> Unit, onSelect: (String) -> Unit, onNew: () -> Unit, onDelete: (String) -> Unit) {
+    fun tr(a: String, e: String) = if (arabic) a else e
+    val c = MaterialTheme.colorScheme
+    var query by remember { mutableStateOf("") }
+    val filtered = remember(sessions, query) {
+        val term = query.trim()
+        sessions.filter { session -> term.isEmpty() || session.turns.any {
+            it.user.contains(term, ignoreCase = true) || it.assistant.contains(term, ignoreCase = true)
+        } }
+    }
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxWidth().fillMaxHeight(.94f).padding(horizontal=12.dp),
+            shape=RoundedCornerShape(26.dp), color=c.surface, border=BorderStroke(1.dp,c.outlineVariant)) {
+            Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement=Arrangement.spacedBy(12.dp)) {
+                Row(verticalAlignment=Alignment.CenterVertically, horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                    ModuleIcon("ai", Icons.Outlined.ChatBubbleOutline, Modifier.size(44.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(tr("المحادثات", "Conversations"), style=MaterialTheme.typography.headlineSmall, fontWeight=FontWeight.SemiBold)
+                        Text(tr("سجل Nexus المحلي", "Local Nexus history"), color=c.onSurfaceVariant, style=MaterialTheme.typography.bodySmall)
+                    }
+                    IconButton(onClick=onClose) { Icon(Icons.Outlined.Close,tr("إغلاق","Close")) }
+                }
+                Button(onClick=onNew, enabled=idle && sessions.size<8, modifier=Modifier.fillMaxWidth().heightIn(min=48.dp), shape=RoundedCornerShape(16.dp)) {
+                    Icon(Icons.Outlined.Add,null); Spacer(Modifier.width(8.dp)); Text(tr("محادثة جديدة","New conversation"))
+                }
+                OutlinedTextField(query,{query=it.take(150)},modifier=Modifier.fillMaxWidth(),singleLine=true,
+                    leadingIcon={Icon(Icons.Outlined.Search,null)},placeholder={Text(tr("ابحث في محادثاتك","Search conversations"))},
+                    trailingIcon={if(query.isNotEmpty())IconButton(onClick={query=""}){Icon(Icons.Outlined.Close,tr("مسح البحث","Clear search"))}},
+                    shape=RoundedCornerShape(16.dp))
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                    Text(tr("المحادثات المحفوظة","Saved conversations"),style=MaterialTheme.typography.titleSmall,modifier=Modifier.weight(1f))
+                    Text("${sessions.size}/8",style=MaterialTheme.typography.labelMedium,color=c.onSurfaceVariant)
+                }
+                LazyColumn(Modifier.weight(1f).fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                    if(filtered.isEmpty())item {
+                        Text(tr("لا توجد نتائج مطابقة","No matching conversations"),Modifier.padding(12.dp),color=c.onSurfaceVariant)
+                    }
+                    itemsIndexed(filtered,key={_,session->session.id}) { _, session ->
+                        val current = session.id == selected
+                        val preview = session.turns.lastOrNull()?.let { it.assistant.ifBlank { it.user } }.orEmpty()
+                        Surface(Modifier.fillMaxWidth(),shape=RoundedCornerShape(16.dp),
+                            color=if(current)c.primaryContainer else c.surfaceVariant.copy(alpha=.45f),
+                            border=BorderStroke(1.dp,if(current)c.primary else c.outlineVariant)) {
+                            Row(Modifier.fillMaxWidth().padding(5.dp),verticalAlignment=Alignment.CenterVertically) {
+                                Row(Modifier.weight(1f).clickable(enabled=idle){onSelect(session.id)}.padding(8.dp),
+                                    verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                                    Icon(if(current)Icons.Outlined.CheckCircle else Icons.Outlined.ChatBubbleOutline,null,
+                                        tint=if(current)c.primary else c.onSurfaceVariant,modifier=Modifier.size(23.dp))
+                                    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                                        Text(session.name.ifBlank{tr("محادثة جديدة","New conversation")},maxLines=1,overflow=TextOverflow.Ellipsis,
+                                            style=MaterialTheme.typography.titleSmall,fontWeight=FontWeight.SemiBold,
+                                            color=if(current)c.onPrimaryContainer else c.onSurface)
+                                        if(preview.isNotBlank())Text(preview.replace(Regex("\\s+")," ").take(160),maxLines=2,overflow=TextOverflow.Ellipsis,
+                                            style=MaterialTheme.typography.bodySmall,color=if(current)c.onPrimaryContainer else c.onSurfaceVariant)
+                                        Text((if(current)tr("الحالية · ","Current · ")else "")+session.turns.size+tr(" تبادلات"," exchanges"),
+                                            style=MaterialTheme.typography.labelSmall,color=if(current)c.onPrimaryContainer else c.onSurfaceVariant)
+                                    }
+                                }
+                                IconButton(onClick={onDelete(session.id)},enabled=idle) {
+                                    Icon(Icons.Outlined.DeleteOutline,tr("حذف المحادثة","Delete conversation"),tint=c.onSurfaceVariant,modifier=Modifier.size(20.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+                HorizontalDivider(color=c.outlineVariant)
+                Text(tr("يُحفظ آخر 12 تبادلاً لكل محادثة. الحد 8 محادثات.","Last 12 exchanges per conversation are retained. Limit: 8."),
+                    style=MaterialTheme.typography.labelSmall,color=c.onSurfaceVariant)
             }
         }
     }
