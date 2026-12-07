@@ -28,3 +28,9 @@
 
 ## Owner-approved visual reference
 Use docs/NEXUS_DESIGN_SYSTEM.md for all new and revised native Compose screens. Preserve functional controls, accessible contrast, localization and existing storage. The visual mockups are style references, not evidence of live balances or implemented features. Paper and research screens should include actual chart data, not illustrative candles.
+
+## Opt-in interface design skill
+
+- Use `.agents/skills/gpt-taste/SKILL.md` when the owner invokes `gpt-taste`. Read its Nexus OS Android adaptation before editing UI and follow the approved visual reference in `docs/NEXUS_DESIGN_SYSTEM.md`.
+- Record the design check before implementation. Apply the skill through native Kotlin and Compose, including Arabic fallback and RTL, readable contrast, reduced motion and restrained foreground updates.
+- External visual examples do not change runtime dependencies or authorize network access, execution, or trading. Preserve the existing permission and market-data contracts.

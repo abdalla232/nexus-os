@@ -1,5 +1,6 @@
 package com.nexus.os
 
+import android.app.Activity
 import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
@@ -14,9 +15,10 @@ import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -40,11 +42,13 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
 import kotlinx.coroutines.delay
 import org.json.JSONArray
 import java.text.SimpleDateFormat
@@ -91,11 +95,9 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
     ctx.getSharedPreferences("nexus",0).edit().putString("tasks",a.toString()).apply()
 }
 @Composable private fun Glass(modifier:Modifier=Modifier, content:@Composable ColumnScope.()->Unit) {
-    val shape=MaterialTheme.shapes.large
-    Column(modifier.clip(shape)
-        .background(MaterialTheme.colorScheme.surface)
-        .border(1.dp,MaterialTheme.colorScheme.outlineVariant,shape)
-        .padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp),content=content)
+    NexusGlassCard(modifier) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
+    }
 }
 @Composable private fun Nexus() {
     val ctx=LocalContext.current
@@ -112,7 +114,7 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
     val backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
     fun navigate(target:String){ navigation=NexusNavigation.push(navigation,target,"home") }
     fun goBack(){ navigation=NexusNavigation.back(navigation,"home") }
-    var accent by remember { mutableIntStateOf(prefs.getInt("experience_accent",2).coerceIn(0,3)) }
+    var accent by remember { mutableIntStateOf(prefs.getInt("experience_accent",0).coerceIn(0,3)) }
     var compact by remember { mutableStateOf(prefs.getBoolean("experience_compact",true)) }
     var showClock by remember { mutableStateOf(prefs.getBoolean("experience_clock",true)) }
     var showWidgets by remember { mutableStateOf(prefs.getBoolean("experience_widgets",true)) }
@@ -123,6 +125,7 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
     var shrineMint by rememberSaveable { mutableStateOf("") }
     var pinned by remember { mutableStateOf(prefs.getStringSet("experience_pins",setOf("ai","files","trading","terminal","apps")).orEmpty().toSet()) }
     var customizePins by remember { mutableStateOf(false) }
+    var showModules by rememberSaveable { mutableStateOf(true) }
     var taskFilter by rememberSaveable { mutableIntStateOf(0) }
     var taskSearch by rememberSaveable { mutableStateOf("") }
     var taskEdit by remember { mutableStateOf<Int?>(null) }
@@ -155,52 +158,57 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
     var taskInput by rememberSaveable { mutableStateOf("") }
     fun tr(ar:String,en:String)=if(arabic) ar else en
     fun changeTasks(next:List<Task>) { tasks=next; saveTasks(ctx,next) }
-    LaunchedEffect(screen) {
-        if (screen != "home" && screen != "system") return@LaunchedEffect
+    LaunchedEffect(screen, resumed, showClock) {
+        if (!resumed || (screen != "system" && (screen != "home" || !showClock))) return@LaunchedEffect
         while(true) {
             now=System.currentTimeMillis()
             val intent=ctx.registerReceiver(null,IntentFilter(Intent.ACTION_BATTERY_CHANGED))
             val level=intent?.getIntExtra(BatteryManager.EXTRA_LEVEL,-1) ?: -1
             val scale=intent?.getIntExtra(BatteryManager.EXTRA_SCALE,-1) ?: -1
             battery=if(level>=0 && scale>0) level*100/scale else null
-            delay(15000)
+            delay(if (screen == "home") 60_000L - now % 60_000L else 15_000L)
         }
     }
     BackHandler(navigation.size>1) { goBack() }
-    val colors=nexusColors(dark,accent)
+    val colors = remember(dark, accent) { nexusColors(dark, accent) }
+    val backdrop = remember(colors) {
+        Brush.verticalGradient(listOf(androidx.compose.ui.graphics.lerp(colors.background, colors.primary, .09f), colors.background))
+    }
+    SideEffect {
+        (ctx as? Activity)?.window?.let { window ->
+            val insets = WindowCompat.getInsetsController(window, window.decorView)
+            insets.isAppearanceLightStatusBars = !dark
+            insets.isAppearanceLightNavigationBars = !dark
+        }
+    }
     MaterialTheme(colorScheme=colors,shapes=NexusShapes,typography=NexusTypography) {
         CompositionLocalProvider(LocalLayoutDirection provides if(arabic) LayoutDirection.Rtl else LayoutDirection.Ltr, LocalContentColor provides colors.onBackground) {
-            val background=if(dark) listOf(androidx.compose.ui.graphics.lerp(colors.background,colors.primary,.055f),colors.background,colors.background)
-            else listOf(androidx.compose.ui.graphics.lerp(colors.background,colors.primary,.13f),colors.surface,androidx.compose.ui.graphics.lerp(colors.background,colors.primary,.16f))
-            val chatBackground=if(dark) androidx.compose.ui.graphics.Color(0xff141414) else androidx.compose.ui.graphics.Color(0xfffcfcfc)
-            Column(Modifier.fillMaxSize().background(if(screen=="ai")Brush.verticalGradient(listOf(chatBackground,chatBackground))else Brush.verticalGradient(background)).safeDrawingPadding().imePadding().padding(horizontal=if(screen=="ai"&&bridge.compactChat)8.dp else if(compact)12.dp else 16.dp)) {
+            Column(Modifier.fillMaxSize().background(backdrop).safeDrawingPadding().imePadding().padding(horizontal=if(screen=="ai"&&bridge.compactChat)8.dp else if(compact)12.dp else 16.dp)) {
                 if(screen!="ai") Row(Modifier.fillMaxWidth().padding(vertical=if(compact)6.dp else 12.dp),verticalAlignment=Alignment.CenterVertically) {
                     if(screen!="home") NexusHeaderAction(Icons.AutoMirrored.Outlined.ArrowBack,tr("رجوع","Back")){backDispatcher?.onBackPressed() ?: goBack()}
-                    else Surface(Modifier.size(46.dp),shape=MaterialTheme.shapes.medium,color=colors.primaryContainer,border=androidx.compose.foundation.BorderStroke(1.dp,colors.primary.copy(alpha=.45f))){Box(contentAlignment=Alignment.Center){Text("N",fontSize=27.sp,fontWeight=FontWeight.Bold,color=colors.primary)}}
+                    else Icon(painterResource(R.drawable.ic_nexus), null, Modifier.size(44.dp), tint = colors.primary)
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
                         Text(if(screen=="home") "Nexus OS" else if(screen=="tasks") tr("المهام","Tasks") else if(screen=="scripts") tr("السكربتات","Scripts") else if(screen=="jobs") tr("سجل التنفيذ","Jobs") else if(screen=="library") tr("مكتبتي","Library") else tiles.firstOrNull{it.id==screen}?.let{tr(it.ar,it.en)} ?: "Nexus OS",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold,color=colors.onBackground,maxLines=1,overflow=TextOverflow.Ellipsis)
-                        Text(if(screen=="home") "PRO / WORKSPACE" else "NEXUS / PRO",style=MaterialTheme.typography.labelSmall,color=colors.primary,fontWeight=FontWeight.Medium)
                     }
                     NexusHeaderAction(Icons.Outlined.Settings,tr("الإعدادات","Settings")){navigate("settings")}
                 }
                 if (screen == "ai") {
-                    val chatColors=colors.copy(background=chatBackground,surface=chatBackground,
-                        surfaceVariant=if(dark) androidx.compose.ui.graphics.Color(0xff292929) else androidx.compose.ui.graphics.Color(0xffeeeeee),
-                        onSurface=if(dark) androidx.compose.ui.graphics.Color(0xfff1f1f1) else androidx.compose.ui.graphics.Color(0xff181818),
-                        onSurfaceVariant=if(dark) androidx.compose.ui.graphics.Color(0xffb5b5b5) else androidx.compose.ui.graphics.Color(0xff565656))
-                    MaterialTheme(colorScheme=chatColors,shapes=NexusShapes,typography=NexusTypography){
-                        NexusChat(bridge, arabic, chatScope, Modifier.weight(1f).fillMaxWidth(),onHome={navigate("home")},onSettings={navigate("settings")})
-                    }
+                    NexusChat(bridge, arabic, chatScope, Modifier.weight(1f).fillMaxWidth(),
+                        onHome={navigate("home")}, onSettings={navigate("settings")}, openModule={navigate(it)})
                 } else screenState.SaveableStateProvider(screen) { Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(if(compact)8.dp else 12.dp)) {
                     when(screen) {
                         "home" -> {
                             NexusGlassCard(Modifier.fillMaxWidth()) {
                                 Column(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(colors.surface,colors.primaryContainer))).padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
-                                    Text("NEXUS TERMINAL",style=MaterialTheme.typography.labelMedium,color=colors.primary,fontWeight=FontWeight.Bold)
-                                    Text(tr("مركز السوق والأبحاث","Market & research terminal"),style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold,color=colors.onSurface)
+                                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        Text(tr("مركز السوق والأبحاث","Market & research"), Modifier.weight(1f),
+                                            style = MaterialTheme.typography.headlineMedium, color = colors.onSurface)
+                                        ModuleIcon("trading", Icons.Outlined.ShowChart, Modifier.size(48.dp))
+                                    }
                                     Text(tr("Solana · Pump.fun · PumpSwap · محاكاة فقط","Solana · Pump.fun · PumpSwap · Paper only"),style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
-                                    Text(if(bridge.connected)tr("تم ربط الجسر","Bridge paired")else tr("الجسر غير مرتبط","Bridge not paired"),style=MaterialTheme.typography.labelMedium,color=if(bridge.connected)colors.primary else colors.onSurfaceVariant)
+                                    NexusConnection(bridge.connected, arabic)
                                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                                         NexusAction(tr("التداول","AutoTrade"),Icons.Outlined.ShowChart,{navigate("auto")},Modifier.weight(1f))
                                         NexusAction("GMGN",Icons.Outlined.Analytics,{navigate("gmgn")},Modifier.weight(1f),primary=false)
@@ -240,26 +248,48 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                                         LinearProgressIndicator(progress={if(tasks.isEmpty())0f else tasks.count{it.done}.toFloat()/tasks.size},modifier=Modifier.fillMaxWidth())
                                     }
                                 }
-                                ModuleRow("gmgn","Nexus Market","Pump.fun · PumpSwap · GMGN",Icons.Outlined.ShowChart){navigate("gmgn")}
+                                ModuleRow("shrine","Shrine Live",tr("رصد الصفقات والشموع","Observed trades and candlesticks"),Icons.Outlined.ShowChart){navigate("shrine")}
+                            }
+                            val shortcuts = remember(pinned) { tiles.filter { it.id in pinned } }
+                            if (shortcuts.isNotEmpty()) {
+                                NexusSection(tr("الاختصارات المثبتة", "Pinned shortcuts"))
+                                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    shortcuts.forEach { tile ->
+                                        AssistChip(onClick = { navigate(tile.id) }, label = { Text(tr(tile.ar, tile.en)) },
+                                            leadingIcon = { Icon(tile.icon, null, Modifier.size(18.dp)) },
+                                            modifier = Modifier.heightIn(min = 48.dp))
+                                    }
+                                }
                             }
                             OutlinedTextField(homeSearch,{homeSearch=it.take(80)},singleLine=true,label={Text(tr("ابحث عن وحدة","Find a module"))},leadingIcon={Icon(Icons.Outlined.Search,null)},modifier=Modifier.fillMaxWidth())
                             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                                Text(tr("التطبيقات","Modules"),Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
+                                TextButton(onClick = { showModules = !showModules }, modifier = Modifier.weight(1f), enabled = homeSearch.isBlank()) {
+                                    Text(tr("التطبيقات", "Modules"))
+                                    Icon(if (showModules || homeSearch.isNotBlank()) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null)
+                                }
                                 TextButton(onClick={customizePins=true}){Text(tr("تثبيت اختصارات","Pin shortcuts"))}
                             }
                             if(customizePins)AlertDialog(onDismissRequest={customizePins=false},title={Text(tr("اختصارات الرئيسية","Home shortcuts"))},text={Column(Modifier.heightIn(max=320.dp).verticalScroll(rememberScrollState())){
                                 tiles.forEach{tile->Row(verticalAlignment=Alignment.CenterVertically){Checkbox(tile.id in pinned,{checked->pinned=if(checked)pinned+tile.id else pinned-tile.id;prefs.edit().putStringSet("experience_pins",pinned.toSet()).apply()});Text(tr(tile.ar,tile.en))}}
                             }},confirmButton={TextButton(onClick={customizePins=false}){Text(tr("تم","Done"))}})
-                            tiles.filter{it.ar.contains(homeSearch,true)||it.en.contains(homeSearch,true)}.sortedBy{if(it.id in pinned)0 else 1}.chunked(4).forEach { line ->
-                                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                                    line.forEach { tile ->
-                                        Column(Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).clickable{navigate(tile.id)}.padding(vertical=6.dp),horizontalAlignment=Alignment.CenterHorizontally) {
-                                            ModuleIcon(tile.id,tile.icon,Modifier.size(if(compact)50.dp else 58.dp))
-                                            Spacer(Modifier.height(5.dp))
-                                            Text(tr(tile.ar,tile.en),fontSize=12.sp,textAlign=TextAlign.Center,maxLines=2,overflow=TextOverflow.Ellipsis)
+                            val modules = remember(homeSearch, pinned) {
+                                tiles.filter { it.ar.contains(homeSearch, true) || it.en.contains(homeSearch, true) }
+                                    .sortedBy { it.id !in pinned }
+                            }
+                            Column(Modifier.fillMaxWidth().animateContentSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (showModules || homeSearch.isNotBlank()) {
+                                    if (modules.isEmpty()) NexusStatus(tr("لا توجد وحدات مطابقة", "No matching modules"))
+                                    modules.chunked(2).forEach { line ->
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            line.forEach { tile ->
+                                                val width = if (line.size == 1) Modifier.fillMaxWidth() else Modifier.weight(1f)
+                                                AssistChip(onClick = { navigate(tile.id) }, label = { Text(tr(tile.ar, tile.en), maxLines = 2) },
+                                                    leadingIcon = { Icon(tile.icon, null, Modifier.size(20.dp)) },
+                                                    modifier = width.heightIn(min = 48.dp))
+                                            }
                                         }
                                     }
-                                    repeat(4-line.size) { Spacer(Modifier.weight(1f)) }
                                 }
                             }
 
@@ -284,9 +314,11 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                                 {showWidgets=it;prefs.edit().putBoolean("experience_widgets",it).apply()})
                             }
                             NexusSection(tr("النظام","System"))
+                            ModuleRow("activity",tr("النشاط والإشعارات","Activity and notifications"),tr("حالة المحركات والمهام","Engine and task status"),Icons.Outlined.Notifications){navigate("activity")}
+                            ModuleRow("skills",tr("المهارات والتطبيقات","Skills and apps"),tr("فهرس المهارات وأدوات العمل","Project skills and work tools"),Icons.Outlined.Extension){navigate("skills")}
                             ModuleRow("system",tr("موارد الجهاز","Device resources"),tr("الذاكرة والمراقبة","Memory and monitoring"),Icons.Outlined.Memory){navigate("system")}
                             ModuleRow("recovery",tr("النسخ والاستعادة","Backup and recovery"),tr("البيانات المدعومة","Supported data"),Icons.Outlined.Restore){navigate("recovery")}
-                            ModuleRow("updates",tr("حول الإصدار","About this release"),"Build 54 · com.nexus.os.preview",Icons.Outlined.Info){navigate("updates")}
+                            ModuleRow("updates",tr("حول الإصدار","About this release"),"Build 55 · com.nexus.os.preview",Icons.Outlined.Info){navigate("updates")}
                         }
                         "tasks" -> {
                             Glass(Modifier.fillMaxWidth()) {
@@ -320,7 +352,7 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                         "gmgn" -> GmgnPanel(bridge,arabic,{brief->
                             if(!bridge.busy&&!bridge.agentBusy&&bridge.prompt.isBlank()){bridge.prompt=brief;navigate("ai");true}else false
                         },{mint->if(dexMint!=mint)screenState.removeState("trading");dexMint=mint;navigate("trading")},{mint->if(paperMint!=mint)screenState.removeState("paper");paperMint=mint;navigate("paper")},{mint->if(autoMint!=mint)screenState.removeState("auto");autoMint=mint;navigate("auto")})
-                        "shrine" -> ShrineLivePanel(bridge,arabic,shrineMint){brief->
+                        "shrine" -> ShrineLivePanel(bridge,arabic,shrineMint,foreground=resumed){brief->
                             if(!bridge.busy&&!bridge.agentBusy&&bridge.prompt.isBlank()){bridge.prompt=brief.take(4000);navigate("ai");true}else false
                         }
                         "auto" -> AutoTradeWorkspace(bridge,arabic,autoMint,{navigate("gmgn")},{mint->
@@ -330,7 +362,7 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                                 bridge.prompt=brief.take(4000);navigate("ai");true
                             }else false
                         }
-                        "paper" -> PaperPanel(bridge,arabic,paperMint){navigate("gmgn")}
+                        "paper" -> PaperPanel(bridge,arabic,paperMint,resumed){navigate("gmgn")}
                         "trading" -> NexusMemeDesk(arabic,dexMint){brief->
                             if(!bridge.busy&&!bridge.agentBusy&&bridge.prompt.isBlank()){
                                 bridge.prompt=brief.take(4000);navigate("ai");true
@@ -339,7 +371,7 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                         "activity" -> NexusActivityCenter(bridge,arabic,tasks.count{!it.done},tasks.count{it.done}){navigate(it)}
                         "apps" -> NexusApps(arabic) { navigate(it) }
                         "library" -> NexusLibrary(arabic)
-                        "skills", "scripts", "jobs" -> NexusManager(bridge, arabic, screen) { navigate(it) }
+                        "skills", "scripts", "jobs" -> NexusManager(bridge, arabic, screen, resumed) { navigate(it) }
                         "recovery" -> RecoveryPanel(bridge, arabic) {
                             arabic=prefs.getBoolean("arabic",true)
                             dark=prefs.getBoolean("dark",true)
@@ -358,7 +390,7 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                             }else false
                         }
                         "updates" -> Glass(Modifier.fillMaxWidth()) {
-                            Text("V0.23.10 — Shrine Chat Control · Build 54",style=MaterialTheme.typography.titleLarge)
+                            Text("V0.23.11 · Build 55",style=MaterialTheme.typography.titleLarge)
                             Text(tr("التثبيت يدوي؛ لا تحديث تلقائي. استعمل الاستعادة للنسخ المدعومة.","Manual installation; no automatic updater. Use Recovery for supported backups."))
                             OutlinedButton(onClick={navigate("recovery")}){Text(tr("الاستعادة","Recovery"))}
                         }

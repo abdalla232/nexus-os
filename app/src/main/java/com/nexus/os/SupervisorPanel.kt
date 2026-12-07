@@ -95,7 +95,7 @@ internal fun SupervisorPanel(state:NexusChatState,arabic:Boolean,battery:Int?,op
             delay(5000)
         }
     }
-    Card(Modifier.fillMaxWidth()){
+    NexusGlassCard(Modifier.fillMaxWidth()){
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
             ModuleHeading("system","Nexus Supervisor",tr("مراقبة موارد الجهاز","Device resource monitor"),Icons.Outlined.Memory)
             Text(tr("قياسات مباشرة كل 5 ثوان أثناء فتح هذه الشاشة.","Live samples every 5 seconds while this screen is open."))
@@ -130,7 +130,7 @@ internal fun SupervisorPanel(state:NexusChatState,arabic:Boolean,battery:Int?,op
             Text(tr("CPU هنا خاص بتطبيق Nexus فقط، وليس إجمالي المعالج. قد يتجاوز 100% باستخدام أكثر من نواة.","CPU here measures only Nexus, not whole-device utilization. Multiple cores can exceed 100%."),style=MaterialTheme.typography.bodySmall)
         }
     }
-    Card(Modifier.fillMaxWidth()){
+    NexusGlassCard(Modifier.fillMaxWidth()){
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Text(tr("محرك Termux وCodex","Termux bridge & Codex"),style=MaterialTheme.typography.titleLarge)
             if(!state.connected){

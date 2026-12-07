@@ -308,7 +308,7 @@ private object LabBridge {
 }
 
 @Composable
-internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineScope, modifier: Modifier = Modifier, onHome: () -> Unit = {}, onSettings: () -> Unit = {}) {
+internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineScope, modifier: Modifier = Modifier, onHome: () -> Unit = {}, onSettings: () -> Unit = {}, openModule: (String) -> Unit = {}) {
     fun tr(ar: String, en: String) = if (arabic) ar else en
     val list = rememberLazyListState()
     val clipboard = LocalClipboardManager.current
@@ -316,6 +316,7 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
     var connectionDialog by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var tools by remember { mutableStateOf(false) }
+    var forgeEvidence by remember { mutableStateOf(false) }
     var history by remember { mutableStateOf(false) }
     var delete by remember { mutableStateOf(false) }
     var editSnapshot by remember(state.selected) { mutableStateOf(false) }
@@ -436,6 +437,7 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
         "receiving" -> tr("جارٍ الرد","Responding")
         "tool_running" -> tr("جارٍ تنفيذ الأداة","Running tool") + ": " + state.runningTool
         "tool_done" -> tr("جارٍ تحليل نتيجة الأداة","Analyzing tool result")
+        "done" -> tr("اكتمل الرد", "Response complete")
         "stopped" -> tr("تم الإيقاف","Stopped")
         "failed" -> tr("تعذر إكمال الطلب","Request failed")
         else -> ""
@@ -455,7 +457,7 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
             IconButton(onClick={history=true},enabled=idle){Icon(Icons.Outlined.Menu,tr("المحادثات","Chats"))}
             TextButton(onClick={if(!state.connected)connectionDialog=true else menu=true},modifier=Modifier.weight(1f),enabled=idle){
                 Column(horizontalAlignment=Alignment.Start,modifier=Modifier.weight(1f,false)){
-                    Text("Nexus",style=if(compact)MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,fontWeight=FontWeight.SemiBold,color=c.onSurface,maxLines=1)
+                    Text("Nexus Codex",style=if(compact)MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,fontWeight=FontWeight.SemiBold,color=c.onSurface,maxLines=1)
                     Text(if(!state.connected)tr("غير متصل","Offline")else if(state.localOnly)tr("محلي","Local")else state.model+" · "+state.effort,
                         color=if(state.connected)c.onSurfaceVariant else c.error,style=MaterialTheme.typography.labelSmall,maxLines=1,overflow=TextOverflow.Ellipsis)
                 }
@@ -468,7 +470,9 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
                     DropdownMenuItem(text={Text(tr("الاتصال","Connection"))},onClick={menu=false;connectionDialog=true})
                     DropdownMenuItem(text={Text(if(state.localOnly)tr("تفعيل Codex","Enable Codex")else tr("محلي فقط","Local only"))},enabled=state.connected&&idle,onClick={menu=false;switchMode()})
                     DropdownMenuItem(text={Text(tr("النموذج والتفكير","Model & reasoning"))},enabled=state.connected&&!state.localOnly,onClick={menu=false;settings=true})
-                    DropdownMenuItem(text={Text(tr("الأدوات المحلية","Local tools"))},onClick={menu=false;tools=true})
+                    DropdownMenuItem(text={Text(tr("الأدوات والمهارات","Tools & skills"))},onClick={menu=false;tools=true})
+                    DropdownMenuItem(text={Text(tr("الملفات والاختبارات في Forge","Files & tests in Forge"))},onClick={menu=false;forgeEvidence=true})
+                    DropdownMenuItem(text={Text(tr("سجل المهام ونتائجها","Job history & results"))},onClick={menu=false;openModule("jobs")})
                     DropdownMenuItem(text={Text(if(compact)tr("عرض مريح أكبر","Comfortable view")else tr("عرض مدمج","Compact view"))},onClick={state.updateChatDensity(!compact);menu=false})
                     HorizontalDivider()
                     DropdownMenuItem(text={Text(tr("الرئيسية","Home"))},onClick={menu=false;onHome()})
@@ -478,10 +482,13 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(),state=list,verticalArrangement=Arrangement.spacedBy(if(compact)10.dp else 20.dp),contentPadding=PaddingValues(top=if(compact)6.dp else 16.dp,bottom=if(compact)8.dp else 18.dp)){
             if(state.current.turns.isEmpty()&&state.sent.isBlank())item{
-                Column(Modifier.fillMaxWidth().padding(horizontal=14.dp,vertical=28.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(12.dp)){
+                NexusGlassCard(Modifier.fillMaxWidth().padding(top = 12.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=24.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)){
+                    ModuleIcon("ai", Icons.Outlined.SmartToy, Modifier.size(48.dp))
                     Text(tr("بماذا يمكنني مساعدتك؟","How can I help?"),style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.SemiBold)
                     Text(tr("تحليل السوق، البحث، الأدوات والمهام المحلية.","Market research, analysis and local tools."),style=MaterialTheme.typography.bodyMedium,color=c.onSurfaceVariant,textAlign=TextAlign.Center)
                     TextButton(onClick={if(state.connected)tools=true else connectionDialog=true}){Text(if(state.connected)tr("استكشف الأدوات","Explore tools")else tr("اتصل بالمحرك","Connect engine"))}
+                    }
                 }
             }
             itemsIndexed(state.current.turns){_,turn->
@@ -497,12 +504,15 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
                 }
             }
             if(state.toolTrace.isNotEmpty() || state.runningTool.isNotBlank()) item(key="live-tool-trace"){
-                Column(Modifier.fillMaxWidth().padding(horizontal=14.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
-                    Text(tr("تنفيذ أدوات المحادثة","Chat tool execution"),style=MaterialTheme.typography.labelMedium,color=c.onSurfaceVariant)
-                    state.toolTrace.forEach { entry ->
-                        Text(entry,style=MaterialTheme.typography.bodySmall,color=if(entry.startsWith("✓"))c.onSurfaceVariant else c.error)
+                NexusGlassCard(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(tr("تنفيذ أدوات المحادثة","Chat tool execution"), style = MaterialTheme.typography.titleSmall)
+                        state.toolTrace.forEach { entry ->
+                            TechnicalText(entry)
+                        }
+                        if (state.runningTool.isNotBlank()) NexusStatus(
+                            tr("جارٍ التنفيذ · ", "Running · ") + state.runningTool, loading = true)
                     }
-                    if(state.runningTool.isNotBlank()) Text(tr("جارٍ التنفيذ: ","Running: ")+state.runningTool,style=MaterialTheme.typography.bodySmall,color=c.primary)
                 }
             }
             state.chatMissionSnapshot?.let{mission->item(key="market-mission"){
@@ -538,7 +548,7 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
         if(!state.connected){
             TextButton(onClick={connectionDialog=true},enabled=idle,modifier=Modifier.align(Alignment.CenterHorizontally)){Text(tr("ربط المحرك لإرسال الرسائل","Connect engine to send"))}
         }
-        Surface(Modifier.fillMaxWidth(),shape=RoundedCornerShape(if(compact)20.dp else 28.dp),color=c.surfaceVariant){
+        Surface(Modifier.fillMaxWidth(),shape=RoundedCornerShape(if(compact)20.dp else 28.dp),color=c.surfaceVariant,border=BorderStroke(1.dp,c.outlineVariant)){
             Row(Modifier.padding(start=if(compact)2.dp else 5.dp,end=if(compact)3.dp else 6.dp,top=if(compact)1.dp else 5.dp,bottom=if(compact)1.dp else 5.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(if(compact)2.dp else 4.dp)){
                 IconButton(onClick={tools=true},enabled=idle){Icon(Icons.Outlined.Add,tr("الأدوات","Tools"),tint=c.onSurfaceVariant)}
                 if(ChatPresentation.isGmgnSnapshot(state.prompt)&&!editSnapshot){
@@ -630,8 +640,14 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
             if(state.error.isNotBlank())Text(state.error,style=MaterialTheme.typography.bodySmall,color=c.error)
         }
     },confirmButton={TextButton(enabled=idle,onClick={connectionDialog=false}){Text(tr("تم","Done"))}})
-    if(tools)AlertDialog(onDismissRequest={tools=false},title={Text(tr("أدوات Nexus","Nexus tools"))},text={
+    if(forgeEvidence) ForgeEvidenceDialog(state, arabic, onDismiss={forgeEvidence=false}, openForge={forgeEvidence=false;openModule("forge")})
+    if(tools)AlertDialog(onDismissRequest={tools=false},title={Text(tr("الأدوات والمهارات","Tools & skills"))},text={
         Column(Modifier.heightIn(max=420.dp).verticalScroll(rememberScrollState())){
+            NexusConnection(state.connected, arabic)
+            if (state.runningTool.isNotBlank()) NexusStatus(state.runningTool, loading = true)
+            TextButton(onClick={tools=false;openModule("tools")}){Text(tr("أدوات Termux وحالتها","Termux tools & status"))}
+            TextButton(onClick={tools=false;openModule("skills")}){Text(tr("مهارات المشروع المثبتة","Installed project skills"))}
+            HorizontalDivider()
             val actions=listOf(
                 tr("Shrine Live (أضف عقداً أو عقدين)","Shrine Live (append one or two mints)") to "/shrine ",
                 tr("مراقبة عملة (أضف العقد)","Observe token (append mint)") to "/observe ",

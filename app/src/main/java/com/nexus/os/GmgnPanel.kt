@@ -3,6 +3,7 @@ package com.nexus.os
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
@@ -17,6 +18,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -220,8 +226,8 @@ private fun mintShort(s:String)=if(s.length>14)s.take(6)+"…"+s.takeLast(4) els
                 IconButton(onClick={openTab(2)},enabled=!busy){Icon(Icons.Outlined.Settings,tr("حالة المحرك","Engine status"))}
             }
             Text(when{!state.connected->tr("الربط غير متصل","Bridge disconnected");status==null->tr("جاري التحقق من المحرك","Checking engine");status?.optBoolean("enabled")==true&&status?.optBoolean("cli_present")==true->tr("المحرك جاهز للقراءة","Engine ready for reads");else->tr("GMGN غير مفعّل أو CLI غير موجود","GMGN disabled or CLI missing")},style=MaterialTheme.typography.labelMedium)
-            if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
-            if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
+            if(busy)NexusStatus(tr("جارٍ جلب بيانات GMGN", "Loading GMGN data"), loading = true)
+            if(error.isNotBlank())NexusStatus(error, error = true)
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(5.dp)){
                 listOf(tr("السوق","Market"),tr("العملة","Token"),tr("المحرك","Engine"),tr("الذكاء","Intel")).forEachIndexed{i,t->
                     FilterChip(selected=tab==i,onClick={openTab(i)},enabled=!busy,label={Text(t)},modifier=Modifier.weight(1f))
@@ -481,7 +487,16 @@ private fun ageLabel(stamp:Long,now:Long):String{
 }
 @Composable internal fun MarketChart(r:JSONObject,arabic:Boolean,estimate:SampleCandle?=null,entry:Double?=null,shrine:Boolean=false){
     val a=r.optJSONArray("candles")?:return
-    val rows=List(a.length().coerceAtMost(200)){a.getJSONObject(it)}
+    val rows=remember(r) {
+        List(a.length().coerceAtMost(200)) { a.optJSONObject(it) }.filterNotNull().filter { row ->
+            val min = row.metric("low")
+            val max = row.metric("high")
+            val open = row.metric("open")
+            val close = row.metric("close")
+            row.optLong("time") > 0 && min != null && min > 0 && max != null && open != null && close != null &&
+                open in min..max && close in min..max
+        }
+    }
     val count=r.optInt("expected_count",60).coerceIn(1,200)
     Text(r.optString("frame","1m")+" · "+rows.size+"/"+count+" · "+(if(arabic)"مفقودة " else "Missing ")+r.optInt("missing_count",count-rows.size),style=MaterialTheme.typography.labelMedium)
     val end=r.optLong("window_end_ms")
@@ -495,19 +510,40 @@ private fun ageLabel(stamp:Long,now:Long):String{
     val high=maxOf((rows.maxOfOrNull{it.getDouble("high")} ?: 0.0),live?.high?:0.0,entryLine?:0.0)
     val grid=MaterialTheme.colorScheme.outlineVariant
     val origin=r.optLong("window_start_ms",rows.firstOrNull()?.getLong("time") ?: end);val interval=r.optLong("step_ms",60000).coerceAtLeast(1L)
-    val last=rows.lastOrNull() ?: JSONObject().apply {
-        put("open", live!!.open)
-        put("high", live.high)
-        put("low", live.low)
-        put("close", live.close)
+    val mint=r.optString("address")
+    val frame=r.optString("frame")
+    var selectedTime by remember(mint,frame) { mutableStateOf<Long?>(null) }
+    val selected = selectedTime
+    val activeRow = if (selected == null) rows.lastOrNull() else rows.firstOrNull { it.optLong("time") == selected }
+    val selectingEstimate = live != null && (selected == end || (selected == null && activeRow == null))
+    val metrics = listOf("open" to "O", "high" to "H", "low" to "L", "close" to "C")
+    Row(Modifier.fillMaxWidth()) {
+        metrics.forEachIndexed { index, (key, label) ->
+            val price = if (selectingEstimate && live != null) when(index) {
+                0 -> live.open; 1 -> live.high; 2 -> live.low; else -> live.close
+            } else activeRow?.metric(key)
+            MarketStat(label, marketNumber(price), Modifier.weight(1f))
+        }
     }
-    Row(Modifier.fillMaxWidth()){MarketStat("O",marketNumber(last.metric("open")),Modifier.weight(1f));MarketStat("H",marketNumber(last.metric("high")),Modifier.weight(1f));MarketStat("L",marketNumber(last.metric("low")),Modifier.weight(1f));MarketStat("C",marketNumber(last.metric("close")),Modifier.weight(1f))}
     val chartBg=MaterialTheme.colorScheme.surfaceVariant
     val axisColor=MaterialTheme.colorScheme.onSurfaceVariant
     Text(marketNumber(high)+"  /  "+marketNumber(low),style=MaterialTheme.typography.labelSmall,color=axisColor)
-    Canvas(Modifier.fillMaxWidth().height(250.dp).background(chartBg,RoundedCornerShape(14.dp))){
+    val totalSlots=count+if(live!=null)1 else 0
+    val description=if(arabic) "شارت الشموع اليابانية" else "Candlestick chart"
+    val dashed=remember { PathEffect.dashPathEffect(floatArrayOf(5f,5f)) }
+    Canvas(Modifier.fillMaxWidth().height(250.dp).background(chartBg,RoundedCornerShape(14.dp))
+        .semantics { contentDescription=description }
+        .pointerInput(origin,interval,totalSlots) {
+            detectTapGestures { point ->
+                if(size.width>0) {
+                    val slot=(point.x/size.width*totalSlots).toInt().coerceIn(0,totalSlots-1)
+                    val time=origin+slot*interval
+                    selectedTime=if(selectedTime==time)null else time
+                }
+            }
+        }){
         val span=(high-low).takeIf{it>0}?:high.coerceAtLeast(1e-18)
-        val step=size.width/(count+if(live!=null)1 else 0)
+        val step=size.width/totalSlots
         val h=size.height*.78f
         val maxV=(rows.maxOfOrNull{it.metric("volume_tokens")?:0.0} ?: 0.0).coerceAtLeast(1e-18)
         fun y(price:Double)=if(high==low)h/2 else (8f+(high-price)/span*(h-16f)).toFloat().coerceIn(0f,h)
@@ -518,12 +554,20 @@ private fun ageLabel(stamp:Long,now:Long):String{
                 val x=step*(slot.toFloat()+.5f);val o=v.getDouble("open");val close=v.getDouble("close")
                 val color=if(close>=o)Color(0xff16845c) else Color(0xffc95165)
                 drawLine(color,Offset(x,y(v.getDouble("high"))),Offset(x,y(v.getDouble("low"))),1.5f)
-                drawLine(color,Offset(x,y(o)),Offset(x,if(y(close)==y(o))y(close)+1f else y(close)),(step*.65f).coerceAtLeast(1f))
-                val vol=v.metric("volume_tokens")
+                val width=(step*.65f).coerceAtLeast(1f)
+                drawRect(color,Offset(x-width/2,minOf(y(o),y(close))),Size(width,kotlin.math.abs(y(close)-y(o)).coerceAtLeast(1f)))
+                val vol=v.metric("volume_tokens")?.takeIf{it>0}
                 if(vol!=null)drawLine(color.copy(alpha=.55f),Offset(x,size.height),Offset(x,size.height-(vol/maxV*size.height*.19f).toFloat()),(step*.65f).coerceAtLeast(1f))
             }
         }
-        if(entryLine!=null)drawLine(Color(0xff607db5),Offset(0f,y(entryLine)),Offset(size.width,y(entryLine)),strokeWidth=1.5f,pathEffect=androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(8f,5f)))
+        if(entryLine!=null)drawLine(axisColor,Offset(0f,y(entryLine)),Offset(size.width,y(entryLine)),strokeWidth=1.5f,pathEffect=dashed)
+        if(selected!=null && selected>=origin){
+            val slot=(selected-origin)/interval
+            if(slot in 0L until totalSlots.toLong()){
+                val x=step*(slot+.5f)
+                drawLine(axisColor,Offset(x,0f),Offset(x,size.height),strokeWidth=1f,pathEffect=dashed)
+            }
+        }
         if(live!=null){
             val x=step*(count+.5f)
             val c=if(live.close>=live.open)Color(0xff16845c) else Color(0xffc95165)
@@ -532,7 +576,8 @@ private fun ageLabel(stamp:Long,now:Long):String{
             drawLine(c,Offset(0f,y(live.close)),Offset(size.width,y(live.close)),strokeWidth=1f,pathEffect=androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(4f,5f)))
         }
     }
-    if(entryLine!=null)Text((if(arabic)"خط الدخول الورقي: " else "Paper entry: ")+marketNumber(entryLine),color=Color(0xff607db5),style=MaterialTheme.typography.labelSmall)
+    if(entryLine!=null)Text((if(arabic)"خط الدخول الورقي: " else "Paper entry: ")+marketNumber(entryLine),color=axisColor,style=MaterialTheme.typography.labelSmall)
+    if(selected!=null) TextButton(onClick={selectedTime=null}){Text(if(arabic) "عرض الأحدث" else "Show latest")}
     val caption = if (shrine) {
         if (arabic) "صفقات Shrine المرصودة · السعر بـ SOL والحجم بوحدات الرمز"
         else "Observed Shrine trades · price in SOL, volume in token units"

@@ -58,7 +58,7 @@ internal fun ToolProviderPanel(state: NexusChatState, arabic: Boolean) {
             finally { busy = false }
         }
     }
-    Card(Modifier.fillMaxWidth()) {
+    NexusGlassCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("Nexus Tool Provider", style = MaterialTheme.typography.headlineSmall)
             Text(tr("الأدوات المثبتة في Termux. فحص فقط، دون تثبيت أو تنفيذ أوامر عامة.", "Existing Termux tools. Diagnostics only; no installs or arbitrary commands."), style = MaterialTheme.typography.bodySmall)
