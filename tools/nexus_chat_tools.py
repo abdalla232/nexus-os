@@ -36,7 +36,7 @@ TOOLS = [
          {"mint": ADDRESS, "pool": ADDRESS}, ["mint", "pool"]),
 ]
 TOOLS.append(spec("nexus_api_catalog", "Check the installed pinned API Anything MCP and list a bounded sample of its available sites. Does not call arbitrary sites or operations.", {}, []))
-TOOLS.append(spec("nexus_api_x_read", "Read public X token-related post or profile via the existing pinned API Anything adapter. Requires separate owner social opt-in and Guardian permission. No login, cookies, generic URLs or saved evidence.",
+TOOLS.append(spec("nexus_api_x_read", "Read a known public X token-related post or profile via pinned API Anything, only when useful to the current user question. Resolve actual linked post/profile using GMGN token.social if needed; no keyword search or guessed handles. Persistent Guardian grant permits direct read without a per-call prompt. No login, cookies, generic URLs or saved evidence.",
                   {"mint": ADDRESS, "link": {"type": "string"}, "operation": {"type": "string", "enum": ["getTweet", "getProfile", "getUser"]}},
                   ["mint", "link", "operation"]))
 NAMES = frozenset(t["name"] for t in TOOLS)
@@ -147,6 +147,9 @@ class MarketTools:
                         return response(False, {"error": "API_READ_PERMISSION_REQUIRED"})
                 code, data = self.social.query(dict(args, approved=True), _shared_held=True, _persist=False)
                 if code == 200:
+                    with self.guardian.lock:
+                        if not self.guardian.allowed.get("api_anything_read", False):
+                            return response(False, {"error": "API_READ_PERMISSION_REVOKED"})
                     data = dict(data, persisted=False)
             else:
                 if set(args) != {"mint", "pool"} or not valid_mint(args["mint"]) or not valid_mint(args["pool"]):

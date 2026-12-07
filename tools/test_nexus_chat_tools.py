@@ -101,6 +101,27 @@ class ChatToolTests(unittest.TestCase):
         result=self.call("nexus_api_x_read",args)
         self.assertTrue(result["success"]); self.assertFalse(body(result)["persisted"])
         self.tools.social.query.assert_called_once_with(dict(args,approved=True),_shared_held=True,_persist=False)
+    def test_x_saved_grant_reused_and_revocable(self):
+        args={"mint":MINT,"link":"https://x.com/example","operation":"getUser"}
+        self.tools.social_enabled=True
+        self.tools.social=Mock()
+        self.tools.social.query.return_value=(200,{"source":"API Anything / X public tier 1"})
+        self.guardian.allowed["api_anything_read"]=True
+        self.assertTrue(self.call("nexus_api_x_read",args)["success"])
+        self.assertTrue(self.call("nexus_api_x_read",args)["success"])
+        self.guardian.allowed["api_anything_read"]=False
+        self.assertEqual(body(self.call("nexus_api_x_read",args))["error"],"API_READ_PERMISSION_REQUIRED")
+        self.assertEqual(self.tools.social.query.call_count,2)
+    def test_x_revoked_during_provider_call(self):
+        args={"mint":MINT,"link":"https://x.com/example","operation":"getUser"}
+        self.tools.social_enabled=True
+        self.guardian.allowed["api_anything_read"]=True
+        def read(*a,**kw):
+            self.guardian.allowed["api_anything_read"]=False
+            return 200,{"source":"API Anything / X public tier 1"}
+        self.tools.social=Mock()
+        self.tools.social.query.side_effect=read
+        self.assertEqual(body(self.call("nexus_api_x_read",args))["error"],"API_READ_PERMISSION_REVOKED")
     def test_pause_cancel_budget(self):
         self.guardian.paused=True
         self.assertEqual(body(self.call("nexus_gmgn_read",{"action":"info","address":MINT}))["error"],"GUARDIAN_PAUSED")

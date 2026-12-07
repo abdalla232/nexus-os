@@ -8,6 +8,10 @@ export NEXUS_SHRINE_LIVE_ENABLED=1
 export NEXUS_GMGN_ENABLED=1
 export NEXUS_PERSISTENT_PAIRING=1
 export NEXUS_CHAT_MARKET_READS=1
+# Owner's on-demand public X policy; saved Guardian grant remains mandatory.
+# Set either flag to 0 to disable. Never enable automatic polling here.
+export NEXUS_SOCIAL_ENABLED="${NEXUS_SOCIAL_ENABLED:-1}"
+export NEXUS_CHAT_SOCIAL_READS="${NEXUS_CHAT_SOCIAL_READS:-1}"
 key="$HOME/nexus-builder/connection-data/pairing.key"
 if [[ ! -e "$key" ]]; then
     python3 tools/nexus_pairing.py init
