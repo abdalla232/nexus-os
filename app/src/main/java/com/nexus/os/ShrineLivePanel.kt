@@ -75,7 +75,11 @@ import org.json.JSONObject
                 Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
                     TechnicalText(mint)
                     Text(if(monitor.optBoolean("fresh"))tr("سعر مرصود حديث","Fresh observed price") else tr("لا يوجد سعر حديث مؤكد","No confirmed fresh price"))
-                    if(!monitor.isNull("price_sol"))Text(monitor.optString("price_sol")+" SOL",style=MaterialTheme.typography.titleLarge)
+                    val quote=monitor.optString("quote_mint")
+                    val unit=if(quote=="So11111111111111111111111111111111111111112")"SOL"else if(validSolanaMint(quote))quote.take(6)+"…"+quote.takeLast(4)else "—"
+                    if(!monitor.isNull("price_quote"))Text(monitor.optString("price_quote")+" "+unit,style=MaterialTheme.typography.titleLarge)
+                    if(validSolanaMint(quote))Text(tr("عقد عملة التسعير: ","Quote mint: ")+quote,style=MaterialTheme.typography.labelSmall)
+                    Text(tr("تاريخ الشموع: ","Candle history: ")+monitor.optString("history_status","—"),style=MaterialTheme.typography.labelSmall)
                     if(!monitor.isNull("price_age_ms"))Text(tr("عمر السعر: ","Price age: ")+monitor.optLong("price_age_ms")+" ms",style=MaterialTheme.typography.labelSmall)
                     Text(tr("صفقات مستعادة: ","Restored trades: ")+monitor.optInt("restored_trades"),style=MaterialTheme.typography.labelSmall)
                     Text(if(monitor.optBoolean("connected"))tr("الاشتراك مؤكد","Subscription confirmed")else tr("الاشتراك غير مؤكد","Subscription not confirmed"))
