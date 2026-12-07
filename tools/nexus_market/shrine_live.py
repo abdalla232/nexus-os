@@ -13,7 +13,8 @@ from collections import deque
 from nexus_gmgn import valid_mint
 from nexus_supervisor import job_gate
 from .market import FRAMES, Trade, shrine_trade, candles, evidence, trade_order, positive
-from .providers import verify_pool
+from .providers import inspect_pool, WSOL
+from .shrine_chart import history_bars, native_chart
 
 STREAM=Path(__file__).parent/"shrine"/"stream.cjs"
 DB=Path.home()/"nexus-builder/market-data/shrine-live.sqlite3"
@@ -26,7 +27,7 @@ def ms():
     return time.time_ns()//1000000
 
 class ShrineLive:
-    def __init__(self,gmgn,guardian,path=DB,enabled=None,verify=verify_pool):
+    def __init__(self,gmgn,guardian,path=DB,enabled=None,verify=inspect_pool):
         self.gmgn,self.guardian,self.path,self.verify=gmgn,guardian,Path(path),verify
         self.enabled=os.environ.get("NEXUS_SHRINE_LIVE_ENABLED")=="1" if enabled is None else enabled
         self.lock=threading.RLock()
@@ -36,6 +37,10 @@ class ShrineLive:
         self.failure=None
         self.mints=[]
         self.pools={}
+        self.quote_mints={}
+        self.seed={}
+        self.history_status={}
+        self.last_history_request=None
         self.connected={}
         self.history={}
         self.loaded={}
@@ -106,6 +111,9 @@ class ShrineLive:
             self.stop.clear()
             self.mints=list(mints)
             self.pools={}
+            self.quote_mints={}
+            self.seed={m:{} for m in mints}
+            self.history_status={m:"PENDING" for m in mints}
             self.connected={}
             self.history={m:deque(maxlen=24000) for m in mints}
             self.loaded={}
@@ -125,15 +133,18 @@ class ShrineLive:
             latest=max(rows,key=trade_order,default=None)
             joined=self.connected.get(m)
             fresh=bool(self.active() and not self.stop.is_set() and joined and latest and latest.seen_ms>=joined and 0<=now-latest.event_ms<=5000)
-            monitors.append({"mint":m,"pool":self.pools.get(m),"connected":bool(joined and self.active() and not self.stop.is_set()),
+            quote=self.quote_mints.get(m)
+            monitors.append({"mint":m,"pool":self.pools.get(m),"quote_mint":quote,"history_status":self.history_status.get(m),"connected":bool(joined and self.active() and not self.stop.is_set()),
                              "fresh":fresh,"last_event_ms":latest.event_ms if latest else None,
                              "price_age_ms":max(0,now-latest.event_ms) if latest else None,
                              "restored_trades":self.loaded.get(m,0),
-                             "price_sol":latest.price if latest else None,"chart":candles(rows,now,frame),
-                             "evidence":evidence(rows,now)})
+                             "price_quote":latest.price if latest and quote else None,
+                             "price_sol":latest.price if latest and quote==WSOL else None,
+                             "chart":native_chart(rows,self.seed.get(m,{}),now,frame,quote),
+                             "evidence":dict(evidence(rows,now),amount_unit=quote)})
         return {"source":"SHRINE_LIVE","enabled":self.enabled,"active":self.active(),"stream_state":self.state,
                 "failure":self.failure,"snapshot_ms":now,"mints":list(self.mints),"monitors":monitors,
-                "price_currency":"SOL","accepted":self.accepted,"rejected":self.rejected,
+                "price_currency":"PER_POOL_NATIVE_QUOTE","accepted":self.accepted,"rejected":self.rejected,
                 "remaining_seconds":max(0,int(self.expires-time.monotonic())) if self.active() else 0,
                 "read_only":True,"coverage":"OBSERVED_ONLY_GAPS_POSSIBLE","retention_minutes":30}
     def discover(self,mints):
@@ -150,10 +161,15 @@ class ShrineLive:
             if row.get("address")!=mint or row.get("identity_verified") is not True or token.get("platform") not in {"Pump.fun","pool_pump_amm"}:
                 raise ValueError("GMGN_IDENTITY")
             pool=token.get("pool_address")
-            # Deliberately only token-first WSOL pools; do not relabel other quotes SOL.
-            self.verify(mint,pool)
+            # Read-only observer accepts verified token-first PumpSwap pools with any quote.
+            # Keep reversed pools unsupported until provider orientation is independently verified.
+            verified=self.verify(mint,pool)
+            if verified.get("mint")!=mint or verified.get("pool")!=pool or not valid_mint(verified.get("quote_mint")):
+                raise ValueError("POOL_IDENTITY")
+            if verified.get("token_first") is not True:raise ValueError("POOL_REVERSED_UNSUPPORTED")
             if pool in pools:raise ValueError("POOL_DUPLICATE")
             pools[pool]=mint
+            with self.lock:self.quote_mints[mint]=verified["quote_mint"]
         return pools
     def run(self,mints):
         db=None
@@ -171,6 +187,8 @@ class ShrineLive:
                 self.state="CONNECTING"
             env={k:os.environ[k] for k in ("PATH","PREFIX","TMPDIR","LD_LIBRARY_PATH") if k in os.environ}
             env["NEXUS_SHRINE_OBSERVER"]="1"
+            delay=0 if self.last_history_request is None else max(0,61-(time.monotonic()-self.last_history_request))
+            env["NEXUS_SHRINE_HISTORY_DELAY_MS"]=str(int(delay*1000)+1)
             proc=subprocess.Popen([shutil.which("node"),str(STREAM),*pools],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,env=env)
             with selectors.DefaultSelector() as sel:
                 sel.register(proc.stdout,selectors.EVENT_READ)
@@ -181,10 +199,10 @@ class ShrineLive:
                     if not data:raise ValueError("STREAM_ENDED")
                     lines=(buffer+data).split(b"\n")
                     buffer=lines.pop()
-                    if len(buffer)>2048 or len(lines)>MAX_BATCH:raise ValueError("STREAM_FRAME")
+                    if len(buffer)>16384 or len(lines)>MAX_BATCH:raise ValueError("STREAM_FRAME")
                     batch=[]
                     for line in lines:
-                        if len(line)>2048:raise ValueError("STREAM_FRAME")
+                        if len(line)>16384:raise ValueError("STREAM_FRAME")
                         row=json.loads(line)
                         kind=row.get("kind")
                         now=ms()
@@ -204,6 +222,19 @@ class ShrineLive:
                                     self.connected.pop(mint,None)
                                     self.state="PARTIAL" if self.connected else "SUBSCRIPTION_REJECTED"
                                     self.failure="SUBSCRIPTION_REJECTED"
+                            elif kind=="HISTORY_REQUEST" and row.get("pool") in pools:
+                                self.last_history_request=time.monotonic()
+                                self.history_status[pools[row["pool"]]]="REQUESTED"
+                            elif kind=="HISTORY" and row.get("pool") in pools:
+                                mint=pools[row["pool"]]
+                                try:
+                                    bars=history_bars(row.get("data"),now)
+                                    self.seed[mint]=bars
+                                    self.history_status[mint]="READY" if bars else "NO_VALID_BARS"
+                                except ValueError:
+                                    self.history_status[mint]="INVALID"
+                            elif kind=="HISTORY_ERROR" and row.get("pool") in pools:
+                                self.history_status[pools[row["pool"]]]=row.get("code") if row.get("code") in {"RATE_LIMITED","TIMEOUT","UNAVAILABLE"} else "UNAVAILABLE"
                             elif kind=="TRADE" and pools.get(row.get("pool")) in self.connected:
                                 try:batch.append(shrine_trade(row,pools,now))
                                 except ValueError:self.rejected+=1
