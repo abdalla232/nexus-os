@@ -47,6 +47,31 @@ class ChatToolTests(unittest.TestCase):
         self.assertTrue(body(result)["monitor"]["fresh"])
         self.tools.shrine.handle.assert_called_once_with("status",{"mint":MINT,"frame":1})
         self.market.handle.assert_not_called()
+    def test_explicit_shrine_preflight_reads_exact_mint_and_frame(self):
+        self.tools.shrine=Mock()
+        self.tools.shrine.handle.return_value=(200,{"source":"SHRINE_LIVE","active":True,"monitors":[{"mint":MINT,"fresh":True}]})
+        args,result=self.tools.shrine_preflight("حلل Shrine "+MINT+" بفريم 5s",self.deadline)
+        self.assertEqual(args,{"mint":MINT,"frame":5})
+        self.assertTrue(result["success"])
+        self.market.handle.assert_not_called()
+        self.gmgn.query.assert_not_called()
+
+    def test_shrine_preflight_does_not_guess_between_two_mints(self):
+        self.tools.shrine=Mock()
+        self.tools.shrine.handle.return_value=(200,{"source":"SHRINE_LIVE","active":True,"mints":[MINT,OTHER]})
+        self.assertIsNone(self.tools.shrine_preflight("حلل Shrine",self.deadline))
+        self.tools.shrine.handle.assert_called_once_with("status",{})
+
+    def test_old_snapshot_routes_to_active_same_mint_shrine(self):
+        self.market.handle.return_value=(200,{"monitors":[],"failure":{"code":"POOL_MINT"}})
+        self.tools.shrine=Mock()
+        self.tools.shrine.handle.return_value=(200,{"source":"SHRINE_LIVE","active":True,"monitors":[{"mint":MINT,"fresh":True}]})
+        result=self.call("nexus_market_snapshot",{"mint":MINT,"frame":1})
+        self.assertTrue(result["success"])
+        self.assertEqual(body(result)["source"],"SHRINE_LIVE")
+        self.assertEqual(body(result)["routed_from"],"nexus_market_snapshot")
+        self.assertNotIn("failure",body(result))
+
     def test_gmgn_result_is_returned_without_invention(self):
         data={"source":"GMGN","action":"info","address":MINT,"retrieved_ms":123,"cached":False,"token":{"price":0.1}}
         self.gmgn.query.return_value=(200,data)
@@ -196,6 +221,7 @@ class ProtocolFixture(unittest.TestCase):
         ])
         guardian=Mock(); guardian.snapshot.return_value={"ready":True,"paused":False,"allowed":{}}
         market_tools=Mock()
+        market_tools.shrine_preflight.return_value=None
         actual=response(True,{"source":"GMGN","address":MINT,"action":"info","retrieved_ms":1})
         market_tools.dispatch.return_value=actual
         events=[]
