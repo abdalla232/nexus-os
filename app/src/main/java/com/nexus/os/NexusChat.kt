@@ -60,6 +60,9 @@ internal data class ChatModel(val id: String, val efforts: List<String>, val def
 internal class NexusChatState(context: Context) {
     private val prefs = context.getSharedPreferences("nexus_chat_v3", Context.MODE_PRIVATE)
     private val vault = PairingVault(context)
+    var compactChat by mutableStateOf(prefs.getBoolean("compact_chat",true))
+        private set
+    fun setCompactChat(value:Boolean){compactChat=value;prefs.edit().putBoolean("compact_chat",value).apply()}
     var savedPairing by mutableStateOf(vault.hasSaved())
     var wantsConnection by mutableStateOf(prefs.getBoolean("auto_reconnect", savedPairing))
         private set
@@ -419,6 +422,7 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
         }
     }
     val c = MaterialTheme.colorScheme
+    val compact=state.compactChat
     val idle = !state.busy && !state.agentBusy
     val status = when(state.stage){
         "connecting" -> tr("جارٍ الاتصال","Connecting")
@@ -441,12 +445,12 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
             finally{state.busy=false}
         }
     }
-    Column(modifier.padding(bottom=6.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
-        Row(Modifier.fillMaxWidth().heightIn(min=52.dp),verticalAlignment=Alignment.CenterVertically){
+    Column(modifier.padding(bottom=if(compact)2.dp else 6.dp),verticalArrangement=Arrangement.spacedBy(if(compact)2.dp else 4.dp)){
+        Row(Modifier.fillMaxWidth().heightIn(min=if(compact)48.dp else 52.dp),verticalAlignment=Alignment.CenterVertically){
             IconButton(onClick={history=true},enabled=idle){Icon(Icons.Outlined.Menu,tr("المحادثات","Chats"))}
             TextButton(onClick={if(!state.connected)connectionDialog=true else menu=true},modifier=Modifier.weight(1f),enabled=idle){
                 Column(horizontalAlignment=Alignment.Start,modifier=Modifier.weight(1f,false)){
-                    Text("Nexus",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.SemiBold,color=c.onSurface,maxLines=1)
+                    Text("Nexus",style=if(compact)MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,fontWeight=FontWeight.SemiBold,color=c.onSurface,maxLines=1)
                     Text(if(!state.connected)tr("غير متصل","Offline")else if(state.localOnly)tr("محلي","Local")else state.model+" · "+state.effort,
                         color=if(state.connected)c.onSurfaceVariant else c.error,style=MaterialTheme.typography.labelSmall,maxLines=1,overflow=TextOverflow.Ellipsis)
                 }
@@ -460,13 +464,14 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
                     DropdownMenuItem(text={Text(if(state.localOnly)tr("تفعيل Codex","Enable Codex")else tr("محلي فقط","Local only"))},enabled=state.connected&&idle,onClick={menu=false;switchMode()})
                     DropdownMenuItem(text={Text(tr("النموذج والتفكير","Model & reasoning"))},enabled=state.connected&&!state.localOnly,onClick={menu=false;settings=true})
                     DropdownMenuItem(text={Text(tr("الأدوات المحلية","Local tools"))},onClick={menu=false;tools=true})
+                    DropdownMenuItem(text={Text(if(compact)tr("عرض مريح أكبر","Comfortable view")else tr("عرض مدمج","Compact view"))},onClick={state.setCompactChat(!compact);menu=false})
                     HorizontalDivider()
                     DropdownMenuItem(text={Text(tr("الرئيسية","Home"))},onClick={menu=false;onHome()})
                     DropdownMenuItem(text={Text(tr("إعدادات Nexus","Nexus settings"))},onClick={menu=false;onSettings()})
                 }
             }
         }
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(),state=list,verticalArrangement=Arrangement.spacedBy(20.dp),contentPadding=PaddingValues(top=16.dp,bottom=18.dp)){
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(),state=list,verticalArrangement=Arrangement.spacedBy(if(compact)10.dp else 20.dp),contentPadding=PaddingValues(top=if(compact)6.dp else 16.dp,bottom=if(compact)8.dp else 18.dp)){
             if(state.current.turns.isEmpty()&&state.sent.isBlank())item{
                 Column(Modifier.fillMaxWidth().padding(horizontal=14.dp,vertical=28.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(12.dp)){
                     Text(tr("بماذا يمكنني مساعدتك؟","How can I help?"),style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.SemiBold)
@@ -476,20 +481,14 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
             }
             itemsIndexed(state.current.turns){_,turn->
                 Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
-                    TurnCard(turn.user,turn.assistant,arabic,copyUser={clipboard.setText(AnnotatedString(turn.user))}){clipboard.setText(AnnotatedString(ChatPresentation.displayAnswer(turn.assistant)))}
-                    turn.chart?.let{ChatCandleCard(it,arabic)}
-                    if(turn.tools.isNotEmpty()) Column(Modifier.fillMaxWidth().padding(horizontal=14.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
-                        Text(tr("الأدوات المستخدمة","Tools used"),style=MaterialTheme.typography.labelMedium,color=c.onSurfaceVariant)
-                        turn.tools.forEach { entry ->
-                            Text(entry,style=MaterialTheme.typography.bodySmall,color=if(entry.startsWith("✓"))c.onSurfaceVariant else c.error)
-                        }
-                    }
+                    TurnCard(turn.user,turn.assistant,arabic,compact=compact,trace=turn.tools,copyUser={clipboard.setText(AnnotatedString(turn.user))}){clipboard.setText(AnnotatedString(ChatPresentation.displayAnswer(turn.assistant)))}
+                    turn.chart?.let{ChatCandleCard(it,arabic,compact)}
                 }
             }
             if(state.sent.isNotBlank())item{
                 Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
-                    TurnCard(state.sent,state.reply.ifBlank{if(state.busy)status.ifBlank{tr("جارٍ المعالجة…","Working…")}else tr("لا يوجد رد مكتمل","No completed response")},arabic,streaming=state.busy,copyUser={clipboard.setText(AnnotatedString(state.sent))}){clipboard.setText(AnnotatedString(ChatPresentation.displayAnswer(state.reply,state.busy)))}
-                    state.latestChart?.let{ChatCandleCard(it,arabic)}
+                    TurnCard(state.sent,state.reply.ifBlank{if(state.busy)status.ifBlank{tr("جارٍ المعالجة…","Working…")}else tr("لا يوجد رد مكتمل","No completed response")},arabic,streaming=state.busy,compact=compact,copyUser={clipboard.setText(AnnotatedString(state.sent))}){clipboard.setText(AnnotatedString(ChatPresentation.displayAnswer(state.reply,state.busy)))}
+                    state.latestChart?.let{ChatCandleCard(it,arabic,compact)}
                 }
             }
             if(state.toolTrace.isNotEmpty() || state.runningTool.isNotBlank()) item(key="live-tool-trace"){
@@ -534,18 +533,18 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
         if(!state.connected){
             TextButton(onClick={connectionDialog=true},enabled=idle,modifier=Modifier.align(Alignment.CenterHorizontally)){Text(tr("ربط المحرك لإرسال الرسائل","Connect engine to send"))}
         }
-        Surface(Modifier.fillMaxWidth(),shape=RoundedCornerShape(28.dp),color=c.surfaceVariant){
-            Row(Modifier.padding(start=5.dp,end=6.dp,top=5.dp,bottom=5.dp),verticalAlignment=Alignment.Bottom,horizontalArrangement=Arrangement.spacedBy(4.dp)){
+        Surface(Modifier.fillMaxWidth(),shape=RoundedCornerShape(if(compact)20.dp else 28.dp),color=c.surfaceVariant){
+            Row(Modifier.padding(start=if(compact)2.dp else 5.dp,end=if(compact)3.dp else 6.dp,top=if(compact)1.dp else 5.dp,bottom=if(compact)1.dp else 5.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(if(compact)2.dp else 4.dp)){
                 IconButton(onClick={tools=true},enabled=idle){Icon(Icons.Outlined.Add,tr("الأدوات","Tools"),tint=c.onSurfaceVariant)}
                 if(ChatPresentation.isGmgnSnapshot(state.prompt)&&!editSnapshot){
                     Column(Modifier.weight(1f)){
                         Text(tr("بيانات GMGN جاهزة للتحليل","GMGN snapshot ready"),style=MaterialTheme.typography.bodyMedium)
                         TextButton(onClick={editSnapshot=true},enabled=idle){Text(tr("عرض / تحرير","View / edit"))}
                     }
-                }else BasicTextField(value=state.prompt,onValueChange={state.prompt=it.take(4000)},modifier=Modifier.weight(1f).padding(vertical=13.dp),
-                    enabled=idle,minLines=1,maxLines=5,cursorBrush=SolidColor(c.primary),
-                    textStyle=MaterialTheme.typography.bodyLarge.copy(color=c.onSurface,textDirection=if(ChatPresentation.isCommand(state.prompt))TextDirection.Ltr else TextDirection.ContentOrLtr,fontFamily=if(ChatPresentation.isCommand(state.prompt))FontFamily.Monospace else FontFamily.Default),
-                    decorationBox={inner->Box{if(state.prompt.isEmpty())Text(tr("اسأل Nexus","Ask Nexus"),style=MaterialTheme.typography.bodyLarge,color=c.onSurfaceVariant);inner()}})
+                }else BasicTextField(value=state.prompt,onValueChange={state.prompt=it.take(4000)},modifier=Modifier.weight(1f).padding(vertical=if(compact)7.dp else 13.dp),
+                    enabled=idle,minLines=1,maxLines=if(compact)4 else 5,cursorBrush=SolidColor(c.primary),
+                    textStyle=(if(compact)MaterialTheme.typography.bodyMedium.copy(fontSize=14.sp,lineHeight=21.sp) else MaterialTheme.typography.bodyLarge).copy(color=c.onSurface,textDirection=if(ChatPresentation.isCommand(state.prompt))TextDirection.Ltr else TextDirection.ContentOrLtr,fontFamily=if(ChatPresentation.isCommand(state.prompt))FontFamily.Monospace else FontFamily.Default),
+                    decorationBox={inner->Box{if(state.prompt.isEmpty())Text(tr("اسأل Nexus","Ask Nexus"),style=if(compact)MaterialTheme.typography.bodyMedium.copy(fontSize=14.sp) else MaterialTheme.typography.bodyLarge,color=c.onSurfaceVariant);inner()}})
                 if(state.busy&&state.connected&&state.sent.isNotBlank()&&state.requestId.isNotBlank()){
                     FilledIconButton(modifier=Modifier.size(48.dp),enabled=!state.stopping&&state.stage!="connecting",onClick={
                         state.stopping=true;scope.launch{
@@ -676,31 +675,45 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
 }
 
 @Composable
-private fun TurnCard(user:String,answer:String,arabic:Boolean,streaming:Boolean=false,copyUser:()->Unit,copy:()->Unit){
+private fun TurnCard(user:String,answer:String,arabic:Boolean,streaming:Boolean=false,compact:Boolean=true,trace:List<String> = emptyList(),copyUser:()->Unit,copy:()->Unit){
     val visible=ChatPresentation.displayAnswer(answer,streaming)
     val snapshot=remember(user){ChatPresentation.isGmgnSnapshot(user)}
     val c=MaterialTheme.colorScheme
     var inspectUser by remember(user){mutableStateOf(false)}
+    var showTrace by remember(user,answer){mutableStateOf(false)}
     if(inspectUser)AlertDialog(onDismissRequest={inspectUser=false},title={Text(if(arabic)"البيانات الأصلية"else "Original data")},text={
         Column(Modifier.heightIn(max=360.dp).verticalScroll(rememberScrollState())){TechnicalText(user)}
     },confirmButton={TextButton(onClick={inspectUser=false}){Text(if(arabic)"إغلاق"else "Close")}},dismissButton={TextButton(onClick=copyUser){Text(if(arabic)"نسخ"else "Copy")}})
-    Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(14.dp)){
-        Surface(Modifier.widthIn(max=520.dp).fillMaxWidth(.87f).align(Alignment.End),shape=RoundedCornerShape(24.dp),color=c.surfaceVariant){
-            Column(Modifier.padding(horizontal=16.dp,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+    Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(if(compact)7.dp else 14.dp)){
+        Surface(Modifier.align(Alignment.End).widthIn(max=520.dp).fillMaxWidth(if(compact).84f else .87f).then(if(compact)Modifier.wrapContentWidth(Alignment.End)else Modifier),shape=RoundedCornerShape(if(compact)16.dp else 24.dp),color=c.surfaceVariant){
+            Column(Modifier.padding(horizontal=if(compact)11.dp else 16.dp,vertical=if(compact)8.dp else 12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
                 if(snapshot){
                     Text(if(arabic)"تحليل بيانات GMGN"else "Analyze GMGN snapshot",fontWeight=FontWeight.SemiBold,style=MaterialTheme.typography.bodyLarge)
                     Text("GMGN · "+(ChatPresentation.snapshotAction(user)?:"snapshot"),style=MaterialTheme.typography.labelSmall,color=c.onSurfaceVariant)
                     TextButton(onClick={inspectUser=true}){Text(if(arabic)"عرض البيانات"else "View data")}
-                }else SelectionContainer{ConversationText(user)}
+                }else SelectionContainer{
+                    if(compact)Text(user,style=MaterialTheme.typography.bodyMedium.copy(fontSize=14.sp,lineHeight=21.sp,textDirection=if(ChatPresentation.isCommand(user))TextDirection.Ltr else TextDirection.ContentOrLtr,fontFamily=if(ChatPresentation.isCommand(user))FontFamily.Monospace else FontFamily.Default))
+                    else ConversationText(user)
+                }
             }
         }
-        Column(Modifier.fillMaxWidth().padding(horizontal=6.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+        Column(Modifier.fillMaxWidth().padding(horizontal=if(compact)2.dp else 6.dp),verticalArrangement=Arrangement.spacedBy(if(compact)2.dp else 8.dp)){
             SelectionContainer{
-                NexusAnswerText(visible.ifBlank{if(arabic)"اقتراح مهمة"else "Task proposal"})
+                NexusAnswerText(visible.ifBlank{if(arabic)"اقتراح مهمة"else "Task proposal"},compact)
             }
             if(!streaming)Row(verticalAlignment=Alignment.CenterVertically){
                 IconButton(onClick=copy,enabled=visible.isNotBlank()){Icon(Icons.Outlined.ContentCopy,if(arabic)"نسخ الرد"else "Copy answer",modifier=Modifier.size(19.dp),tint=c.onSurfaceVariant)}
                 IconButton(onClick=copyUser){Icon(Icons.Outlined.Description,if(arabic)"نسخ الطلب"else "Copy prompt",modifier=Modifier.size(19.dp),tint=c.onSurfaceVariant)}
+                if(trace.isNotEmpty()){
+                    val failures=trace.count{!it.startsWith("✓")}
+                    TextButton(onClick={showTrace=!showTrace},modifier=Modifier.weight(1f,false),contentPadding=PaddingValues(horizontal=4.dp,vertical=0.dp)){
+                        Text((if(arabic)"الأدوات "else "Tools ")+trace.size+(if(failures>0)" · ✗ "+failures else " · ✓"),style=MaterialTheme.typography.labelSmall,color=if(failures>0)c.error else c.onSurfaceVariant,maxLines=1)
+                        Icon(Icons.Outlined.KeyboardArrowDown,null,modifier=Modifier.size(14.dp))
+                    }
+                }
+            }
+            if(trace.isNotEmpty()&&(showTrace||!compact))Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(2.dp)){
+                trace.forEach{entry->Text(entry,style=MaterialTheme.typography.labelSmall.copy(textDirection=TextDirection.Ltr),color=if(entry.startsWith("✓"))c.onSurfaceVariant else c.error)}
             }
         }
     }
