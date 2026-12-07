@@ -10,10 +10,12 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from nexus_market.shrine_live import ShrineLive, ms
 from nexus_market.market import Trade
+from nexus_market.shrine_chart import history_bars, native_chart
+from nexus_market.providers import WSOL
 
-MINT="So11111111111111111111111111111111111111112"
-POOL="11111111111111111111111111111111"
-OTHER="TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+MINT="CiYjMv6g6QvsAExDtdpcHPraCcZPRNu28Fad4ekEETCH"
+POOL="GjEKrkpqLEyWAH8spViksbdXsQBJA3tBsihwih4MEbNn"
+OTHER="3NZ9JMVBmGAqocybic2c7LQCJScmgsAZ6vQqTDzcqmJh"
 
 class ShrineLiveTests(unittest.TestCase):
     def setUp(self):
@@ -21,7 +23,7 @@ class ShrineLiveTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.guardian=SimpleNamespace(lock=threading.RLock(),path="ready",paused=False,failed=False)
         self.gmgn=Mock()
-        self.verify=Mock()
+        self.verify=Mock(return_value=dict(mint=MINT,pool=POOL,quote_mint=OTHER,token_first=True))
         self.service=ShrineLive(self.gmgn,self.guardian,Path(self.temp.name)/"prints.db",True,self.verify)
     def test_owner_approval_and_mint_limit(self):
         with self.assertRaises(ValueError):self.service.handle("start",{"mints":[MINT],"approved":False})
@@ -39,6 +41,7 @@ class ShrineLiveTests(unittest.TestCase):
         with patch("nexus_market.shrine_live.job_gate",return_value=True):
             self.assertEqual(self.service.discover([MINT]),{POOL:MINT})
             self.verify.assert_called_once_with(MINT,POOL)
+            self.assertEqual(self.service.quote_mints[MINT],OTHER)
             self.gmgn.query.return_value=(200,{"identity_verified":True,"address":OTHER,"token":{"platform":"Pump.fun","pool_address":POOL}})
             with self.assertRaisesRegex(ValueError,"GMGN_IDENTITY"):self.service.discover([MINT])
     def test_deduplicated_archive_exact_pool(self):
@@ -67,10 +70,66 @@ class ShrineLiveTests(unittest.TestCase):
         self.service.mints=[MINT]
         self.service.history[MINT]=[trade]
         self.service.pools[MINT]=POOL
+        self.service.quote_mints[MINT]=WSOL
         _,row=self.service.handle("status",{"mint":MINT,"frame":1})
         self.assertFalse(row["monitors"][0]["fresh"])
         self.assertEqual(row["monitors"][0]["price_sol"],0.001)
         self.assertEqual(len(row["monitors"][0]["chart"]["candles"]),1)
+
+    def test_non_sol_quote_never_reported_as_sol(self):
+        now=ms()
+        trade=Trade("example",MINT,POOL,OTHER,True,now-2000,now-1900,10.,0.01)
+        self.service.mints=[MINT]
+        self.service.history[MINT]=[trade]
+        self.service.pools[MINT]=POOL
+        self.service.quote_mints[MINT]=OTHER
+        _,row=self.service.handle("status",{"mint":MINT,"frame":1})
+        monitor=row["monitors"][0]
+        self.assertIsNone(monitor["price_sol"])
+        self.assertEqual(monitor["price_quote"],0.001)
+        self.assertEqual(monitor["quote_mint"],OTHER)
+        self.assertEqual(monitor["chart"]["quote_mint"],OTHER)
+        self.assertEqual(monitor["evidence"]["amount_unit"],OTHER)
+
+    def test_history_rejects_zero_partial_and_future_candles(self):
+        now=1796615153000
+        data=[
+            [1796615149000,0,0,0,0,0],
+            [1796615150000,1.0596738422264044e-8,1.0769448978025334e-8,
+                1.0596738422264044e-8,1.0644201202145192e-8,0.0020234999999999997],
+            [1796615151000,1e-8,1.1e-8,0,0,0.001],
+            [1796615153000,1e-8,1.1e-8,1e-8,1.1e-8,0.001]
+        ]
+        seed=history_bars(data,now)
+        self.assertEqual(list(seed),[1796615150000])
+        self.assertEqual(seed[1796615150000]["origin"],"HISTORY")
+        chart=native_chart([],seed,now,1,OTHER)
+        self.assertEqual(len(chart["candles"]),1)
+        self.assertEqual(chart["missing_count"],59)
+        self.assertNotIn("volume_quote",chart["candles"][0])
+
+    def test_history_and_trade_overlap_never_double_count(self):
+        now=1796615155000
+        t=now-3000
+        seed=history_bars([[t,1.,2.,1.,2.,3.]],now)
+        old=Trade("old",MINT,POOL,OTHER,True,t,t+100,1.,5.)
+        live=Trade("new",MINT,POOL,OTHER,True,t+1000,t+1100,2.,4.)
+        chart=native_chart([old,live],seed,now,1,OTHER)
+        self.assertEqual(len(chart["candles"]),2)
+        self.assertEqual(chart["candles"][0]["close"],2.)
+        self.assertEqual(chart["candles"][1]["volume_quote"],4.)
+        self.assertNotIn("volume_quote",chart["candles"][0])
+        aggregate=native_chart([old,live],seed,now,5,OTHER)
+        self.assertEqual(aggregate["candles"][0]["origin"],"MIXED")
+        self.assertNotIn("volume_quote",aggregate["candles"][0])
+
+    def test_reversed_pool_denied_without_false_quote(self):
+        self.service.expires=time.monotonic()+10
+        self.verify.return_value=dict(mint=MINT,pool=POOL,quote_mint=OTHER,token_first=False)
+        self.gmgn.query.return_value=(200,{"identity_verified":True,"address":MINT,"token":{"platform":"Pump.fun","pool_address":POOL}})
+        with patch("nexus_market.shrine_live.job_gate",return_value=True):
+            with self.assertRaisesRegex(ValueError,"POOL_REVERSED_UNSUPPORTED"):
+                self.service.discover([MINT])
 
 if __name__=="__main__":
     unittest.main()
