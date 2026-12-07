@@ -121,6 +121,31 @@ class ShrineLiveTests(unittest.TestCase):
         self.assertEqual(monitor["chart"]["quote_mint"],OTHER)
         self.assertEqual(monitor["evidence"]["amount_unit"],OTHER)
 
+    def test_filtered_snapshot_keeps_exact_mint_pool_frame_and_stale_state(self):
+        now=1796615155000
+        self.service.mints=[MINT,OTHER]
+        self.service.pools={MINT:POOL,OTHER:MINT}
+        self.service.quote_mints={MINT:OTHER,OTHER:WSOL}
+        self.service.history={MINT:[Trade("old",MINT,POOL,OTHER,True,now-6000,now-5900,10.,0.01)],
+                              OTHER:[Trade("other",OTHER,MINT,POOL,True,now-1000,now-900,10.,10.)]}
+        self.service.worker=Mock()
+        self.service.worker.is_alive.return_value=True
+        self.service.connected={MINT:now-10000,OTHER:now-10000}
+        with patch("nexus_market.shrine_live.ms",return_value=now):
+            for frame in (1,5,15,30):
+                _, row=self.service.handle("status",{"mint":MINT,"frame":frame})
+                self.assertTrue(row["read_only"])
+                self.assertEqual(row["source"],"SHRINE_LIVE")
+                self.assertEqual(len(row["monitors"]),1)
+                monitor=row["monitors"][0]
+                self.assertEqual((monitor["mint"],monitor["pool"],monitor["quote_mint"]),(MINT,POOL,OTHER))
+                self.assertEqual(monitor["chart"]["step_ms"],frame*1000)
+                self.assertEqual(monitor["price_age_ms"],6000)
+                self.assertFalse(monitor["fresh"])
+                self.assertIsNone(monitor["price_sol"])
+            _, row=self.service.handle("status",{"mint":POOL,"frame":1})
+            self.assertEqual(row["monitors"],[])
+
     def test_history_rejects_zero_partial_and_future_candles(self):
         now=1796615153000
         data=[

@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest.mock import patch, Mock
 
 from nexus_market.providers import (POOL_DISCRIMINATOR,PUMPSWAP,TOKEN_PROGRAMS,
-    WSOL,base58,inspect_pool,verify_pool,quote_reserves)
+    WSOL,base58,inspect_pool,verify_pool,quote_reserves,PoolMintError)
 from nexus_market.engine import MarketEngine
 from nexus_market.ledger import Ledger
 from nexus_market.mission import finalize_mission, mission_status
@@ -43,6 +43,32 @@ class QuoteMissionTests(unittest.TestCase):
             inspect_pool(VA,POOL,lambda *a:account())
         with self.assertRaisesRegex(ValueError,"POOL_MINT"):
             verify_pool(MINT,POOL,lambda *a:account())
+
+    def test_pool_failure_reasons_keep_existing_error_code(self):
+        cases = [
+            (inspect_pool, VA, False, "SELECTED_MINT_NOT_IN_POOL"),
+            (verify_pool, MINT, False, "NON_SOL_QUOTE_UNSUPPORTED"),
+            (verify_pool, MINT, True, "REVERSED_POOL_UNSUPPORTED"),
+        ]
+        for check, mint, reverse, reason in cases:
+            with self.subTest(reason=reason), self.assertRaises(PoolMintError) as caught:
+                check(mint, POOL, lambda *a: account(reverse))
+            self.assertEqual(str(caught.exception), "POOL_MINT")
+            self.assertEqual(caught.exception.reason, reason)
+
+    def test_paper_discovery_reports_failed_pool_without_admitting_it(self):
+        with tempfile.TemporaryDirectory() as root:
+            gmgn = Mock()
+            gmgn.query.return_value = (200, {"identity_verified": True, "address": MINT,
+                "token": {"platform": "pool_pump_amm", "pool_address": POOL}})
+            engine = MarketEngine(gmgn, Mock(), Path(root), enabled=True)
+            with patch.object(engine, "running", return_value=True), patch(
+                "nexus_market.engine.verify_pool", side_effect=PoolMintError("NON_SOL_QUOTE_UNSUPPORTED")
+            ), self.assertRaises(PoolMintError):
+                engine.discover([MINT], 100)
+            self.assertEqual(engine.failure, {"stage": "SOLANA_RPC", "code": "POOL_MINT",
+                "reason": "NON_SOL_QUOTE_UNSUPPORTED", "mint": MINT, "pool": POOL})
+            self.assertEqual(engine.gmgn_context, {})
 
     def test_native_quote_units_and_vault_mismatch(self):
         pool=inspect_pool(MINT,POOL,lambda *a:account(True))

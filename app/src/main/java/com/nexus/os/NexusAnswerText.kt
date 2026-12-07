@@ -15,9 +15,33 @@ import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.ContentCopy
+import org.json.JSONObject
+import org.json.JSONArray
+import org.json.JSONTokener
 
 // Render a bounded subset of Markdown without executing HTML or opening links.
 private data class AnswerBlock(val kind:String,val text:String)
+
+// Only fold a complete, standalone JSON value. Unfinished streaming data and
+// ordinary prose remain visible, and the original answer is never mutated.
+private fun jsonBlock(raw:String): String? = runCatching {
+    val trimmed = raw.trim()
+    if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return@runCatching null
+    val input = JSONTokener(trimmed)
+    val value = input.nextValue()
+    if (input.nextClean() != '\u0000') return@runCatching null
+    // Keep exact source characters, including price precision and key order.
+    when(value) {
+        is JSONObject, is JSONArray -> raw
+        else -> null
+    }
+}.getOrNull()
 
 private fun answerBlocks(source:String):List<AnswerBlock>{
     val blocks=mutableListOf<AnswerBlock>()
@@ -29,7 +53,32 @@ private fun answerBlocks(source:String):List<AnswerBlock>{
             paragraph.clear()
         }
     }
-    source.lines().forEach{line->
+    val lines=source.lines()
+    var index=0
+    while(index<lines.size){
+        val line=lines[index]
+        if(!code && (line.trimStart().startsWith("{") || line.trimStart().startsWith("["))){
+            val candidate=StringBuilder()
+            var match:String?=null
+            var last=index
+            // Bounded search supports multiline JSON without swallowing prose.
+            for(end in index until minOf(lines.size,index+80)){
+                if(end>index)candidate.append('\n')
+                candidate.append(lines[end])
+                if(candidate.length>16000)break
+                val tail=lines[end].trimEnd()
+                if(tail.endsWith("}")||tail.endsWith("]")){
+                    match=jsonBlock(candidate.toString())
+                    if(match!=null){last=end;break}
+                }
+            }
+            if(match!=null){
+                flush()
+                blocks.add(AnswerBlock("json",match))
+                index=last+1
+                continue
+            }
+        }
         when{
             line.trimStart().startsWith("\u0060\u0060\u0060")->{
                 flush();code=!code
@@ -41,18 +90,20 @@ private fun answerBlocks(source:String):List<AnswerBlock>{
             }
             else->paragraph.add(line)
         }
+        index++
     }
     flush()
     return blocks
 }
 
 @Composable
-internal fun NexusAnswerText(source:String,compact:Boolean=false){
+internal fun NexusAnswerText(source:String,compact:Boolean=false,arabic:Boolean=false){
     val blocks=remember(source){answerBlocks(source)}
     val color=MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(if(compact)6.dp else 12.dp)){
         blocks.forEach{block->
             when(block.kind){
+                "json"->JsonAnswerCard(block.text,arabic)
                 "code"->Surface(Modifier.fillMaxWidth(),shape=RoundedCornerShape(if(compact)8.dp else 12.dp),color=color.surfaceVariant){
                     Text(block.text,Modifier.horizontalScroll(rememberScrollState()).padding(if(compact)8.dp else 12.dp),style=MaterialTheme.typography.bodySmall.copy(fontFamily=FontFamily.Monospace,textDirection=TextDirection.Ltr),color=color.onSurface)
                 }
@@ -77,6 +128,29 @@ internal fun NexusAnswerText(source:String,compact:Boolean=false){
                     Text(styled,Modifier.fillMaxWidth(),style=style.copy(textDirection=TextDirection.ContentOrLtr),color=color.onSurface)
                 }
             }
+        }
+    }
+}
+
+
+@Composable
+private fun JsonAnswerCard(value:String,arabic:Boolean){
+    val c=MaterialTheme.colorScheme
+    val clipboard=LocalClipboardManager.current
+    var expanded by remember(value){mutableStateOf(false)}
+    Surface(Modifier.fillMaxWidth(),shape=RoundedCornerShape(14.dp),color=c.surfaceVariant.copy(alpha=.65f)){
+        Column(Modifier.padding(8.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                TextButton(onClick={expanded=!expanded},modifier=Modifier.weight(1f)){
+                    Text(if(arabic) "بيانات منظمة · JSON" else "Structured data · JSON",style=MaterialTheme.typography.labelLarge)
+                    Icon(Icons.Outlined.KeyboardArrowDown,if(arabic)"عرض أو طي البيانات" else "Toggle data",modifier=Modifier.size(18.dp))
+                }
+                IconButton(onClick={clipboard.setText(AnnotatedString(value))}){
+                    Icon(Icons.Outlined.ContentCopy,if(arabic)"نسخ البيانات" else "Copy data",modifier=Modifier.size(18.dp))
+                }
+            }
+            if(expanded)Text(value,Modifier.horizontalScroll(rememberScrollState()).padding(8.dp),
+                style=MaterialTheme.typography.bodySmall.copy(fontFamily=FontFamily.Monospace,textDirection=TextDirection.Ltr),color=c.onSurface)
         }
     }
 }

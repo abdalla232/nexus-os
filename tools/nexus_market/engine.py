@@ -20,7 +20,7 @@ from nexus_supervisor import job_gate
 from nexus_social_auto import SessionSocial
 from .ledger import Ledger, ORDER_CENTS, FEE, SLIPPAGE, cents, decimal
 from .market import FRAMES, MAX_AGE, STRATEGIES, candles, evidence, invalidation, shrine_trade, signal, trade_order
-from .providers import liquidity_sample, reserves, usd_rate, verify_pool, inspect_pool, quote_reserves, WSOL
+from .providers import liquidity_sample, reserves, usd_rate, verify_pool, inspect_pool, quote_reserves, WSOL, PoolMintError
 from .research import codex_brief, experiment
 from .review import session_report, review_brief
 from .mission import GOALS, security_check, mission_status, finalize_mission
@@ -298,9 +298,13 @@ class MarketEngine:
             row["mark_usd"] = marks.get(row["mint"])
         monitors = []
         for address, (rows, summary, liquidity, connected) in self.market.items():
+            latest_trade = max(rows, key=trade_order, default=None)
+            age_ms = now-latest_trade.event_ms if latest_trade is not None else None
             item = dict(mint=address, evidence=summary, rpc=liquidity, connected=connected,
                         gmgn=self.gmgn_context.get(address), audit=self.audit_results.get(address),
-                        social=self.social.snapshot(address))
+                        social=self.social.snapshot(address), price_age_ms=age_ms,
+                        fresh=bool(connected and self.active() and not self.stop.is_set()
+                                   and age_ms is not None and 0 <= age_ms <= MAX_AGE))
             if address == (mint or next(iter(self.market))):
                 item["chart"] = candles(rows, now, frame)
                 if snapshot["mission"] is not None:
@@ -352,14 +356,20 @@ class MarketEngine:
                     or not self.running(end)):
                 raise ValueError("GMGN_IDENTITY")
             pool_address = recovered[mint]["pool"] if mint in recovered else token.get("pool_address")
-            if self.mission_goal is not None:
-                inspected=inspect_pool(mint,pool_address)
-                if inspected["quote_mint"]==WSOL and inspected["token_first"]:
-                    pool=dict(mint=mint,pool=pool_address,base_vault=inspected["base_vault"],sol_vault=inspected["quote_vault"],verified_slot=inspected["verified_slot"])
+            try:
+                if self.mission_goal is not None:
+                    inspected=inspect_pool(mint,pool_address)
+                    if inspected["quote_mint"]==WSOL and inspected["token_first"]:
+                        pool=dict(mint=mint,pool=pool_address,base_vault=inspected["base_vault"],sol_vault=inspected["quote_vault"],verified_slot=inspected["verified_slot"])
+                    else:
+                        pool=inspected
                 else:
-                    pool=inspected
-            else:
-                pool = verify_pool(mint, pool_address)
+                    pool = verify_pool(mint, pool_address)
+            except PoolMintError as exc:
+                with self.lock:
+                    self.failure = {"stage":"SOLANA_RPC","code":"POOL_MINT",
+                                    "reason":exc.reason,"mint":mint,"pool":pool_address}
+                raise
             if pool["pool"] in pools:
                 raise ValueError("POOL_DUPLICATE")
             pools[pool["pool"]] = pool
