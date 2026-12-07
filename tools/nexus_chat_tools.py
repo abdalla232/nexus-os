@@ -194,7 +194,7 @@ def chart_event(name, args, result):
     else:
         return None
     rows = chart.get("candles")
-    if not valid_mint(mint) or not isinstance(rows, list) or not 1 <= len(rows) <= 60:
+    if not valid_mint(mint) or not isinstance(rows, list) or not 0 <= len(rows) <= 60 or (not rows and not (source=="SHRINE" and isinstance(chart.get("forming"),dict))):
         return None
     keys = ("frame","step_ms","expected_count","window_start_ms","window_end_ms","missing_count","candles")
     if any(k not in chart for k in keys):
@@ -202,6 +202,8 @@ def chart_event(name, args, result):
     projected = {k:chart[k] for k in keys}
     if source == "SHRINE":
         projected["forming"] = chart.get("forming")
+        if valid_mint(chart.get("quote_mint")):
+            projected.update(quote_mint=chart["quote_mint"],volume_unit=chart.get("volume_unit"),history_volume_unit=chart.get("history_volume_unit"),coverage=chart.get("coverage"))
     event = {"type":"chart","source":source,"mint":mint,"retrieved_ms":retrieved,"cached":cached,"data":projected}
     if len(json.dumps(event, allow_nan=False).encode("utf-8")) > 24000:
         return None
