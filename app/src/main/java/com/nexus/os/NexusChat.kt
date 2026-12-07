@@ -62,7 +62,7 @@ internal class NexusChatState(context: Context) {
     private val vault = PairingVault(context)
     var compactChat by mutableStateOf(prefs.getBoolean("compact_chat",true))
         private set
-    fun setCompactChat(value:Boolean){compactChat=value;prefs.edit().putBoolean("compact_chat",value).apply()}
+    fun updateChatDensity(value:Boolean){compactChat=value;prefs.edit().putBoolean("compact_chat",value).apply()}
     var savedPairing by mutableStateOf(vault.hasSaved())
     var wantsConnection by mutableStateOf(prefs.getBoolean("auto_reconnect", savedPairing))
         private set
@@ -464,7 +464,7 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
                     DropdownMenuItem(text={Text(if(state.localOnly)tr("تفعيل Codex","Enable Codex")else tr("محلي فقط","Local only"))},enabled=state.connected&&idle,onClick={menu=false;switchMode()})
                     DropdownMenuItem(text={Text(tr("النموذج والتفكير","Model & reasoning"))},enabled=state.connected&&!state.localOnly,onClick={menu=false;settings=true})
                     DropdownMenuItem(text={Text(tr("الأدوات المحلية","Local tools"))},onClick={menu=false;tools=true})
-                    DropdownMenuItem(text={Text(if(compact)tr("عرض مريح أكبر","Comfortable view")else tr("عرض مدمج","Compact view"))},onClick={state.setCompactChat(!compact);menu=false})
+                    DropdownMenuItem(text={Text(if(compact)tr("عرض مريح أكبر","Comfortable view")else tr("عرض مدمج","Compact view"))},onClick={state.updateChatDensity(!compact);menu=false})
                     HorizontalDivider()
                     DropdownMenuItem(text={Text(tr("الرئيسية","Home"))},onClick={menu=false;onHome()})
                     DropdownMenuItem(text={Text(tr("إعدادات Nexus","Nexus settings"))},onClick={menu=false;onSettings()})
