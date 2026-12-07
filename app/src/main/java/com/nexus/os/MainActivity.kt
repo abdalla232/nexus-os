@@ -172,7 +172,7 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
             val background=if(dark) listOf(androidx.compose.ui.graphics.lerp(colors.background,colors.primary,.055f),colors.background,colors.background)
             else listOf(androidx.compose.ui.graphics.lerp(colors.background,colors.primary,.13f),colors.surface,androidx.compose.ui.graphics.lerp(colors.background,colors.primary,.16f))
             val chatBackground=if(dark) androidx.compose.ui.graphics.Color(0xff141414) else androidx.compose.ui.graphics.Color(0xfffcfcfc)
-            Column(Modifier.fillMaxSize().background(if(screen=="ai")Brush.verticalGradient(listOf(chatBackground,chatBackground))else Brush.verticalGradient(background)).safeDrawingPadding().imePadding().padding(horizontal=if(compact)12.dp else 16.dp)) {
+            Column(Modifier.fillMaxSize().background(if(screen=="ai")Brush.verticalGradient(listOf(chatBackground,chatBackground))else Brush.verticalGradient(background)).safeDrawingPadding().imePadding().padding(horizontal=if(screen=="ai"&&bridge.compactChat)8.dp else if(compact)12.dp else 16.dp)) {
                 if(screen!="ai") Row(Modifier.fillMaxWidth().padding(vertical=if(compact)6.dp else 12.dp),verticalAlignment=Alignment.CenterVertically) {
                     if(screen!="home") NexusHeaderAction(Icons.AutoMirrored.Outlined.ArrowBack,tr("رجوع","Back")){backDispatcher?.onBackPressed() ?: goBack()}
                     else Surface(Modifier.size(46.dp),shape=MaterialTheme.shapes.medium,color=colors.primaryContainer,border=androidx.compose.foundation.BorderStroke(1.dp,colors.primary.copy(alpha=.45f))){Box(contentAlignment=Alignment.Center){Text("N",fontSize=27.sp,fontWeight=FontWeight.Bold,color=colors.primary)}}
@@ -285,7 +285,7 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                             NexusSection(tr("النظام","System"))
                             ModuleRow("system",tr("موارد الجهاز","Device resources"),tr("الذاكرة والمراقبة","Memory and monitoring"),Icons.Outlined.Memory){navigate("system")}
                             ModuleRow("recovery",tr("النسخ والاستعادة","Backup and recovery"),tr("البيانات المدعومة","Supported data"),Icons.Outlined.Restore){navigate("recovery")}
-                            ModuleRow("updates",tr("حول الإصدار","About this release"),"Build 51 · com.nexus.os.preview",Icons.Outlined.Info){navigate("updates")}
+                            ModuleRow("updates",tr("حول الإصدار","About this release"),"Build 52 · com.nexus.os.preview",Icons.Outlined.Info){navigate("updates")}
                         }
                         "tasks" -> {
                             Glass(Modifier.fillMaxWidth()) {
@@ -355,7 +355,7 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                             }else false
                         }
                         "updates" -> Glass(Modifier.fillMaxWidth()) {
-                            Text("V0.23.7 — On-demand X · Build 51",style=MaterialTheme.typography.titleLarge)
+                            Text("V0.23.8 — Compact Chat · Build 52",style=MaterialTheme.typography.titleLarge)
                             Text(tr("التثبيت يدوي؛ لا تحديث تلقائي. استعمل الاستعادة للنسخ المدعومة.","Manual installation; no automatic updater. Use Recovery for supported backups."))
                             OutlinedButton(onClick={navigate("recovery")}){Text(tr("الاستعادة","Recovery"))}
                         }
