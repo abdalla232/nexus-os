@@ -277,6 +277,53 @@ private fun marketLabel(value: String, arabic: Boolean): String {
     var fallback by remember(state.token,fallbackMint){mutableStateOf<JSONObject?>(null)}
     var fallbackBusy by remember(state.token,fallbackMint){mutableStateOf(false)}
     var fallbackError by remember(state.token,fallbackMint){mutableStateOf("")}
+    // Independent Shrine observer is display-only; never feed its quotes into paper execution.
+    var shrineSnapshot by remember(state.token, fallbackMint, frame) { mutableStateOf<JSONObject?>(null) }
+    var shrineError by remember(state.token, fallbackMint, frame) { mutableStateOf("") }
+    var shrineBusy by remember(state.token) { mutableStateOf(false) }
+    val paperChartAvailable = selected?.optJSONObject("chart")?.optLong("step_ms") == frame * 1000L
+    LaunchedEffect(state.connected, state.token, foreground, page, fallbackMint, frame, paperChartAvailable, shrineBusy) {
+        if (!state.connected || !foreground || page != AutoPage.TERMINAL || !validSolanaMint(fallbackMint) || paperChartAvailable || shrineBusy) {
+            shrineSnapshot = null
+            return@LaunchedEffect
+        }
+        while (isActive) {
+            try {
+                val result = marketBridgeRequest(state.token, "shrine/status", JSONObject().put("mint", fallbackMint).put("frame", frame))
+                shrineSnapshot = result.takeIf { it.optString("source") == "SHRINE_LIVE" && it.optBoolean("read_only") }
+                shrineError = ""
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                shrineSnapshot = null
+                shrineError = if (e is GmgnFailure) e.code else gmgnMessage(e, arabic)
+            }
+            delay(if (shrineSnapshot?.optBoolean("active") == true) 1500L else 4000L)
+        }
+    }
+    val shrineMonitor = shrineSnapshot?.rows("monitors")?.firstOrNull {
+        it.optString("mint") == fallbackMint && validSolanaMint(it.optString("quote_mint")) && validSolanaMint(it.optString("pool"))
+    }
+    val shrineQuote = shrineMonitor?.optString("quote_mint").orEmpty()
+    val shrineChart = shrineMonitor?.optJSONObject("chart")?.takeIf {
+        it.optLong("step_ms") == frame * 1000L && it.optString("quote_mint") == shrineQuote &&
+            (it.rows("candles").isNotEmpty() || it.optJSONObject("forming") != null)
+    }
+    fun startShrineObservation() {
+        if (shrineBusy || busy || active || !foreground || !state.connected ||
+            !validSolanaMint(fallbackMint) || shrineSnapshot?.optBoolean("enabled") != true ||
+            shrineSnapshot?.optBoolean("active") != false) return
+        shrineBusy = true
+        shrineError = ""
+        val mint = fallbackMint
+        val token = state.token
+        scope.launch {
+            try {
+                marketBridgeRequest(token, "shrine/start", JSONObject().put("mints", JSONArray(listOf(mint))).put("approved", true))
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { shrineError = if (e is GmgnFailure) e.code else gmgnMessage(e, arabic) }
+            finally { shrineBusy = false }
+        }
+    }
     val evidence = selected?.optJSONObject("evidence")
     val rpc = selected?.optJSONObject("rpc")
     val gmgn = selected?.optJSONObject("gmgn")
@@ -401,7 +448,20 @@ private fun marketLabel(value: String, arabic: Boolean): String {
                 recent != null -> tr("Shrine · آخر إغلاق مسجّل", "Shrine · last recorded close")
                 else -> tr("Shrine · السعر غير متاح", "Shrine · price unavailable")
             }
-            MarketPrice(recent?.marketDecimal("close"), "SOL", source, arabic)
+            if (chart != null) {
+                MarketPrice(recent?.marketDecimal("close"), "SOL", source, arabic)
+            } else if (shrineMonitor != null) {
+                val observed = shrineMonitor.marketDecimal("price_quote")
+                val recorded = shrineChart?.optJSONObject("forming") ?: shrineChart?.rows("candles")?.lastOrNull()
+                val observedSource = when {
+                    observed == null -> tr("Shrine · آخر إغلاق مسجل، إن توفر", "Shrine · last recorded close, if available")
+                    shrineSnapshot?.optBoolean("active") == true && shrineMonitor.optBoolean("connected") && shrineMonitor.optBoolean("fresh") -> tr("Shrine · صفقة مرصودة حديثاً", "Shrine · fresh observed trade")
+                    else -> tr("Shrine · آخر صفقة مسجلة", "Shrine · last recorded trade")
+                }
+                MarketPrice(observed ?: recorded?.marketDecimal("close"), nativeQuoteLabel(shrineQuote), observedSource, arabic)
+            } else {
+                MarketPrice(null, "—", source, arabic)
+            }
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf(1,5,15,30).forEach { seconds ->
@@ -411,6 +471,19 @@ private fun marketLabel(value: String, arabic: Boolean): String {
             if (chart != null) {
                 key(selectedMint, frame) {
                     AutoCandleChart(chart, arabic, evidence?.value("vwap"), if(frame==15)idea else null, paperFills = chartFills)
+                }
+            } else if (shrineChart != null) {
+                Text(tr("Shrine Live · رصد مستقل للقراءة فقط · لا تنفيذ ورقي", "Shrine Live · independent read-only observation · no paper execution"), style = MaterialTheme.typography.labelMedium)
+                key(fallbackMint, frame, shrineQuote) {
+                    AutoCandleChart(shrineChart, arabic, null)
+                }
+                if (failure?.optString("code") == "POOL_MINT") {
+                    Text(tr("تنفيذ المحرك الورقي غير مدعوم لهذا المجمع. الرصد لا يغيّر هذا القيد.", "Paper execution is unsupported for this pool. Observation does not change this restriction."), style = MaterialTheme.typography.bodySmall)
+                }
+                if (shrineSnapshot?.optBoolean("active") != true) {
+                    OutlinedButton(onClick = ::startShrineObservation, enabled = enabled && !active && !shrineBusy && shrineSnapshot?.optBoolean("enabled") == true) {
+                        Text(tr("بدء رصد Shrine فقط", "Start Shrine observation only"))
+                    }
                 }
             } else {
                 Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
@@ -425,6 +498,15 @@ private fun marketLabel(value: String, arabic: Boolean): String {
                             style = MaterialTheme.typography.bodySmall)
                         if(failure!=null)Text(listOf(failure.optString("stage"),failure.optString("code")).filter{it.isNotBlank()&&it!="null"}.joinToString(" · "),color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.labelSmall)
                         if(failure?.optString("code")=="POOL_MINT")Text(tr("المجمع قد يكون مقترناً بعملة غير SOL. الرصد المستقل يدعم التسعير الأصلي دون تنفيذ صفقات.","The pool may use a non-SOL quote. Independent observation supports native quotes without orders."),style=MaterialTheme.typography.bodySmall)
+                        if (shrineSnapshot?.optBoolean("active") == true) {
+                            Text(if (shrineMonitor != null) tr("رصد Shrine قائم؛ بانتظار شموع متاحة", "Shrine observation exists; waiting for candles")
+                                else tr("Shrine يعمل؛ تحقق من العملة المرصودة", "Shrine is active; check the observed mint"), style = MaterialTheme.typography.bodySmall)
+                        }
+                        if (shrineError.isNotBlank()) Text(shrineError, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                        OutlinedButton(onClick = ::startShrineObservation, enabled = enabled && !active && !shrineBusy &&
+                            validSolanaMint(fallbackMint) && shrineSnapshot?.optBoolean("enabled") == true && shrineSnapshot?.optBoolean("active") == false) {
+                            Text(if (shrineBusy) tr("جارٍ بدء الرصد", "Starting observation") else tr("رصد Shrine هنا · دون تداول", "Observe Shrine here · no trading"))
+                        }
                         OutlinedButton(enabled=validSolanaMint(fallbackMint),onClick={openShrine(fallbackMint)}){Text(tr("افتح Shrine Live · 1s","Open Shrine Live · 1s"))}
                         OutlinedButton(enabled=state.connected&&!active&&!fallbackBusy&&!busy&&validSolanaMint(fallbackMint),onClick={
                             fallbackBusy=true;fallbackError=""
@@ -443,7 +525,7 @@ private fun marketLabel(value: String, arabic: Boolean): String {
                         if(fallbackError.isNotBlank())Text(fallbackError,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
                     }
                 }
-                fallback?.takeIf { it.optString("address") == fallbackMint }?.let{data->
+                fallback?.takeIf { it.optString("address") == fallbackMint && shrineChart == null }?.let{data->
                     Text(tr("مصدر احتياطي: GMGN · 30 ثانية · للقراءة فقط","Fallback: GMGN · 30 seconds · read only"),style=MaterialTheme.typography.titleSmall)
                     Text(tr("ليست شموع Shrine ذات الثانية الواحدة ولا تستخدم للتنفيذ الورقي.","Not Shrine 1-second candles; not used for paper fills."),style=MaterialTheme.typography.bodySmall)
                     MarketChart(data,arabic)
