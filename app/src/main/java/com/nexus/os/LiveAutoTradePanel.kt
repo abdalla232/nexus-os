@@ -939,7 +939,9 @@ private fun autoShortMint(mint: String) = when {
     val accent = MaterialTheme.colorScheme.primary
     val low = rows.minOfOrNull { it.value("low")!! }
     val high = rows.maxOfOrNull { it.value("high")!! }
-    val maxVol = (rows.maxOfOrNull { it.value("volume_tokens") ?: 0.0 } ?: 0.0).coerceAtLeast(1e-18)
+    val nativeQuote=chart.optString("volume_unit")=="NATIVE_QUOTE_OBSERVED_ONLY"
+    val volumeKey=if(nativeQuote)"volume_quote" else "volume_tokens"
+    val maxVol = (rows.maxOfOrNull { it.value(volumeKey) ?: 0.0 } ?: 0.0).coerceAtLeast(1e-18)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         listOf("open" to "O","high" to "H","low" to "L","close" to "C").forEach { (field,label) ->
             AutoMetric(label, autoPrice(inspected?.value(field)), Modifier.weight(1f))
@@ -985,7 +987,7 @@ private fun autoShortMint(mint: String) = when {
                             val color = if (row.optLong("time")==end) raw.copy(alpha=.55f) else raw
                             drawLine(color, Offset(x,y(row.value("high")!!)), Offset(x,y(row.value("low")!!)), 1.5f)
                             drawLine(color, Offset(x,y(open)), Offset(x,if(y(open)==y(close))y(close)+1f else y(close)), (slotWidth*.65f).coerceAtLeast(1f))
-                            row.value("volume_tokens")?.takeIf { it>=0 }?.let {
+                            row.value(volumeKey)?.takeIf { it>=0 }?.let {
                                 drawLine(color.copy(alpha=.5f), Offset(x,size.height), Offset(x,size.height-(it/maxVol*size.height*.18).toFloat()), (slotWidth*.65f).coerceAtLeast(1f))
                             }
                         }
@@ -1039,6 +1041,11 @@ private fun autoShortMint(mint: String) = when {
         (if (arabic) " · فجوات " else " · gaps ") + chart.optInt("missing_count", total-1-closed.size),
         style = MaterialTheme.typography.labelSmall)
     Text(if(providerSeries) { if(arabic) "سلسلة GMGN · شموع مغلقة · وحدة السعر حسب المصدر" else "GMGN series · closed candles · provider price unit" }
+        else if(nativeQuote) {
+            val q=chart.optString("quote_mint")
+            val unit=if(q=="So11111111111111111111111111111111111111112")"SOL"else if(validSolanaMint(q))q.take(6)+"…"+q.takeLast(4)else "—"
+            if(arabic)"$unit / رمز · حجم الصفقات المرصودة فقط · التاريخ دون حجم مرسوم · تغطية جزئية ممكنة" else "$unit / token · observed quote volume only · history volume hidden · partial coverage possible"
+        }
         else if (arabic) "SOL · حجم بالرمز · الشمعة الحالية مؤقتة · الخط المتقطع VWAP إن توفر"
         else "SOL · token volume · forming candle provisional · dashed VWAP when in range",
         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
