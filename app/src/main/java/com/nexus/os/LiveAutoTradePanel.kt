@@ -1107,9 +1107,8 @@ internal data class PaperFillMark(val at: Long, val buy: Boolean)
 @Composable internal fun AutoCandleChart(chart: JSONObject, arabic: Boolean, vwap: Double?, idea:JSONObject?=null,
     providerSeries:Boolean=false, compact:Boolean=false, paperFills: List<PaperFillMark> = emptyList()) {
     var expanded by rememberSaveable { mutableStateOf(false) }
-    if (!expanded) {
-        CandleChartBody(chart,arabic,vwap,idea,providerSeries,compact,paperFills,false){ expanded=true }
-    } else {
+    CandleChartBody(chart,arabic,vwap,idea,providerSeries,compact,paperFills,false){ expanded=true }
+    if (expanded) {
         Dialog(onDismissRequest={expanded=false},properties=DialogProperties(usePlatformDefaultWidth=false)) {
             Surface(Modifier.fillMaxWidth().fillMaxHeight(.96f).padding(6.dp),shape=RoundedCornerShape(18.dp),color=MaterialTheme.colorScheme.surface) {
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(10.dp)) {
@@ -1257,10 +1256,17 @@ internal data class PaperFillMark(val at: Long, val buy: Boolean)
                                 drawRect(color.copy(alpha=.48f),Offset(px-width/2,bottom-vh),Size(width,vh))
                             }
                         }
-                        if(showEma)rows.zipWithNext().forEach{(a,b)->
-                            val ta=a.optLong("time");val tb=b.optLong("time");val ea=ema[ta];val eb=ema[tb]
-                            if(tb-ta==step&&ea!=null&&eb!=null&&ea in axisLow..axisHigh&&eb in axisLow..axisHigh)
-                                drawLine(Color(0xffffb74d),Offset(x(ta),y(ea)),Offset(x(tb),y(eb)),1.5.dp.toPx())
+                        if(showEma){
+                            val emaColor=Color(0xffffb74d)
+                            rows.zipWithNext().forEach{(a,b)->
+                                val ta=a.optLong("time");val tb=b.optLong("time");val ea=ema[ta];val eb=ema[tb]
+                                if(tb-ta==step&&ea!=null&&eb!=null&&ea in axisLow..axisHigh&&eb in axisLow..axisHigh)
+                                    drawLine(emaColor,Offset(x(ta),y(ea)),Offset(x(tb),y(eb)),1.5.dp.toPx())
+                            }
+                            rows.forEach{row->
+                                val t=row.optLong("time")
+                                ema[t]?.takeIf{it in axisLow..axisHigh}?.let{drawCircle(emaColor,1.5.dp.toPx(),Offset(x(t),y(it)))}
+                            }
                         }
                         fillSlots.forEach{(slot,buy)->
                             val px=slotWidth*(slot+.5f);val py=h+(bottom-h)*(if(buy).25f else .55f)
