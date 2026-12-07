@@ -128,6 +128,7 @@ private fun marketLabel(value: String, arabic: Boolean): String {
     arabic: Boolean,
     initialMint: String,
     openMarket: () -> Unit,
+    openShrine: (String) -> Unit,
     openResearch: (String) -> Boolean
 ) {
     var legacy by rememberSaveable { mutableStateOf(false) }
@@ -139,7 +140,7 @@ private fun marketLabel(value: String, arabic: Boolean): String {
             modifier = Modifier.weight(1f).heightIn(min = 48.dp))
     }
     if (legacy) AutoTradePanel(state, arabic, initialMint, openMarket)
-    else LiveAutoTradePanel(state, arabic, initialMint, openMarket, openResearch)
+    else LiveAutoTradePanel(state, arabic, initialMint, openMarket, openShrine, openResearch)
 }
 
 @Composable private fun LiveAutoTradePanel(
@@ -147,6 +148,7 @@ private fun marketLabel(value: String, arabic: Boolean): String {
     arabic: Boolean,
     initialMint: String,
     openMarket: () -> Unit,
+    openShrine: (String) -> Unit,
     openResearch: (String) -> Boolean
 ) {
     fun tr(a: String, b: String) = if (arabic) a else b
@@ -457,6 +459,8 @@ private fun marketLabel(value: String, arabic: Boolean): String {
                             "Select a mint and start a paper session, or use the GMGN monitor for read-only quotes."),
                             style = MaterialTheme.typography.bodySmall)
                         if(failure!=null)Text(listOf(failure.optString("stage"),failure.optString("code")).filter{it.isNotBlank()&&it!="null"}.joinToString(" · "),color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.labelSmall)
+                        if(failure?.optString("code")=="POOL_MINT")Text(tr("المجمع قد يكون مقترناً بعملة غير SOL. الرصد المستقل يدعم التسعير الأصلي دون تنفيذ صفقات.","The pool may use a non-SOL quote. Independent observation supports native quotes without orders."),style=MaterialTheme.typography.bodySmall)
+                        OutlinedButton(enabled=validSolanaMint(fallbackMint),onClick={openShrine(fallbackMint)}){Text(tr("افتح Shrine Live · 1s","Open Shrine Live · 1s"))}
                         OutlinedButton(enabled=state.connected&&!active&&!fallbackBusy&&!busy&&validSolanaMint(fallbackMint),onClick={
                             fallbackBusy=true;fallbackError=""
                             val token=state.token
