@@ -12,7 +12,7 @@ from dataclasses import asdict
 from collections import deque
 from nexus_gmgn import valid_mint
 from nexus_supervisor import job_gate
-from .market import FRAMES, Trade, shrine_trade, candles, evidence, trade_order
+from .market import FRAMES, Trade, shrine_trade, candles, evidence, trade_order, positive
 from .providers import verify_pool
 
 STREAM=Path(__file__).parent/"shrine"/"stream.cjs"
@@ -38,7 +38,7 @@ class ShrineLive:
         self.pools={}
         self.connected={}
         self.history={}
-        self.last_event={}
+        self.loaded={}
         self.expires=0
         self.accepted=0
         self.rejected=0
@@ -69,6 +69,17 @@ class ShrineLive:
             db.execute("DELETE FROM prints WHERE event_ms < ?",(ms()-WINDOW_MS,))
             db.execute("DELETE FROM prints WHERE rowid IN (SELECT rowid FROM prints ORDER BY rowid DESC LIMIT -1 OFFSET ?)",(MAX_ROWS,))
         return added
+    def restore(self,db,pool,mint):
+        now=ms()
+        stored=db.execute("SELECT id,event_ms,seen_ms,trade FROM prints WHERE mint=? AND pool=? AND event_ms BETWEEN ? AND ? ORDER BY event_ms DESC,seen_ms DESC,id DESC LIMIT 24000",(mint,pool,now-WINDOW_MS,now)).fetchall()
+        rows=[]
+        for ident,event_ms,seen_ms,raw in reversed(stored):
+            t=Trade(**json.loads(raw))
+            if (t.id,t.event_ms,t.seen_ms,t.mint,t.pool)!=(ident,event_ms,seen_ms,mint,pool) or not valid_mint(t.wallet) or type(t.buy) is not bool or not 0<t.event_ms<=t.seen_ms<=now:
+                raise ValueError("SHRINE_STORAGE_SCHEMA")
+            positive(t.tokens);positive(t.sol)
+            rows.append(t)
+        return rows
     def handle(self,action,body):
         if not isinstance(body,dict):
             raise ValueError("SHRINE_INVALID")
@@ -97,7 +108,7 @@ class ShrineLive:
             self.pools={}
             self.connected={}
             self.history={m:deque(maxlen=24000) for m in mints}
-            self.last_event={}
+            self.loaded={}
             self.accepted=self.rejected=0
             self.failure=None
             self.state="DISCOVERING"
@@ -116,13 +127,15 @@ class ShrineLive:
             fresh=bool(self.active() and not self.stop.is_set() and joined and latest and latest.seen_ms>=joined and 0<=now-latest.event_ms<=5000)
             monitors.append({"mint":m,"pool":self.pools.get(m),"connected":bool(joined and self.active() and not self.stop.is_set()),
                              "fresh":fresh,"last_event_ms":latest.event_ms if latest else None,
+                             "price_age_ms":max(0,now-latest.event_ms) if latest else None,
+                             "restored_trades":self.loaded.get(m,0),
                              "price_sol":latest.price if latest else None,"chart":candles(rows,now,frame),
                              "evidence":evidence(rows,now)})
         return {"source":"SHRINE_LIVE","enabled":self.enabled,"active":self.active(),"stream_state":self.state,
                 "failure":self.failure,"snapshot_ms":now,"mints":list(self.mints),"monitors":monitors,
                 "price_currency":"SOL","accepted":self.accepted,"rejected":self.rejected,
                 "remaining_seconds":max(0,int(self.expires-time.monotonic())) if self.active() else 0,
-                "read_only":True}
+                "read_only":True,"coverage":"OBSERVED_ONLY_GAPS_POSSIBLE","retention_minutes":30}
     def discover(self,mints):
         pools={}
         for mint in mints:
@@ -149,10 +162,15 @@ class ShrineLive:
             pools=self.discover(mints)
             if not pools or not self.running():return
             db=self.db()
+            restored={mint:self.restore(db,pool,mint) for pool,mint in pools.items()}
             with self.lock:
                 self.pools={mint:pool for pool,mint in pools.items()}
+                for mint,rows in restored.items():
+                    self.history[mint].extend(rows)
+                    self.loaded[mint]=len(rows)
                 self.state="CONNECTING"
             env={k:os.environ[k] for k in ("PATH","PREFIX","TMPDIR","LD_LIBRARY_PATH") if k in os.environ}
+            env["NEXUS_SHRINE_OBSERVER"]="1"
             proc=subprocess.Popen([shutil.which("node"),str(STREAM),*pools],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,env=env)
             with selectors.DefaultSelector() as sel:
                 sel.register(proc.stdout,selectors.EVENT_READ)
@@ -174,13 +192,14 @@ class ShrineLive:
                             if kind in {"CONNECT","DISCONNECT","CONNECT_ERROR"}:
                                 self.connected.clear()
                                 self.state="CONNECTING" if kind=="CONNECT" else kind
-                                self.failure=None if kind=="CONNECT" else kind
+                                reason=row.get("reason")
+                                self.failure=None if kind=="CONNECT" else (reason if reason in {"CONNECT_TIMEOUT","WEBSOCKET_ERROR","CONNECT_ERROR"} else kind)
                             elif kind=="SUB_ACK" and row.get("pool") in pools:
                                 mint=pools[row["pool"]]
                                 if row.get("ok") is True:
                                     self.connected[mint]=now
-                                    self.state="STREAMING"
-                                    self.failure=None
+                                    self.state="STREAMING" if len(self.connected)==len(pools) else "PARTIAL"
+                                    self.failure=None if self.state=="STREAMING" else self.failure
                                 else:
                                     self.connected.pop(mint,None)
                                     self.state="PARTIAL" if self.connected else "SUBSCRIPTION_REJECTED"
@@ -188,7 +207,7 @@ class ShrineLive:
                             elif kind=="TRADE" and pools.get(row.get("pool")) in self.connected:
                                 try:batch.append(shrine_trade(row,pools,now))
                                 except ValueError:self.rejected+=1
-                    if batch:
+                    if batch and self.running():
                         added=self.record(db,batch)
                         with self.lock:
                             for t in added:self.history[t.mint].append(t)
