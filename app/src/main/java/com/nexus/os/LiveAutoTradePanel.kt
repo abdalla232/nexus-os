@@ -270,10 +270,19 @@ private fun marketLabel(value: String, arabic: Boolean): String {
     val session = response?.optJSONObject("last_session")
     val stream = response?.optString("stream_state")
     val monitors = response?.rows("monitors").orEmpty()
-    val selected = monitors.firstOrNull { it.optString("mint") == chartMint }
-        ?: monitors.firstOrNull()
+    // An inactive prior session must not override a newly selected mint.
+    val requestedMint = chartMint.takeIf { it in chosen } ?: first.trim()
+    val selected = if (active) {
+        monitors.firstOrNull { it.optString("mint") == chartMint } ?: monitors.firstOrNull()
+    } else monitors.firstOrNull { it.optString("mint") == requestedMint }
     val selectedMint = selected?.optString("mint").orEmpty()
-    val fallbackMint=selectedMint.ifBlank{first.trim()}
+    val fallbackMint = selectedMint.ifBlank { requestedMint }
+    val mission = response?.optJSONObject("mission")
+    val quoteMonitor = response?.optJSONObject("quote_monitor")
+    val failure = (response?.optJSONObject("failure") ?: mission?.optJSONObject("summary")?.optJSONObject("failure"))
+        ?.takeIf { it.optString("mint").let { mint -> mint.isBlank() || mint == fallbackMint } }
+    val expectedPool = selected?.optJSONObject("gmgn")?.optString("pool")?.takeIf(::validSolanaMint)
+        ?: failure?.optString("pool")?.takeIf(::validSolanaMint)
     var fallback by remember(state.token,fallbackMint){mutableStateOf<JSONObject?>(null)}
     var fallbackBusy by remember(state.token,fallbackMint){mutableStateOf(false)}
     var fallbackError by remember(state.token,fallbackMint){mutableStateOf("")}
@@ -281,6 +290,16 @@ private fun marketLabel(value: String, arabic: Boolean): String {
     var shrineSnapshot by remember(state.token, fallbackMint, frame) { mutableStateOf<JSONObject?>(null) }
     var shrineError by remember(state.token, fallbackMint, frame) { mutableStateOf("") }
     var shrineBusy by remember(state.token) { mutableStateOf(false) }
+    var shrineReadAt by remember(state.token, fallbackMint, frame) { mutableStateOf<Long?>(null) }
+    var shrineRoundTrip by remember(state.token, fallbackMint, frame) { mutableStateOf<Long?>(null) }
+    var displayClock by remember { mutableLongStateOf(android.os.SystemClock.elapsedRealtime()) }
+    LaunchedEffect(foreground, page) {
+        if (!foreground || page != AutoPage.TERMINAL) return@LaunchedEffect
+        while (isActive) {
+            displayClock = android.os.SystemClock.elapsedRealtime()
+            delay(1000)
+        }
+    }
     val paperChart = selected?.optJSONObject("chart")?.takeIf {
         it.optLong("step_ms") == frame * 1000L &&
             (it.rows("candles").isNotEmpty() || it.optJSONObject("forming") != null)
@@ -289,24 +308,48 @@ private fun marketLabel(value: String, arabic: Boolean): String {
     LaunchedEffect(state.connected, state.token, foreground, page, fallbackMint, frame, paperChartAvailable, shrineBusy) {
         if (!state.connected || !foreground || page != AutoPage.TERMINAL || !validSolanaMint(fallbackMint) || paperChartAvailable || shrineBusy) {
             shrineSnapshot = null
+            shrineReadAt = null
+            shrineRoundTrip = null
             return@LaunchedEffect
         }
         while (isActive) {
             try {
+                val started = android.os.SystemClock.elapsedRealtime()
                 val result = marketBridgeRequest(state.token, "shrine/status", JSONObject().put("mint", fallbackMint).put("frame", frame))
+                val finished = android.os.SystemClock.elapsedRealtime()
                 shrineSnapshot = result.takeIf { it.optString("source") == "SHRINE_LIVE" && it.optBoolean("read_only") }
+                shrineReadAt = finished.takeIf { shrineSnapshot != null }
+                shrineRoundTrip = (finished - started).takeIf { shrineSnapshot != null }
                 // Keep a start failure visible until the owner retries; clear it once matching observation exists.
                 if (shrineSnapshot?.rows("monitors")?.any { it.optString("mint") == fallbackMint && it.optBoolean("connected") } == true) shrineError = ""
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 shrineSnapshot = null
+                shrineReadAt = null
+                shrineRoundTrip = null
                 shrineError = if (e is GmgnFailure) e.code else gmgnMessage(e, arabic)
             }
             delay(if (shrineSnapshot?.optBoolean("active") == true) 1500L else 4000L)
         }
     }
-    val shrineMonitor = shrineSnapshot?.rows("monitors")?.firstOrNull {
+    val candidateMonitor = shrineSnapshot?.rows("monitors")?.firstOrNull {
         it.optString("mint") == fallbackMint && validSolanaMint(it.optString("quote_mint")) && validSolanaMint(it.optString("pool"))
+    }
+    val poolMismatch = candidateMonitor != null && expectedPool != null && candidateMonitor.optString("pool") != expectedPool
+    val shrineMonitor = candidateMonitor?.takeUnless { poolMismatch }
+    val localAge = shrineReadAt?.let { (displayClock - it).coerceAtLeast(0L) }
+    val shrinePriceAge = shrineMonitor?.optLong("price_age_ms", -1L)?.takeIf { it >= 0 }?.let { age ->
+        localAge?.let { age + it + (shrineRoundTrip ?: 0L) }
+    }
+    val shrineFresh = foreground && state.connected && shrineSnapshot?.optBoolean("active") == true &&
+        shrineMonitor?.optBoolean("connected") == true && shrineMonitor?.optBoolean("fresh") == true &&
+        shrinePriceAge?.let { it <= 5000L } == true
+    val poolFailureMessage = when (failure?.optString("reason")) {
+        "NON_SOL_QUOTE_UNSUPPORTED" -> tr("عملة التسعير ليست SOL؛ التنفيذ الورقي غير مدعوم.", "Non-SOL quote; paper execution unsupported.")
+        "REVERSED_POOL_UNSUPPORTED" -> tr("ترتيب عملتي المجمع معكوس؛ التنفيذ غير مدعوم.", "Reversed pool orientation; execution unsupported.")
+        "SELECTED_MINT_NOT_IN_POOL" -> tr("عقد العملة المختارة غير موجود في المجمع.", "Selected mint is not in this pool.")
+        "IDENTICAL_POOL_MINTS" -> tr("هوية المجمع غير صالحة: العملتان متطابقتان.", "Invalid pool: identical mints.")
+        else -> tr("تعذر التحقق من توافق المجمع مع المحرك الورقي.", "Pool compatibility with paper engine could not be verified.")
     }
     val shrineQuote = shrineMonitor?.optString("quote_mint").orEmpty()
     val shrineChart = shrineMonitor?.optJSONObject("chart")?.takeIf {
@@ -350,9 +393,6 @@ private fun marketLabel(value: String, arabic: Boolean): String {
     val startAllowed = enabled && !active && !labActive &&
         validSolanaMint(first.trim()) && chosen.distinct() == chosen && chosen.all(::validSolanaMint)
 
-    val mission = response?.optJSONObject("mission")
-    val quoteMonitor=response?.optJSONObject("quote_monitor")
-    val failure=response?.optJSONObject("failure")?:mission?.optJSONObject("summary")?.optJSONObject("failure")
     val sessionControls: @Composable () -> Unit = {
     AutoCard {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -460,12 +500,32 @@ private fun marketLabel(value: String, arabic: Boolean): String {
                 val recorded = shrineChart?.optJSONObject("forming") ?: shrineChart?.rows("candles")?.lastOrNull()
                 val observedSource = when {
                     observed == null -> tr("Shrine · آخر إغلاق مسجل، إن توفر", "Shrine · last recorded close, if available")
-                    shrineSnapshot?.optBoolean("active") == true && shrineMonitor.optBoolean("connected") && shrineMonitor.optBoolean("fresh") -> tr("Shrine · صفقة مرصودة حديثاً", "Shrine · fresh observed trade")
+                    shrineFresh -> tr("Shrine · صفقة مرصودة حديثاً", "Shrine · fresh observed trade")
                     else -> tr("Shrine · آخر صفقة مسجلة", "Shrine · last recorded trade")
                 }
                 MarketPrice(observed ?: recorded?.marketDecimal("close"), nativeQuoteLabel(shrineQuote), observedSource, arabic)
             } else {
                 MarketPrice(null, "—", source, arabic)
+            }
+            if (chart == null) {
+                if (poolMismatch) NexusStatus(tr("المجمع المرصود مختلف عن المجمع المطلوب", "Observed pool differs from requested pool"), error = true)
+                if (shrineSnapshot != null) {
+                    Text(tr("بث Shrine", "Shrine stream") + " · " +
+                        (shrineSnapshot?.optString("stream_state") ?: "—") +
+                        " · " + tr("زمن الرد المحلي", "Local round trip") + ": " + (shrineRoundTrip?.let { "$it ms" } ?: "—"),
+                        style = MaterialTheme.typography.labelSmall)
+                    shrinePriceAge?.let { age ->
+                        Text(tr("عمر السعر التقريبي", "Approx. quote age") + ": " + "$age ms",
+                            style = MaterialTheme.typography.labelSmall)
+                    }
+                    shrineSnapshot?.optString("failure")?.takeIf { it.isNotBlank() && it != "null" }?.let {
+                        NexusStatus(it, error = true)
+                    }
+                }
+            } else {
+                selected?.optLong("price_age_ms", -1L)?.takeIf { it >= 0 }?.let {
+                    Text(tr("عمر السعر عند آخر رد", "Quote age at last response") + ": " + "$it ms", style = MaterialTheme.typography.labelSmall)
+                }
             }
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -483,7 +543,7 @@ private fun marketLabel(value: String, arabic: Boolean): String {
                     AutoCandleChart(shrineChart, arabic, null)
                 }
                 if (failure?.optString("code") == "POOL_MINT") {
-                    Text(tr("تنفيذ المحرك الورقي غير مدعوم لهذا المجمع. الرصد لا يغيّر هذا القيد.", "Paper execution is unsupported for this pool. Observation does not change this restriction."), style = MaterialTheme.typography.bodySmall)
+                    Text(poolFailureMessage, style = MaterialTheme.typography.bodySmall)
                 }
                 if (shrineSnapshot?.optBoolean("active") != true) {
                     OutlinedButton(onClick = ::startShrineObservation, enabled = enabled && !active && !shrineBusy && shrineSnapshot?.optBoolean("enabled") == true) {
@@ -502,7 +562,7 @@ private fun marketLabel(value: String, arabic: Boolean): String {
                             "Select a mint and start a paper session, or use the GMGN monitor for read-only quotes."),
                             style = MaterialTheme.typography.bodySmall)
                         if(failure!=null)Text(listOf(failure.optString("stage"),failure.optString("code")).filter{it.isNotBlank()&&it!="null"}.joinToString(" · "),color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.labelSmall)
-                        if(failure?.optString("code")=="POOL_MINT")Text(tr("المجمع قد يكون مقترناً بعملة غير SOL. الرصد المستقل يدعم التسعير الأصلي دون تنفيذ صفقات.","The pool may use a non-SOL quote. Independent observation supports native quotes without orders."),style=MaterialTheme.typography.bodySmall)
+                        if(failure?.optString("code")=="POOL_MINT") Text(poolFailureMessage, style=MaterialTheme.typography.bodySmall)
                         if (shrineSnapshot?.optBoolean("active") == true) {
                             Text(if (shrineMonitor != null) tr("رصد Shrine قائم؛ بانتظار شموع متاحة", "Shrine observation exists; waiting for candles")
                                 else tr("Shrine يعمل؛ تحقق من العملة المرصودة", "Shrine is active; check the observed mint"), style = MaterialTheme.typography.bodySmall)
