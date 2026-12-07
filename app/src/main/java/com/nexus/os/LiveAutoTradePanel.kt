@@ -29,6 +29,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
@@ -1101,186 +1106,226 @@ internal data class PaperFillMark(val at: Long, val buy: Boolean)
 
 @Composable internal fun AutoCandleChart(chart: JSONObject, arabic: Boolean, vwap: Double?, idea:JSONObject?=null,
     providerSeries:Boolean=false, compact:Boolean=false, paperFills: List<PaperFillMark> = emptyList()) {
-    val start = chart.optLong("window_start_ms")
-    val end = chart.optLong("window_end_ms")
-    val step = chart.optLong("step_ms", 5000).coerceAtLeast(1)
-    val total = chart.optInt("expected_count", 60).coerceIn(1, 200) + 1
-    val closed = remember(chart) { chart.rows("candles") }
-    val observed = remember(chart, end) {
-        val live = chart.optJSONObject("forming")?.takeIf { it.optLong("time") == end }
-        (closed + listOfNotNull(live)).filter { candle ->
-            val time = candle.optLong("time")
-            val open = candle.value("open")
-            val high = candle.value("high")
-            val low = candle.value("low")
-            val close = candle.value("close")
-            time in start..end && low != null && low > 0 && high != null && open != null && close != null &&
-                open in low..high && close in low..high
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    if (!expanded) {
+        CandleChartBody(chart,arabic,vwap,idea,providerSeries,compact,paperFills,false){ expanded=true }
+    } else {
+        Dialog(onDismissRequest={expanded=false},properties=DialogProperties(usePlatformDefaultWidth=false)) {
+            Surface(Modifier.fillMaxWidth().fillMaxHeight(.96f).padding(6.dp),shape=RoundedCornerShape(18.dp),color=MaterialTheme.colorScheme.surface) {
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(10.dp)) {
+                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                        Text(if(arabic)"الشارت الموسّع"else "Expanded chart",Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
+                        TextButton(onClick={expanded=false}){Text(if(arabic)"إغلاق"else "Close")}
+                    }
+                    CandleChartBody(chart,arabic,vwap,idea,providerSeries,false,paperFills,true){expanded=false}
+                }
+            }
         }
     }
-    var visible by remember { mutableIntStateOf(total) }
-    var offset by remember { mutableIntStateOf(0) }
-    var selected by remember { mutableStateOf<Long?>(null) }
-    val count = visible.coerceIn(minOf(10,total), total)
-    val left = (total-count-offset).coerceIn(0,total-count)
-    val rows = remember(observed, start, step, left, count) {
-        observed.filter { (it.optLong("time")-start)/step in left.toLong() until (left+count).toLong() }
+}
+
+@Composable private fun CandleChartBody(chart:JSONObject,arabic:Boolean,vwap:Double?,idea:JSONObject?,
+    providerSeries:Boolean,compact:Boolean,paperFills:List<PaperFillMark>,expanded:Boolean,toggleFullscreen:()->Unit) {
+    fun tr(a:String,e:String)=if(arabic)a else e
+    val start=chart.optLong("window_start_ms")
+    val end=chart.optLong("window_end_ms")
+    val step=chart.optLong("step_ms",5000).coerceAtLeast(1)
+    val total=chart.optInt("expected_count",60).coerceIn(1,200)+1
+    val closed=remember(chart){chart.rows("candles")}
+    val observed=remember(chart,start,end,step){
+        val live=chart.optJSONObject("forming")?.takeIf{it.optLong("time")==end}
+        (closed+listOfNotNull(live)).filter{
+            val time=it.optLong("time"); val o=it.value("open"); val h=it.value("high")
+            val l=it.value("low"); val c=it.value("close")
+            time in start..end && (time-start)%step==0L && l!=null && l>0 && h!=null && o!=null && c!=null &&
+                o in l..h && c in l..h
+        }.distinctBy{it.optLong("time")}.sortedBy{it.optLong("time")}
     }
-    val fillSlots = remember(paperFills, start, step, left, count) {
-        paperFills.filter { it.at >= start }.mapNotNull { fill ->
-            val slot = (fill.at - start) / step - left
-            if (slot in 0L until count.toLong()) slot.toInt() to fill.buy else null
-        }.distinct()
+    val autoCount=remember(observed,start,step,total){ChartViewport.fit(total,observed.map{((it.optLong("time")-start)/step).toInt()})}
+    var visible by remember(step){mutableIntStateOf(0)}
+    var offset by remember(step){mutableIntStateOf(0)}
+    var selected by remember(step){mutableStateOf<Long?>(null)}
+    var showVolume by rememberSaveable{mutableStateOf(true)}
+    var showEma by rememberSaveable{mutableStateOf(false)}
+    var showVwap by rememberSaveable{mutableStateOf(true)}
+    val count=if(visible==0)autoCount else visible.coerceIn(minOf(10,total),total)
+    val left=ChartViewport.left(total,count,offset)
+    val latestCount by rememberUpdatedState(count)
+    val rows=remember(observed,start,step,left,count){observed.filter{(it.optLong("time")-start)/step in left.toLong() until (left+count).toLong()}}
+    val fillSlots=remember(paperFills,start,step,left,count){paperFills.filter{it.at>=start}.mapNotNull{
+        val slot=(it.at-start)/step-left
+        if(slot in 0L until count.toLong())slot.toInt() to it.buy else null
+    }.distinct()}
+    val ema=remember(observed,end,step,showEma){
+        if(!showEma)emptyMap() else ChartViewport.ema(observed.filter{it.optLong("time")<end}.map{it.optLong("time") to it.value("close")!!},step)
     }
-    val dash = remember { PathEffect.dashPathEffect(floatArrayOf(6f,4f)) }
-    val inspected = if (selected == null) rows.lastOrNull() else rows.firstOrNull { it.optLong("time") == selected }
-    val up = Color(0xff14c98b)
-    val down = Color(0xfff05c70)
-    val grid = MaterialTheme.colorScheme.outlineVariant
-    val ink = MaterialTheme.colorScheme.onSurfaceVariant
-    val accent = MaterialTheme.colorScheme.primary
-    val low = rows.minOfOrNull { it.value("low")!! }
-    val high = rows.maxOfOrNull { it.value("high")!! }
+    val inspected=if(selected==null)rows.lastOrNull()else rows.firstOrNull{it.optLong("time")==selected}
+    val up=Color(0xff14c98b); val down=Color(0xfff05c70)
+    val grid=MaterialTheme.colorScheme.outlineVariant; val ink=MaterialTheme.colorScheme.onSurfaceVariant
+    val accent=MaterialTheme.colorScheme.primary
+    val low=rows.minOfOrNull{it.value("low")!!}; val high=rows.maxOfOrNull{it.value("high")!!}
     val nativeQuote=chart.optString("volume_unit")=="NATIVE_QUOTE_OBSERVED_ONLY"
-    val volumeKey=if(nativeQuote)"volume_quote" else "volume_tokens"
-    val maxVol = (rows.maxOfOrNull { it.value(volumeKey) ?: 0.0 } ?: 0.0).coerceAtLeast(1e-18)
-    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .4f)) {
-        Column(Modifier.fillMaxWidth().padding(8.dp)) {
-            if (low == null || high == null) {
-                Box(Modifier.fillMaxWidth().height(if(compact)140.dp else 220.dp), contentAlignment = Alignment.Center) {
-                    Text(if (arabic) "لا توجد شموع في هذه النافذة" else "No candles in this window")
-                }
+    val volumeKey=if(nativeQuote)"volume_quote"else "volume_tokens"
+    val maxVol=(rows.maxOfOrNull{it.value(volumeKey)?:0.0}?:0.0).coerceAtLeast(1e-18)
+    val volumeAvailable=rows.any{it.value(volumeKey)?.let{v->v>=0}==true}
+    val axisWidth=76.dp
+    Surface(Modifier.fillMaxWidth(),shape=RoundedCornerShape(14.dp),color=MaterialTheme.colorScheme.surfaceVariant.copy(alpha=.4f)) {
+        Column(Modifier.fillMaxWidth().padding(8.dp),verticalArrangement=Arrangement.spacedBy(3.dp)) {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+                FilterChip(visible==0,{visible=0;offset=0;selected=null},{Text(tr("تلقائي","Auto"))})
+                FilterChip(showVolume,{showVolume=!showVolume},{Text("VOL")})
+                FilterChip(showEma,{showEma=!showEma},{Text("EMA 9")})
+                if(vwap!=null)FilterChip(showVwap,{showVwap=!showVwap},{Text("VWAP")})
+                TextButton(onClick=toggleFullscreen){Text(if(expanded)tr("تصغير","Minimize")else tr("ملء الشاشة","Expand"))}
+            }
+            if(showEma&&ema.isEmpty())Text(tr("EMA 9 يحتاج 9 شموع مغلقة متتالية","EMA 9 needs 9 consecutive closed candles"),style=MaterialTheme.typography.labelSmall,color=ink)
+            if(showVolume&&!volumeAvailable)Text(tr("الحجم الموثوق غير متاح","Verified volume unavailable"),style=MaterialTheme.typography.labelSmall,color=ink)
+            if(low==null||high==null) {
+                Box(Modifier.fillMaxWidth().height(180.dp),contentAlignment=Alignment.Center){Text(tr("لا توجد شموع في هذه النافذة","No candles in this window"))}
             } else {
-                Text(compactMarketPrice(high), style = MaterialTheme.typography.labelSmall.copy(textDirection=TextDirection.Ltr), color = ink)
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                    val chartDescription = if (arabic) "شارت الشموع اليابانية" else "Candlestick chart"
-                    Canvas(Modifier.fillMaxWidth().height(if(compact)180.dp else 260.dp)
-                        .semantics { contentDescription = chartDescription }
-                        .pointerInput(total, count, left, start, step) {
-                            detectTapGestures { point ->
-                                val slot = (point.x / size.width * count).toInt().coerceIn(0,count-1)
-                                selected = start + (left+slot)*step
+                    val description=tr("شارت الشموع اليابانية","Candlestick chart")
+                    Canvas(Modifier.fillMaxWidth().height(if(expanded)420.dp else if(compact)190.dp else 300.dp)
+                        .semantics{contentDescription=description}
+                        .pointerInput(total,count,left,start,step){
+                            detectTapGestures{point->
+                                val plot=(size.width-axisWidth.toPx()).coerceAtLeast(1f)
+                                if(point.x in 0f..plot&&point.y<size.height-22.dp.toPx()){
+                                    selected=start+(left+(point.x/plot*count).toInt().coerceIn(0,count-1))*step
+                                }
                             }
-                        }
-                        .pointerInput(total) {
-                            detectTransformGestures { _, pan, zoom, _ ->
-                                val oldCount = visible.coerceIn(minOf(10,total),total)
-                                val nextCount = (oldCount / zoom).roundToInt().coerceIn(minOf(10,total),total)
-                                visible = nextCount
-                                offset = (offset + (pan.x / size.width * oldCount).roundToInt()).coerceIn(0,total-nextCount)
+                        }.pointerInput(total,step){
+                            detectTransformGestures{_,pan,zoom,_->
+                                val oldCount=if(visible==0)latestCount else visible
+                                val nextCount=ChartViewport.zoom(oldCount,total,zoom)
+                                val plot=(size.width-axisWidth.toPx()).coerceAtLeast(1f)
+                                visible=nextCount
+                                offset=(offset+(pan.x/plot*oldCount).roundToInt()).coerceIn(0,total-nextCount)
                             }
                         }) {
-                        val h = size.height*.79f
-                        val span = (high-low).takeIf { it > 0 } ?: high.coerceAtLeast(1e-18)
-                        val slotWidth = size.width/count
-                        fun y(price: Double) = if (high == low) h/2 else (6+(high-price)/span*(h-12)).toFloat().coerceIn(0f,h)
-                        for (i in 0..4) drawLine(grid.copy(alpha=.55f), Offset(0f,h*i/4), Offset(size.width,h*i/4))
-                        for (i in 1..5) drawLine(grid.copy(alpha=.25f), Offset(size.width*i/6,0f), Offset(size.width*i/6,size.height))
-                        rows.forEach { row ->
-                            val slot = ((row.optLong("time")-start)/step).toInt()-left
-                            val x = slotWidth*(slot+.5f)
-                            val open = row.value("open")!!
-                            val close = row.value("close")!!
-                            val raw = if (close >= open) up else down
-                            val color = when (row.optString("origin")) {
-                                "HISTORY" -> ink.copy(alpha = .80f)
-                                "MIXED" -> accent.copy(alpha = .84f)
-                                else -> if (row.optLong("time") == end) raw.copy(alpha = .58f) else raw
-                            }
-                            drawLine(color, Offset(x,y(row.value("high")!!)), Offset(x,y(row.value("low")!!)), 1.5f)
-                            val width = (slotWidth * .65f).coerceAtLeast(1f)
-                            val top = minOf(y(open), y(close))
-                            drawRect(color, Offset(x - width / 2, top), Size(width, kotlin.math.abs(y(open) - y(close)).coerceAtLeast(1f)))
-                            row.value(volumeKey)?.takeIf { it>=0 }?.let {
-                                drawLine(color.copy(alpha=.5f), Offset(x,size.height), Offset(x,size.height-(it/maxVol*size.height*.18).toFloat()), (slotWidth*.65f).coerceAtLeast(1f))
+                        val plotWidth=(size.width-axisWidth.toPx()).coerceAtLeast(1f)
+                        val bottom=(size.height-22.dp.toPx()).coerceAtLeast(1f)
+                        val hasBand=(showVolume&&volumeAvailable)||fillSlots.isNotEmpty()
+                        val h=if(hasBand)bottom*.79f else bottom
+                        val pad=((high-low)*.06).takeIf{it>0}?:high*.005
+                        val axisLow=(low-pad).coerceAtLeast(0.0); val axisHigh=high+pad
+                        val span=(axisHigh-axisLow).coerceAtLeast(Double.MIN_VALUE)
+                        val slotWidth=plotWidth/count
+                        fun y(price:Double)=((axisHigh-price)/span*h).toFloat().coerceIn(0f,h)
+                        fun x(time:Long)=slotWidth*((time-start)/step-left+.5f)
+                        val paint=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply{color=ink.toArgb();textSize=10.sp.toPx()}
+                        val canvas=drawContext.canvas.nativeCanvas
+                        fun axisText(value:String,at:Float){
+                            paint.textSize=10.sp.toPx()
+                            val maxWidth=(size.width-plotWidth-7.dp.toPx()).coerceAtLeast(1f)
+                            val measured=paint.measureText(value)
+                            if(measured>maxWidth)paint.textSize*=maxWidth/measured
+                            canvas.drawText(value,plotWidth+4.dp.toPx(),(at+paint.textSize*.35f).coerceIn(paint.textSize,h),paint)
+                            paint.textSize=10.sp.toPx()
+                        }
+                        val latestPrice=observed.lastOrNull()?.value("close")?.takeIf{it in axisLow..axisHigh}
+                        val latestY=latestPrice?.let(::y)
+                        for(i in 0..4){
+                            val gy=h*i/4
+                            drawLine(grid.copy(alpha=.55f),Offset(0f,gy),Offset(plotWidth,gy))
+                            if(latestY==null||kotlin.math.abs(gy-latestY)>16.dp.toPx())axisText(compactMarketPrice(axisHigh-span*i/4),gy)
+                            val gx=plotWidth*i/4
+                            drawLine(grid.copy(alpha=.25f),Offset(gx,0f),Offset(gx,bottom))
+                            if(i%2==0){
+                                val label=candleTime(start+(left+((count-1)*i/4))*step)
+                                val tx=(gx-paint.measureText(label)/2).coerceIn(0f,(plotWidth-paint.measureText(label)).coerceAtLeast(0f))
+                                canvas.drawText(label,tx,size.height-4.dp.toPx(),paint)
                             }
                         }
-                        fillSlots.forEach { (slot, buy) ->
-                            val x = slotWidth * (slot + .5f)
-                            val markY = h + (size.height - h) * if (buy) .25f else .55f
-                            if (buy) drawCircle(up, radius = 3.dp.toPx(), center = Offset(x, markY))
-                            else drawRect(down, Offset(x - 3.dp.toPx(), markY - 3.dp.toPx()), Size(6.dp.toPx(), 6.dp.toPx()))
+                        drawLine(grid,Offset(plotWidth,0f),Offset(plotWidth,bottom))
+                        if(hasBand)drawLine(grid.copy(alpha=.6f),Offset(0f,h),Offset(plotWidth,h))
+                        rows.forEach{row->
+                            val time=row.optLong("time"); val px=x(time)
+                            val o=row.value("open")!!;val c=row.value("close")!!
+                            val raw=if(c>=o)up else down
+                            val color=if(time==end)raw.copy(alpha=.72f)else raw
+                            drawLine(color,Offset(px,y(row.value("high")!!)),Offset(px,y(row.value("low")!!)),1.dp.toPx())
+                            val width=(slotWidth*.68f).coerceAtLeast(1f)
+                            val body=kotlin.math.abs(y(o)-y(c)).coerceAtLeast(2.dp.toPx())
+                            val top=((y(o)+y(c))/2-body/2).coerceIn(0f,(h-body).coerceAtLeast(0f))
+                            drawRect(color,Offset(px-width/2,top),Size(width,body))
+                            val origin=row.optString("origin")
+                            if(origin=="HISTORY"||origin=="MIXED")drawCircle(if(origin=="HISTORY")ink else accent,
+                                radius=minOf(2.dp.toPx(),slotWidth*.2f),center=Offset(px,(y(row.value("high")!!)-5.dp.toPx()).coerceAtLeast(3.dp.toPx())))
+                            if(showVolume)row.value(volumeKey)?.takeIf{it>=0}?.let{
+                                val vh=(it/maxVol*(bottom-h)*.9).toFloat()
+                                drawRect(color.copy(alpha=.48f),Offset(px-width/2,bottom-vh),Size(width,vh))
+                            }
+                        }
+                        if(showEma)rows.zipWithNext().forEach{(a,b)->
+                            val ta=a.optLong("time");val tb=b.optLong("time");val ea=ema[ta];val eb=ema[tb]
+                            if(tb-ta==step&&ea!=null&&eb!=null&&ea in axisLow..axisHigh&&eb in axisLow..axisHigh)
+                                drawLine(Color(0xffffb74d),Offset(x(ta),y(ea)),Offset(x(tb),y(eb)),1.5.dp.toPx())
+                        }
+                        fillSlots.forEach{(slot,buy)->
+                            val px=slotWidth*(slot+.5f);val py=h+(bottom-h)*(if(buy).25f else .55f)
+                            if(buy)drawCircle(up,3.dp.toPx(),Offset(px,py))
+                            else drawRect(down,Offset(px-3.dp.toPx(),py-3.dp.toPx()),Size(6.dp.toPx(),6.dp.toPx()))
                         }
                         if(idea?.optString("state")=="CONDITIONAL"){
                             val stamp=idea.optLong("anchor_ms")
-                            val slot=((stamp-start)/step).toInt()-left
-                            val anchor=rows.firstOrNull{it.optLong("time")==stamp}
-                            if(anchor!=null && slot in 0 until count){
-                                val x=slotWidth*(slot+.5f)
-                                drawCircle(accent,radius=(slotWidth*.8f).coerceIn(6f,20f),center=Offset(x,y(anchor.value("close")!!)),style=androidx.compose.ui.graphics.drawscope.Stroke(2f))
+                            rows.firstOrNull{it.optLong("time")==stamp}?.let{anchor->
+                                drawCircle(accent,(slotWidth*.8f).coerceIn(6f,20f),Offset(x(stamp),y(anchor.value("close")!!)),style=androidx.compose.ui.graphics.drawscope.Stroke(2f))
                             }
                             listOf("entry_high" to accent,"invalidation" to down,"target" to up).forEach{(field,color)->
-                                idea.value(field)?.takeIf{it in low..high}?.let{price->
-                                    drawLine(color.copy(alpha=.85f),Offset(0f,y(price)),Offset(size.width,y(price)),strokeWidth=1.5f,pathEffect=PathEffect.dashPathEffect(floatArrayOf(8f,4f)))
+                                idea.value(field)?.takeIf{it in axisLow..axisHigh}?.let{p->
+                                    drawLine(color.copy(alpha=.85f),Offset(0f,y(p)),Offset(plotWidth,y(p)),strokeWidth=1.5f,pathEffect=PathEffect.dashPathEffect(floatArrayOf(8f,4f)))
                                 }
                             }
                         }
-                        vwap?.takeIf { it in low..high }?.let {
-                            drawLine(accent, Offset(0f,y(it)), Offset(size.width,y(it)), strokeWidth=1.5f,
-                                pathEffect=dash)
+                        if(showVwap)vwap?.takeIf{it in axisLow..axisHigh}?.let{
+                            drawLine(accent,Offset(0f,y(it)),Offset(plotWidth,y(it)),strokeWidth=1.5f,pathEffect=PathEffect.dashPathEffect(floatArrayOf(6f,4f)))
                         }
-                        rows.lastOrNull()?.value("close")?.let { price ->
-                            drawLine(ink.copy(alpha=.65f),Offset(0f,y(price)),Offset(size.width,y(price)),strokeWidth=1f,pathEffect=PathEffect.dashPathEffect(floatArrayOf(3f,4f)))
+                        if(latestPrice!=null&&latestY!=null){
+                            drawLine(ink.copy(alpha=.8f),Offset(0f,latestY),Offset(plotWidth,latestY),strokeWidth=1f,pathEffect=PathEffect.dashPathEffect(floatArrayOf(3f,4f)))
+                            val labelHeight=18.dp.toPx()
+                            val top=(latestY-labelHeight/2).coerceIn(0f,(h-labelHeight).coerceAtLeast(0f))
+                            drawRect(accent.copy(alpha=.28f),Offset(plotWidth,top),Size(size.width-plotWidth,labelHeight))
+                            axisText(compactMarketPrice(latestPrice),top+labelHeight/2)
                         }
-                        selected?.let { timestamp ->
-                            val slot = ((timestamp-start)/step).toInt()-left
-                            if (slot in 0 until count) {
-                                val x=slotWidth*(slot+.5f)
-                                drawLine(ink, Offset(x,0f), Offset(x,size.height), strokeWidth=1f,
-                                    pathEffect=PathEffect.dashPathEffect(floatArrayOf(5f,4f)))
-                                rows.firstOrNull { it.optLong("time") == timestamp }?.value("close")?.let { price ->
-                                    drawLine(ink, Offset(0f,y(price)), Offset(size.width,y(price)), strokeWidth=1f,
-                                        pathEffect=PathEffect.dashPathEffect(floatArrayOf(5f,4f)))
+                        selected?.let{stamp->
+                            val slot=(stamp-start)/step-left
+                            if(slot in 0L until count.toLong()){
+                                val px=x(stamp)
+                                drawLine(ink,Offset(px,0f),Offset(px,bottom),strokeWidth=1f,pathEffect=PathEffect.dashPathEffect(floatArrayOf(5f,4f)))
+                                rows.firstOrNull{it.optLong("time")==stamp}?.value("close")?.let{p->
+                                    drawLine(ink,Offset(0f,y(p)),Offset(plotWidth,y(p)),strokeWidth=1f,pathEffect=PathEffect.dashPathEffect(floatArrayOf(5f,4f)))
                                 }
                             }
                         }
                     }
                 }
-                Text(compactMarketPrice(low), style = MaterialTheme.typography.labelSmall.copy(textDirection=TextDirection.Ltr), color = ink)
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { visible=(count-10).coerceAtLeast(minOf(10,total)); offset=offset.coerceAtMost(total-visible) },
-                    enabled = count>minOf(10,total)) { Text("+") }
-                TextButton(onClick = { visible=(count+10).coerceAtMost(total); offset=offset.coerceAtMost(total-visible) },
-                    enabled = count<total) { Text("−") }
-                TextButton(onClick = { visible=total; offset=0; selected=null }) { Text(if(arabic) "الأحدث" else "Latest") }
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
+                TextButton(onClick={visible=(count-10).coerceAtLeast(minOf(10,total));offset=offset.coerceAtMost(total-visible)},enabled=count>minOf(10,total)){Text("+")}
+                TextButton(onClick={visible=(count+10).coerceAtMost(total);offset=offset.coerceAtMost(total-visible)},enabled=count<total){Text("−")}
+                TextButton(onClick={visible=0;offset=0;selected=null}){Text(tr("الأحدث","Latest"))}
             }
         }
     }
-    val inspectedAt = inspected?.optLong("time")
-    val origin = when {
-        inspected == null -> if (arabic) "لا توجد شمعة عند هذا الوقت" else "No candle at this time"
-        inspected.optString("origin") == "HISTORY" || providerSeries ->
-            if (arabic) "شمعة تاريخية" else "Historical candle"
-        inspected.optString("origin") == "MIXED" ->
-            if (arabic) "شمعة تجمع التاريخ والرصد" else "Historical and observed candle"
-        inspectedAt == end -> if (arabic) "شمعة مرصودة مؤقتة" else "Provisional observed candle"
-        else -> if (arabic) "شمعة مرصودة مغلقة" else "Closed observed candle"
+    val inspectedAt=inspected?.optLong("time")
+    val origin=when{
+        inspected==null->tr("لا توجد شمعة عند هذا الوقت","No candle at this time")
+        inspected.optString("origin")=="HISTORY"||providerSeries->tr("شمعة تاريخية","Historical candle")
+        inspected.optString("origin")=="MIXED"->tr("شمعة تجمع التاريخ والرصد","Historical and observed candle")
+        inspectedAt==end->tr("شمعة مرصودة مؤقتة","Provisional observed candle")
+        else->tr("شمعة مرصودة مغلقة","Closed observed candle")
     }
-    val volumeUnit = if (nativeQuote) nativeQuoteLabel(chart.optString("quote_mint"))
-        else if (arabic) "وحدات العملة" else "tokens"
-    CandleReadout(
-        listOf("open" to "O", "high" to "H", "low" to "L", "close" to "C")
-            .map { (field, label) -> label to inspected?.marketDecimal(field) },
-        ((if (arabic) "الحجم" else "Volume") + " · " + volumeUnit) to inspected?.marketDecimal(volumeKey),
-        listOfNotNull(origin, inspectedAt?.let(::candleTime)).joinToString(" · "), arabic,
-    )
-    if (fillSlots.isNotEmpty()) Text(if (arabic) "توقيت التنفيذ الورقي · دائرة شراء، مربع بيع" else "Paper fill times · buy circle, sell square",
-        style = MaterialTheme.typography.labelSmall, color = ink)
-    Text((if (arabic) "شموع مغلقة " else "Closed candles ") + closed.size + "/" + (total-1) +
-        (if (arabic) " · فجوات " else " · gaps ") + chart.optInt("missing_count", total-1-closed.size),
-        style = MaterialTheme.typography.labelSmall)
-    Text(if(providerSeries) { if(arabic) "سلسلة GMGN · شموع مغلقة · وحدة السعر حسب المصدر" else "GMGN series · closed candles · provider price unit" }
-        else if(nativeQuote) {
-            val q=chart.optString("quote_mint")
-            val unit = nativeQuoteLabel(q)
-            if (arabic) "$unit / رمز · رمادي: تاريخي · بنفسجي: مختلط · الحجم للصفقات المرصودة فقط"
-            else "$unit / token · Gray: historical · Accent: mixed · Observed volume only"
-        }
-        else if (arabic) "SOL · حجم بالرمز · الشمعة الحالية مؤقتة · الخط المتقطع VWAP إن توفر"
-        else "SOL · token volume · forming candle provisional · dashed VWAP when in range",
-        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val volumeUnit=if(nativeQuote)nativeQuoteLabel(chart.optString("quote_mint"))else tr("وحدات العملة","tokens")
+    CandleReadout(listOf("open" to "O","high" to "H","low" to "L","close" to "C").map{(field,label)->label to inspected?.marketDecimal(field)},
+        (tr("الحجم","Volume")+" · "+volumeUnit) to inspected?.marketDecimal(volumeKey),
+        listOfNotNull(origin,inspectedAt?.let(::candleTime)).joinToString(" · "),arabic)
+    if(fillSlots.isNotEmpty())Text(tr("توقيت التنفيذ الورقي · دائرة شراء، مربع بيع","Paper fill times · buy circle, sell square"),style=MaterialTheme.typography.labelSmall,color=ink)
+    Text(tr("شموع مغلقة ","Closed candles ")+closed.size+"/"+(total-1)+tr(" · فجوات "," · gaps ")+chart.optInt("missing_count",total-1-closed.size),style=MaterialTheme.typography.labelSmall)
+    Text(tr("خط السعر: آخر إغلاق متاح، وليس ضماناً لسعر حي","Price line: last available close, not a guaranteed live quote"),style=MaterialTheme.typography.labelSmall,color=ink)
+    Text(if(providerSeries)tr("سلسلة GMGN · وحدة السعر حسب المصدر","GMGN series · provider price unit")
+        else if(nativeQuote)nativeQuoteLabel(chart.optString("quote_mint"))+tr(" / رمز · نقطة رمادية: تاريخي · بنفسجية: مختلط · الحجم المرصود فقط"," / token · Gray dot: historical · Accent dot: mixed · Observed volume only")
+        else tr("SOL · حجم بالرمز · الشمعة الحالية مؤقتة","SOL · token volume · forming candle provisional"),style=MaterialTheme.typography.labelSmall,color=ink)
 }
 
 @Composable private fun SessionReviewDetails(report: JSONObject, arabic: Boolean) {
