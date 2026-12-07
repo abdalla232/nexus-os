@@ -915,7 +915,7 @@ private fun autoShortMint(mint: String) = when {
     }
 }
 
-@Composable internal fun AutoCandleChart(chart: JSONObject, arabic: Boolean, vwap: Double?, idea:JSONObject?=null, providerSeries:Boolean=false) {
+@Composable internal fun AutoCandleChart(chart: JSONObject, arabic: Boolean, vwap: Double?, idea:JSONObject?=null, providerSeries:Boolean=false,compact:Boolean=false) {
     val start = chart.optLong("window_start_ms")
     val end = chart.optLong("window_end_ms")
     val step = chart.optLong("step_ms", 5000).coerceAtLeast(1)
@@ -949,13 +949,13 @@ private fun autoShortMint(mint: String) = when {
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .4f)) {
         Column(Modifier.fillMaxWidth().padding(8.dp)) {
             if (low == null || high == null) {
-                Box(Modifier.fillMaxWidth().height(220.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.fillMaxWidth().height(if(compact)140.dp else 220.dp), contentAlignment = Alignment.Center) {
                     Text(if (arabic) "لا توجد شموع في هذه النافذة" else "No candles in this window")
                 }
             } else {
                 Text(autoPrice(high), style = MaterialTheme.typography.labelSmall.copy(textDirection=TextDirection.Ltr), color = ink)
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                    Canvas(Modifier.fillMaxWidth().height(260.dp)
+                    Canvas(Modifier.fillMaxWidth().height(if(compact)180.dp else 260.dp)
                         .pointerInput(total, count, left, start, step) {
                             detectTapGestures { point ->
                                 val slot = (point.x / size.width * count).toInt().coerceIn(0,count-1)
