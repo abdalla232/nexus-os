@@ -36,6 +36,18 @@ class GuardianTests(unittest.TestCase):
         self.assertFalse(restored.snapshot()["allowed"]["api_anything_read"])
         self.assertFalse(restored.snapshot()["allowed"]["session_research"])
         self.assertFalse(restored.snapshot()["allowed"]["session_learn"])
+    def test_shrine_permission_is_persistent_separate_and_revocable(self):
+        self.assertFalse(self.guard.snapshot()["allowed"]["shrine_chat_control"])
+        self.assertFalse(self.guard.authorize_shrine_control("start"))
+        self.guard.set_rule("shrine_chat_control",True)
+        restored=Guardian(self.jobs)
+        restored.attach(self.temp.name)
+        self.assertTrue(restored.authorize_shrine_control("switch"))
+        with self.assertRaises(ValueError):restored.start("shrine_chat_control")
+        restored.set_rule("shrine_chat_control",False)
+        self.assertFalse(restored.authorize_shrine_control("stop"))
+        self.jobs.start.assert_not_called()
+
     def test_approved(self):
         self.assertEqual(self.guard.start("python_check")["id"],"test-job")
         self.assertEqual(self.guard.snapshot()["audit"][0]["event"],"DISPATCHED")
