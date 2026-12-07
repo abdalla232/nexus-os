@@ -14,6 +14,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 // Render a bounded subset of Markdown without executing HTML or opening links.
 private data class AnswerBlock(val kind:String,val text:String)
@@ -46,14 +47,14 @@ private fun answerBlocks(source:String):List<AnswerBlock>{
 }
 
 @Composable
-internal fun NexusAnswerText(source:String){
+internal fun NexusAnswerText(source:String,compact:Boolean=false){
     val blocks=remember(source){answerBlocks(source)}
     val color=MaterialTheme.colorScheme
-    Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(12.dp)){
+    Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(if(compact)6.dp else 12.dp)){
         blocks.forEach{block->
             when(block.kind){
-                "code"->Surface(Modifier.fillMaxWidth(),shape=RoundedCornerShape(12.dp),color=color.surfaceVariant){
-                    Text(block.text,Modifier.horizontalScroll(rememberScrollState()).padding(12.dp),style=MaterialTheme.typography.bodySmall.copy(fontFamily=FontFamily.Monospace,textDirection=TextDirection.Ltr),color=color.onSurface)
+                "code"->Surface(Modifier.fillMaxWidth(),shape=RoundedCornerShape(if(compact)8.dp else 12.dp),color=color.surfaceVariant){
+                    Text(block.text,Modifier.horizontalScroll(rememberScrollState()).padding(if(compact)8.dp else 12.dp),style=MaterialTheme.typography.bodySmall.copy(fontFamily=FontFamily.Monospace,textDirection=TextDirection.Ltr),color=color.onSurface)
                 }
                 else->{
                     val text=block.text
@@ -69,7 +70,10 @@ internal fun NexusAnswerText(source:String){
                         }
                         append(text.substring(offset))
                     }
-                    val style=if(block.kind=="heading")MaterialTheme.typography.titleLarge.copy(fontWeight=FontWeight.SemiBold)else MaterialTheme.typography.bodyLarge
+                    val style=if(compact){
+                        if(block.kind=="heading")MaterialTheme.typography.titleMedium.copy(fontSize=16.sp,lineHeight=22.sp,fontWeight=FontWeight.SemiBold)
+                        else MaterialTheme.typography.bodyMedium.copy(fontSize=14.sp,lineHeight=21.sp)
+                    }else if(block.kind=="heading")MaterialTheme.typography.titleLarge.copy(fontWeight=FontWeight.SemiBold)else MaterialTheme.typography.bodyLarge
                     Text(styled,Modifier.fillMaxWidth(),style=style.copy(textDirection=TextDirection.ContentOrLtr),color=color.onSurface)
                 }
             }
