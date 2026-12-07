@@ -31,7 +31,7 @@ import org.json.JSONObject
         if(!bridge.connected)return@LaunchedEffect
         while(true){
             if(!busy)try{refresh()}catch(e:CancellationException){throw e}
-            catch(e:Exception){error=gmgnMessage(e,arabic);snapshot=null}
+            catch(e:Exception){error=if(e is GmgnFailure)e.code else gmgnMessage(e,arabic);snapshot=null}
             delay(1000)
         }
     }
@@ -41,7 +41,7 @@ import org.json.JSONObject
         scope.launch{
             try{snapshot=marketBridgeRequest(bridge.token,"shrine/"+action,body);error=""}
             catch(e:CancellationException){throw e}
-            catch(e:Exception){error=gmgnMessage(e,arabic)}
+            catch(e:Exception){error=if(e is GmgnFailure)e.code else gmgnMessage(e,arabic)}
             finally{busy=false}
         }
     }
@@ -76,6 +76,8 @@ import org.json.JSONObject
                     TechnicalText(mint)
                     Text(if(monitor.optBoolean("fresh"))tr("سعر مرصود حديث","Fresh observed price") else tr("لا يوجد سعر حديث مؤكد","No confirmed fresh price"))
                     if(!monitor.isNull("price_sol"))Text(monitor.optString("price_sol")+" SOL",style=MaterialTheme.typography.titleLarge)
+                    if(!monitor.isNull("price_age_ms"))Text(tr("عمر السعر: ","Price age: ")+monitor.optLong("price_age_ms")+" ms",style=MaterialTheme.typography.labelSmall)
+                    Text(tr("صفقات مستعادة: ","Restored trades: ")+monitor.optInt("restored_trades"),style=MaterialTheme.typography.labelSmall)
                     Text(if(monitor.optBoolean("connected"))tr("الاشتراك مؤكد","Subscription confirmed")else tr("الاشتراك غير مؤكد","Subscription not confirmed"))
                     monitor.optJSONObject("chart")?.let{AutoCandleChart(it,arabic,null)}
                     val ev=monitor.optJSONObject("evidence")
