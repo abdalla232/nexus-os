@@ -99,7 +99,7 @@ class MarketTools:
                 candidates=[m for m in state.get("mints",[]) if valid_mint(m) and (not found or m in found)]
                 if len(candidates)!=1:return None
                 mint=candidates[0]
-            frame_match=re.search(r"(?<![0-9])(1|5|15|30)\\s*(?:s\\b|seconds?\\b|ثانية|ثواني|ثوان)",prompt,re.I)
+            frame_match=re.search(r"(?<![0-9])(1|5|15|30)\s*(?:s\b|seconds?\b|ثانية|ثواني|ثوان)",prompt,re.I)
             frame=int(frame_match.group(1)) if frame_match else 1
             args={"mint":mint,"frame":frame}
             return args,self.dispatch("nexus_shrine_live_read",args,deadline)
