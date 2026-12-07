@@ -34,7 +34,8 @@ class ChatToolTests(unittest.TestCase):
         return self.tools.dispatch(name,args,self.deadline)
     def test_registered_tools_are_read_only(self):
         self.assertEqual({t["name"] for t in TOOLS}, {"nexus_gmgn_read","nexus_market_snapshot","nexus_shrine_live_read",
-                         "nexus_solana_pool","nexus_api_catalog","nexus_api_x_read"})
+                         "nexus_solana_pool","nexus_api_catalog","nexus_api_x_read","nexus_shrine_start",
+                         "nexus_shrine_switch","nexus_shrine_stop","nexus_shrine_status"})
         self.assertTrue(all(not t["inputSchema"]["additionalProperties"] for t in TOOLS))
         self.assertFalse(self.call("swap",{})["success"])
         self.assertFalse(self.call([], {})["success"])
@@ -47,6 +48,49 @@ class ChatToolTests(unittest.TestCase):
         self.assertTrue(body(result)["monitor"]["fresh"])
         self.tools.shrine.handle.assert_called_once_with("status",{"mint":MINT,"frame":1})
         self.market.handle.assert_not_called()
+    def test_shrine_control_requires_saved_permission_and_current_intent(self):
+        self.tools.shrine=Mock()
+        self.tools.current_prompt="راقب "+MINT
+        args={"mints":[MINT]}
+        self.assertEqual(body(self.call("nexus_shrine_start",args))["error"],"SHRINE_CONTROL_PERMISSION_REQUIRED")
+        self.guardian.allowed["shrine_chat_control"]=True
+        self.tools.current_prompt="حلل "+MINT
+        self.assertEqual(body(self.call("nexus_shrine_start",args))["error"],"SHRINE_EXPLICIT_CONTROL_REQUEST_REQUIRED")
+        self.tools.shrine.agent_control.assert_not_called()
+        self.tools.current_prompt="راقب "+MINT
+        self.tools.shrine.agent_control.return_value=(200,{"source":"SHRINE_LIVE","active":True,"stream_state":"CONNECTING"})
+        self.assertTrue(self.call("nexus_shrine_start",args)["success"])
+        self.tools.shrine.agent_control.assert_called_once_with("start",[MINT],self.cancel,self.deadline)
+        self.assertEqual(body(self.call("nexus_shrine_start",args))["error"],"SHRINE_ONE_CONTROL_PER_TURN")
+        self.market.handle.assert_not_called()
+
+    def test_shrine_named_token_requires_current_gmgn_evidence(self):
+        self.tools.shrine=Mock()
+        self.guardian.allowed["shrine_chat_control"]=True
+        self.tools.current_prompt="راقب BITCOINER"
+        args={"mints":[MINT]}
+        self.assertEqual(body(self.call("nexus_shrine_start",args))["error"],"SHRINE_MINT_NOT_RESOLVED")
+        self.gmgn.query.return_value=(200,{"source":"GMGN","action":"trending","address":"","rows":[{"address":MINT,"symbol":"BITCOINER"}]})
+        self.assertTrue(self.call("nexus_gmgn_read",{"action":"trending","address":""})["success"])
+        self.tools.shrine.agent_control.return_value=(200,{"source":"SHRINE_LIVE","active":True})
+        self.assertTrue(self.call("nexus_shrine_start",args)["success"])
+        self.tools.shrine.agent_control.assert_called_once()
+
+    def test_ambiguous_named_token_is_not_started(self):
+        self.tools.shrine=Mock()
+        self.guardian.allowed["shrine_chat_control"]=True
+        self.tools.current_prompt="راقب BITCOINER"
+        self.gmgn.query.return_value=(200,{"source":"GMGN","action":"trending","address":"","rows":[{"address":MINT,"symbol":"BITCOINER"},{"address":OTHER,"symbol":"BITCOINER"}]})
+        self.call("nexus_gmgn_read",{"action":"trending","address":""})
+        self.assertEqual(body(self.call("nexus_shrine_start",{"mints":[MINT]}))["error"],"SHRINE_MINT_NOT_RESOLVED")
+        self.tools.shrine.agent_control.assert_not_called()
+
+    def test_shrine_status_without_control_grant(self):
+        self.tools.shrine=Mock()
+        self.tools.shrine.handle.return_value=(200,{"source":"SHRINE_LIVE","active":True,"monitors":[{"mint":MINT,"connected":True,"fresh":True}]})
+        self.assertTrue(self.call("nexus_shrine_status",{"mint":MINT,"frame":1,"wait_seconds":12})["success"])
+        self.tools.shrine.handle.assert_called_once_with("status",{"mint":MINT,"frame":1})
+
     def test_explicit_shrine_preflight_reads_exact_mint_and_frame(self):
         self.tools.shrine=Mock()
         self.tools.shrine.handle.return_value=(200,{"source":"SHRINE_LIVE","active":True,"monitors":[{"mint":MINT,"fresh":True}]})

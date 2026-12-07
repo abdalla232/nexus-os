@@ -8,6 +8,16 @@ from pathlib import Path
 from nexus_jobs import CATALOG
 from nexus_plan import PLAN_ID, valid_steps, valid_adaptive
 
+# Chat control is a separate persistent permission, not an executable diagnostic
+# or proposal/plan identifier. Old policy files migrate with it disabled.
+SHRINE_RULE = "shrine_chat_control"
+RULES = frozenset(CATALOG) | {SHRINE_RULE}
+LEGACY_RULE_SETS = (
+    set(CATALOG), set(CATALOG) - {"session_learn"},
+    set(CATALOG) - {"session_research","session_learn"},
+    set(CATALOG) - {"api_anything_check","api_anything_read","session_research","session_learn"},
+)
+
 class Guardian:
     def __init__(self, registry, admission=None):
         self.registry = registry
@@ -15,7 +25,7 @@ class Guardian:
         self.lock = threading.RLock()
         self.path = None
         self.paused = True
-        self.allowed = {name: False for name in CATALOG}
+        self.allowed = {name: False for name in RULES}
         self.audit = []
         self.failed = False
 
@@ -31,7 +41,7 @@ class Guardian:
                 if (not isinstance(data, dict) or set(data) != {"paused","allowed","audit"}
                         or type(data["paused"]) is not bool
                         or not isinstance(data["allowed"], dict)
-                        or set(data["allowed"]) not in (set(CATALOG), set(CATALOG) - {"session_learn"}, set(CATALOG) - {"session_research", "session_learn"}, set(CATALOG) - {"api_anything_check", "api_anything_read", "session_research", "session_learn"})
+                        or (set(data["allowed"]) != RULES and set(data["allowed"]) not in LEGACY_RULE_SETS)
                         or any(type(v) is not bool for v in data["allowed"].values())
                         or not isinstance(data["audit"], list) or len(data["audit"]) > 100):
                     raise ValueError("Invalid Guardian state")
@@ -42,12 +52,12 @@ class Guardian:
                         raise ValueError("Invalid audit row")
                 self.paused = data["paused"]
                 # Add new API capabilities disabled; preserve all existing rules and pause state.
-                self.allowed = {name: data["allowed"].get(name, False) for name in CATALOG}
+                self.allowed = {name: data["allowed"].get(name, False) for name in RULES}
                 self.audit = data["audit"]
             else:
                 # Existing diagnostics remain available, but still require each approval.
                 self.paused = False
-                self.allowed = {name: CATALOG[name]["default_allowed"] for name in CATALOG}
+                self.allowed = {name: CATALOG[name]["default_allowed"] if name in CATALOG else False for name in RULES}
             self.path = p
             self._event("BRIDGE_STARTED")
 
@@ -216,8 +226,21 @@ class Guardian:
                 raise ValueError("Unknown action")
             self._event("REJECTED",name,"agent")
 
+    def authorize_shrine_control(self, action):
+        if action not in ("start","switch","stop"):
+            raise ValueError("Invalid Shrine control")
+        with self.lock:
+            if self.path is None or self.failed or self.paused:
+                return False
+            try:
+                allowed = self.allowed.get(SHRINE_RULE) is True
+                self._event("APPROVED" if allowed else "DENIED", "shrine_"+action, "codex")
+                return allowed
+            except OSError:
+                return False
+
     def set_rule(self, name, enabled):
-        if not isinstance(name,str) or name not in CATALOG or type(enabled) is not bool:
+        if not isinstance(name,str) or name not in RULES or type(enabled) is not bool:
             raise ValueError("Invalid policy")
         with self.lock:
             if self.path is None or self.failed:

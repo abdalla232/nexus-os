@@ -40,7 +40,38 @@ TOOLS.append(spec("nexus_api_catalog", "Check the installed pinned API Anything 
 TOOLS.append(spec("nexus_api_x_read", "Read a known public X token-related post or profile via pinned API Anything, only when useful to the current user question. Resolve actual linked post/profile using GMGN token.social if needed; no keyword search or guessed handles. Persistent Guardian grant permits direct read without a per-call prompt. No login, cookies, generic URLs or saved evidence.",
                   {"mint": ADDRESS, "link": {"type": "string"}, "operation": {"type": "string", "enum": ["getTweet", "getProfile", "getUser"]}},
                   ["mint", "link", "operation"]))
+SHRINE_CONTROLS={"nexus_shrine_start":"start","nexus_shrine_switch":"switch","nexus_shrine_stop":"stop"}
+MINTS={"type":"array","items":ADDRESS}
+TOOLS.extend([
+    spec("nexus_shrine_start","Start read-only Shrine observation for one or two exact verified Solana mints, when the current user requests monitoring. Requires saved Guardian Shrine chat control permission. Does not replace an active different session or trade.",{"mints":MINTS},["mints"]),
+    spec("nexus_shrine_switch","Replace the current read-only Shrine session only when the user explicitly requests changing the monitored token(s). Verifies new pools before stopping the old session. Requires saved Guardian permission. No trading.",{"mints":MINTS},["mints"]),
+    spec("nexus_shrine_stop","Stop Shrine read-only observation when explicitly requested by the current user. Requires saved Guardian permission. Does not stop or affect paper trading.",{},[]),
+    spec("nexus_shrine_status","Read the independent Shrine service status and monitored mints. Optionally wait up to 12 seconds for subscription and fresh trades after starting. No start, trade or permission change.",{"mint":ADDRESS,"frame":{"type":"integer","enum":list(MARKET_FRAMES)},"wait_seconds":{"type":"integer","minimum":0,"maximum":12}},[]),
+])
 NAMES = frozenset(t["name"] for t in TOOLS)
+
+def shrine_intent(prompt,action):
+    # A standing grant is not authority to change sessions during unrelated
+    # analysis or in response to provider text. Check the original current turn.
+    if not isinstance(prompt,str):return False
+    p=prompt.casefold()
+    # Do not let control verbs applied to a different engine grant Shrine writes.
+    if re.search(r"paper|التداول الورقي|التداول التلقائي|gmgn|api anything",p,re.I) and not re.search(r"shrine|شراين|شرين",p,re.I):
+        return False
+    patterns={
+        "start":r"راقب|ارصد|أرصد|شغ[ّلل]|شغل|ابد[اأ]|أبدأ|ابدأ|بل[ّش]|بلش|\b(?:monitor|observe|start|watch)\b",
+        "switch":r"بد[ّلل]|بدل|غي[ّري]|غير|استبدل|حو[ّلل]|حول|\b(?:switch|replace|change)\b",
+        "stop":r"وقف|أوقف|اوقف|ايقاف|إيقاف|انه[يى]|أنهي|\b(?:stop|end|cancel)\b",
+    }
+    # Negations are fail-closed; use a clear affirmative request for mutations.
+    if re.search(r"لا\s+(?:ت|تش|تو|تغ|تبد)|ما\s+بدي|don't|do not|never",p):
+        return False
+    return bool(re.search(patterns[action],p))
+
+
+def prompt_mints(prompt):
+    return list(dict.fromkeys(x for x in re.findall(r"(?<![A-Za-z0-9])[1-9A-HJ-NP-Za-km-z]{32,44}(?![A-Za-z0-9])",prompt) if valid_mint(x)))
+
 
 def response(success, payload):
     raw = json.dumps(payload, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
@@ -51,18 +82,41 @@ def response(success, payload):
 class MarketTools:
     def __init__(self, gmgn, market, guardian, cancel, *, clock=time.monotonic,
                  inspect=inspect_pool, reserves=quote_reserves, admission=job_gate, api=api_run,
-                 social=None, social_enabled=False, shrine=None):
+                 social=None, social_enabled=False, shrine=None, current_prompt=""):
         self.gmgn, self.market, self.guardian = gmgn, market, guardian
         self.cancel, self.clock = cancel, clock
         self.inspect, self.reserves = inspect, reserves
         self.admission, self.api = admission, api
         self.social, self.social_enabled = social, social_enabled
         self.shrine = shrine
+        self.current_prompt = current_prompt
         self.calls = 0
+        self.control_used = False
+        self.name_evidence = {}
 
     def allowed(self):
         with self.guardian.lock:
             return not self.guardian.paused and not self.guardian.failed and self.guardian.path is not None
+
+    def record_name_evidence(self, action, data):
+        if action=="info" and data.get("identity_verified") is True:
+            rows=[dict(data.get("token") or {},address=data.get("address"))]
+        elif action in {"trending","trending24","new","near","completed"}:
+            rows=data.get("rows",[])
+        else:
+            return
+        for row in rows:
+            if not isinstance(row,dict) or not valid_mint(row.get("address")):continue
+            for key in ("symbol","name"):
+                label=row.get(key)
+                if isinstance(label,str) and 1<=len(label)<=48 and re.search(r"(?<![A-Za-z0-9_])"+re.escape(label.casefold())+r"(?![A-Za-z0-9_])",self.current_prompt.casefold()):
+                    self.name_evidence.setdefault(label.casefold(),set()).add(row["address"])
+
+    def control_targets_verified(self,mints):
+        explicit=set(prompt_mints(self.current_prompt))
+        unique={next(iter(v)) for v in self.name_evidence.values() if len(v)==1}
+        ambiguous=set().union(*(v for v in self.name_evidence.values() if len(v)>1))
+        return all(m in explicit or (m in unique and m not in ambiguous) for m in mints)
 
     def shrine_read(self, args):
         if self.shrine is None:
@@ -88,7 +142,8 @@ class MarketTools:
             return None
         if self.cancel.is_set() or self.clock()>=deadline or not self.allowed() or not self.admission():
             return None
-        found=list(dict.fromkeys(x for x in re.findall(r"(?<![A-Za-z0-9])[1-9A-HJ-NP-Za-km-z]{32,44}(?![A-Za-z0-9])",prompt) if valid_mint(x)))
+        if any(shrine_intent(prompt,action) for action in ("start","switch","stop")):return None
+        found=prompt_mints(prompt)
         try:
             if len(found)==1:
                 mint=found[0]
@@ -137,6 +192,41 @@ class MarketTools:
                             code, data = self.gmgn.query(request, _shared_held=True)
                 if code == 200 and (data.get("source") != "GMGN" or data.get("action") != action or data.get("address") != address):
                     return response(False, {"error": "GMGN_IDENTITY"})
+                if code==200:self.record_name_evidence(action,data)
+            elif name in SHRINE_CONTROLS:
+                action=SHRINE_CONTROLS[name]
+                if (set(args)!=(set() if action=="stop" else {"mints"}) or
+                    (action!="stop" and (not isinstance(args["mints"],list) or not 1<=len(args["mints"])<=2
+                    or not all(valid_mint(m) for m in args["mints"]) or len(set(args["mints"]))!=len(args["mints"])))):
+                    raise ValueError()
+                if self.shrine is None:
+                    return response(False,{"error":"SHRINE_LIVE_DISABLED"})
+                if not shrine_intent(self.current_prompt,action):
+                    return response(False,{"error":"SHRINE_EXPLICIT_CONTROL_REQUEST_REQUIRED"})
+                if self.control_used:
+                    return response(False,{"error":"SHRINE_ONE_CONTROL_PER_TURN"})
+                with self.guardian.lock:
+                    if self.guardian.allowed.get("shrine_chat_control") is not True:
+                        return response(False,{"error":"SHRINE_CONTROL_PERMISSION_REQUIRED"})
+                if action!="stop" and not self.control_targets_verified(args["mints"]):
+                    return response(False,{"error":"SHRINE_MINT_NOT_RESOLVED","next_step":"Use an exact mint provided by the owner or resolve an exact name/symbol from current GMGN discovery. Ask if absent or ambiguous."})
+                self.control_used=True
+                code,data=self.shrine.agent_control(action,args.get("mints"),self.cancel,deadline)
+            elif name == "nexus_shrine_status":
+                if set(args)-{"mint","frame","wait_seconds"} or ("mint" in args and not valid_mint(args["mint"])) or type(args.get("frame",1)) is not int or args.get("frame",1) not in MARKET_FRAMES or type(args.get("wait_seconds",0)) is not int or not 0<=args.get("wait_seconds",0)<=12:
+                    raise ValueError()
+                if self.shrine is None:
+                    return response(False,{"error":"SHRINE_LIVE_DISABLED"})
+                query={k:v for k,v in args.items() if k!="wait_seconds"}
+                until=min(deadline,self.clock()+args.get("wait_seconds",0))
+                while True:
+                    code,data=self.shrine.handle("status",query)
+                    monitors=data.get("monitors",[])
+                    if (code!=200 or not data.get("active") or not monitors or
+                        all(m.get("connected") is True and m.get("fresh") is True for m in monitors) or self.clock()>=until):
+                        break
+                    if self.cancel.wait(min(0.5,max(0,until-self.clock()))) or not self.allowed():
+                        return response(False,{"error":"CANCELLED_OR_DENIED"})
             elif name == "nexus_shrine_live_read":
                 if set(args)!={"mint","frame"} or not valid_mint(args["mint"]) or type(args["frame"]) is not int or args["frame"] not in MARKET_FRAMES:
                     raise ValueError()
