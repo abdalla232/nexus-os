@@ -319,6 +319,7 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
     var rememberCode by remember { mutableStateOf(true) }
     var pairingInput by remember { mutableStateOf("") }
     var pendingMission by remember { mutableStateOf<TokenMissionCommand?>(null) }
+    var pendingShrine by remember { mutableStateOf<List<String>?>(null) }
     val lifecycle=LocalLifecycleOwner.current.lifecycle
     var foreground by remember(lifecycle){mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))}
     DisposableEffect(lifecycle){
@@ -362,6 +363,11 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
     fun send() {
         val prompt = state.prompt.trim()
         if (prompt.isBlank() || state.busy || state.agentBusy || !state.connected) return
+        if(prompt=="/shrine"||prompt.startsWith("/shrine ")){
+            val mints=prompt.split(Regex("\\s+")).drop(1)
+            if(mints.size !in 1..2||mints.distinct().size!=mints.size||!mints.all{validSolanaMint(it)}){state.error=tr("استخدم /shrine ثم عقد عملة أو عملتين","Use /shrine followed by one or two mint addresses");return}
+            pendingShrine=mints;return
+        }
         val mission=tokenMissionCommand(prompt)
         if(mission!=null){pendingMission=mission;return}
         val past = JSONArray()
@@ -554,6 +560,22 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
             }
         }
     }
+    pendingShrine?.let{mints->AlertDialog(onDismissRequest={pendingShrine=null},title={Text("Shrine Live")},text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+        mints.forEach{TechnicalText(it)}
+        Text(tr("رصد الصفقات وتوليد الشموع لمدة تصل إلى 15 دقيقة. يستمر عند مغادرة الشاشة ما دام جسر Termux يعمل. لا تداول ولا فتح صفقات.","Observe trades and build candles for up to 15 minutes. Continues outside the screen while the Termux bridge runs. No trades or orders."))
+    }},confirmButton={TextButton(enabled=idle&&state.connected,onClick={
+        val command=state.prompt.trim();val owner=state.selected;val token=state.token
+        pendingShrine=null;state.agentBusy=true;state.error=""
+        scope.launch{
+            try{
+                val result=marketBridgeRequest(token,"shrine/start",JSONObject().put("mints",JSONArray(mints)).put("approved",true))
+                check(result.optString("source")=="SHRINE_LIVE"&&result.optBoolean("read_only"))
+                state.lastRoute="local";state.stage="done"
+                if(state.selected==owner){state.complete(command,tr("تم قبول طلب رصد Shrine. تحقق من حالة الاشتراك عبر Shrine Live أو اطلب قراءة الشموع من Codex. قبول الطلب لا يعني أن البيانات وصلت بعد.","Shrine observation requested. Check subscription in Shrine Live or ask Codex to read the candles. Acceptance does not mean data has arrived."));state.prompt="";state.sent="";state.reply=""}
+            }catch(e:CancellationException){throw e}catch(e:Exception){state.error=tr("تعذر بدء الرصد: ","Observation start failed: ")+(e.message?:"")}
+            finally{state.agentBusy=false}
+        }
+    }){Text(tr("ابدأ الرصد","Start observation"))}},dismissButton={TextButton(onClick={pendingShrine=null}){Text(tr("إلغاء","Cancel"))}})}
     pendingMission?.let{mission->AlertDialog(onDismissRequest={pendingMission=null},title={Text(tr("موافقة مهمة العملة","Approve token mission"))},text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
         TechnicalText(mission.mint)
         Text(if(mission.goal=="paper")tr("محاكاة ورقية MOMENTUM لمجمع SOL المتحقق فقط؛ المجمعات الأخرى مراقبة دون تنفيذ.","MOMENTUM paper simulation only for verified SOL pools; other pools observation only.")else tr("مراقبة وتحليل دون صفقات.","Observation and analysis without entries."))
@@ -607,6 +629,7 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
     if(tools)AlertDialog(onDismissRequest={tools=false},title={Text(tr("أدوات Nexus","Nexus tools"))},text={
         Column(Modifier.heightIn(max=420.dp).verticalScroll(rememberScrollState())){
             val actions=listOf(
+                tr("Shrine Live (أضف عقداً أو عقدين)","Shrine Live (append one or two mints)") to "/shrine ",
                 tr("مراقبة عملة (أضف العقد)","Observe token (append mint)") to "/observe ",
                 tr("محاكاة ورقية (أضف العقد)","Paper mission (append mint)") to "/paper ",
                 tr("الأدوات المتاحة","Available tools") to "/tools",

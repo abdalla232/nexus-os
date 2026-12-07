@@ -27,6 +27,8 @@ TOOLS = [
          {"action": {"type": "string", "enum": sorted(WEIGHT)},
           "address": ADDRESS, "frame": {"type": "string", "enum": list(FRAMES)}},
          ["action", "address"]),
+    spec("nexus_shrine_live_read", "Read independent Shrine observation for an exact mint and 1, 5, 15 or 30 second timeframe, including freshness, trades, flow and candles. Owner starts observation from Shrine Live screen. Never starts trading or a network session.",
+         {"mint": ADDRESS, "frame": {"type": "integer", "enum": list(MARKET_FRAMES)}}, ["mint", "frame"]),
     spec("nexus_market_snapshot", "Read an existing local market observation for this exact mint, including actual recorded trade candles if available. Does not start or renew a mission. A 1-second frame requires real recorded trades; missing coverage is not a candle.",
          {"mint": ADDRESS, "frame": {"type": "integer", "enum": list(MARKET_FRAMES)}},
          ["mint", "frame"]),
@@ -48,12 +50,13 @@ def response(success, payload):
 class MarketTools:
     def __init__(self, gmgn, market, guardian, cancel, *, clock=time.monotonic,
                  inspect=inspect_pool, reserves=quote_reserves, admission=job_gate, api=api_run,
-                 social=None, social_enabled=False):
+                 social=None, social_enabled=False, shrine=None):
         self.gmgn, self.market, self.guardian = gmgn, market, guardian
         self.cancel, self.clock = cancel, clock
         self.inspect, self.reserves = inspect, reserves
         self.admission, self.api = admission, api
         self.social, self.social_enabled = social, social_enabled
+        self.shrine = shrine
         self.calls = 0
 
     def allowed(self):
@@ -91,6 +94,17 @@ class MarketTools:
                             code, data = self.gmgn.query(request, _shared_held=True)
                 if code == 200 and (data.get("source") != "GMGN" or data.get("action") != action or data.get("address") != address):
                     return response(False, {"error": "GMGN_IDENTITY"})
+            elif name == "nexus_shrine_live_read":
+                if set(args)!={"mint","frame"} or not valid_mint(args["mint"]) or type(args["frame"]) is not int or args["frame"] not in MARKET_FRAMES:
+                    raise ValueError()
+                if self.shrine is None:
+                    return response(False,{"error":"SHRINE_LIVE_DISABLED"})
+                code,snapshot=self.shrine.handle("status",args)
+                monitor=next((m for m in snapshot.get("monitors",[]) if m.get("mint")==args["mint"]),None)
+                if monitor is None:
+                    return response(False,{"error":"SHRINE_NOT_OBSERVED","active":snapshot.get("active"),"stream_state":snapshot.get("stream_state"),"failure":snapshot.get("failure"),"next_step":"Owner can start a read-only observation in Shrine Live."})
+                data={k:v for k,v in snapshot.items() if k!="monitors"}
+                data.update(mint=args["mint"],frame=args["frame"],monitor=monitor)
             elif name == "nexus_market_snapshot":
                 if set(args) != {"mint", "frame"} or not valid_mint(args["mint"]) or type(args["frame"]) is not int or args["frame"] not in MARKET_FRAMES:
                     raise ValueError()
@@ -165,7 +179,7 @@ def chart_event(name, args, result):
         chart, source, mint = data, "GMGN", data["address"]
         retrieved = data.get("retrieved_ms")
         cached = data.get("cached")
-    elif name == "nexus_market_snapshot" and data.get("source") == "NEXUS_MARKET" and data.get("mint") == args.get("mint"):
+    elif ((name == "nexus_market_snapshot" and data.get("source") == "NEXUS_MARKET") or (name == "nexus_shrine_live_read" and data.get("source") == "SHRINE_LIVE")) and data.get("mint") == args.get("mint"):
         monitor = data.get("monitor")
         if not isinstance(monitor, dict) or monitor.get("mint") != args.get("mint"):
             return None
