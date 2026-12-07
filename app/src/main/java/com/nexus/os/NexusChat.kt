@@ -371,7 +371,12 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
             if(mints.size !in 1..2||mints.distinct().size!=mints.size||!mints.all{validSolanaMint(it)}){state.error=tr("استخدم /shrine ثم عقد عملة أو عملتين","Use /shrine followed by one or two mint addresses");return}
             pendingShrine=mints;return
         }
-        val mission=tokenMissionCommand(prompt)
+        // Keep explicit slash commands for their original manual mission flows.
+        // Ordinary Codex monitoring requests go through the Shrine chat tools.
+        val shrineConversation=!state.localOnly&&!prompt.startsWith("/")&&(
+            prompt.contains("shrine",ignoreCase=true)||prompt.contains("شراين")||prompt.contains("شرين")||
+            Regex("^(راقب|ارصد|أرصد|monitor|observe|watch)(?:\\s|$)",RegexOption.IGNORE_CASE).containsMatchIn(prompt))
+        val mission=if(shrineConversation)null else tokenMissionCommand(prompt)
         if(mission!=null){pendingMission=mission;return}
         val past = JSONArray()
         state.current.turns.forEach { past.put(JSONObject().put("user", it.user).put("assistant", it.assistant)) }
