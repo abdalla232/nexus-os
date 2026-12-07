@@ -473,7 +473,7 @@ private fun marketLabel(value: String, arabic: Boolean): String {
                     NexusStatus(tr("بانتظار بيانات الشموع من Shrine", "Waiting for Shrine candles"), loading = true)
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f)) { MarketIdentityRow(selectedMint.ifBlank { first }, arabic) }
+                Box(Modifier.weight(1f)) { MarketIdentityRow(fallbackMint, arabic) }
                 OutlinedButton(onClick = { setup = true }) { Text(tr("الاختيار", "Select")) }
             }
             if (monitors.size > 1) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -488,7 +488,7 @@ private fun marketLabel(value: String, arabic: Boolean): String {
             val forming = chart?.optJSONObject("forming")
             val recent = forming ?: chart?.rows("candles")?.lastOrNull()
             val source = when {
-                forming != null && active && selected?.optBoolean("connected") == true ->
+                forming != null && active && selected?.optBoolean("fresh") == true && state.connected && error.isEmpty() ->
                     tr("Shrine · إغلاق الشمعة المؤقت", "Shrine · provisional candle close")
                 recent != null -> tr("Shrine · آخر إغلاق مسجّل", "Shrine · last recorded close")
                 else -> tr("Shrine · السعر غير متاح", "Shrine · price unavailable")
