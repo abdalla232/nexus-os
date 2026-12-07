@@ -44,7 +44,7 @@ internal fun GuardianPanel(state:NexusChatState,arabic:Boolean,open: (String)->U
         "tools_check" to tr("فحص الأدوات","Tool availability"),
         "workspace_check" to tr("اختبار مساحة مؤقتة","Temporary workspace"),
         "api_anything_check" to tr("فحص API Anything MCP","API Anything MCP check"),
-        "api_anything_read" to tr("قراءة API عامة (Hacker News)","Public API read (Hacker News)"),
+        "api_anything_read" to tr("قراءة API عامة · X عند الحاجة","Public API read · on-demand X"),
         "session_research" to tr("بحث الجلسة الورقية · Nexus Core","Paper session research · Nexus Core"),
         "session_learn" to tr("ذاكرة الأبحاث والتعلم","Research memory and learning"))
     fun request(path:String="/guardian",body:JSONObject?=null){
@@ -92,7 +92,7 @@ internal fun GuardianPanel(state:NexusChatState,arabic:Boolean,open: (String)->U
         Card(Modifier.fillMaxWidth()){
             Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                 Text(tr("سياسة الأدوات","Tool policy"),style=MaterialTheme.typography.titleMedium)
-                Text(tr("السماح لا يلغي الموافقة لكل مهمة. تعطيل أداة يمنع التشغيل الجديد فقط.","Allow still requires each approval. Disabling a tool blocks future starts only."),style=MaterialTheme.typography.bodySmall)
+                Text(tr("تفعيل قراءة API العامة يحفظ تفويض قراءات X العامة داخل المحادثة دون تأكيد لكل طلب. مهام التشخيص الأخرى تبقى بموافقة منفصلة. عطّل الإذن لإيقاف القراءات الجديدة.","Allowing public API reads saves permission for on-demand public X chat reads without per-call confirmation. Other diagnostic jobs still need individual approval. Disable to block new reads."),style=MaterialTheme.typography.bodySmall)
                 val allowed=current.optJSONObject("allowed")
                 scripts.forEach{(id,title)->
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
