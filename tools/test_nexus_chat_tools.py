@@ -33,12 +33,20 @@ class ChatToolTests(unittest.TestCase):
     def call(self, name, args):
         return self.tools.dispatch(name,args,self.deadline)
     def test_registered_tools_are_read_only(self):
-        self.assertEqual({t["name"] for t in TOOLS}, {"nexus_gmgn_read","nexus_market_snapshot",
+        self.assertEqual({t["name"] for t in TOOLS}, {"nexus_gmgn_read","nexus_market_snapshot","nexus_shrine_live_read",
                          "nexus_solana_pool","nexus_api_catalog","nexus_api_x_read"})
         self.assertTrue(all(not t["inputSchema"]["additionalProperties"] for t in TOOLS))
         self.assertFalse(self.call("swap",{})["success"])
         self.assertFalse(self.call([], {})["success"])
         self.gmgn.query.assert_not_called()
+    def test_independent_shrine_read_only(self):
+        self.tools.shrine=Mock()
+        self.tools.shrine.handle.return_value=(200,{"source":"SHRINE_LIVE","active":True,"monitors":[{"mint":MINT,"fresh":True}]})
+        result=self.call("nexus_shrine_live_read",{"mint":MINT,"frame":1})
+        self.assertTrue(result["success"])
+        self.assertTrue(body(result)["monitor"]["fresh"])
+        self.tools.shrine.handle.assert_called_once_with("status",{"mint":MINT,"frame":1})
+        self.market.handle.assert_not_called()
     def test_gmgn_result_is_returned_without_invention(self):
         data={"source":"GMGN","action":"info","address":MINT,"retrieved_ms":123,"cached":False,"token":{"price":0.1}}
         self.gmgn.query.return_value=(200,data)
