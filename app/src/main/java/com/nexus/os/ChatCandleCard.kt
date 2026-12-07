@@ -27,14 +27,24 @@ internal fun validatedChatChart(raw:String):JSONObject? = runCatching {
     val end=chart.getLong("window_end_ms")
     require(start>0&&end-start==count*step)
     val rows=chart.getJSONArray("candles")
-    require(rows.length() in 1..count)
+    require(rows.length() in 0..count && (rows.length()>0 || source=="SHRINE"&&chart.optJSONObject("forming")!=null))
+    val nativeQuote=chart.optString("volume_unit")=="NATIVE_QUOTE_OBSERVED_ONLY"
+    if(nativeQuote)require(source=="SHRINE"&&validSolanaMint(chart.getString("quote_mint")))
     require(chart.getInt("missing_count")==count-rows.length())
     fun validateRow(row:JSONObject,time:Long){
         require(row.getLong("time")==time)
         val o=row.getDouble("open");val h=row.getDouble("high");val l=row.getDouble("low");val c=row.getDouble("close")
         require(listOf(o,h,l,c).all{it.isFinite()&&it>0}&&l<=minOf(o,c)&&h>=maxOf(o,c))
-        val volume=row.getDouble("volume_tokens")
-        require(volume.isFinite()&&volume>=0)
+        if(nativeQuote){
+            require(row.getString("origin") in setOf("HISTORY","OBSERVED","MIXED"))
+            require(row.getInt("observed_seconds") in 1..(step/1000).toInt())
+            for(k in listOf("volume_quote","provider_volume"))if(row.has(k)){
+                val volume=row.getDouble(k);require(volume.isFinite()&&volume>=0)
+            }
+        }else{
+            val volume=row.getDouble("volume_tokens")
+            require(volume.isFinite()&&volume>=0)
+        }
     }
     var previous=start-step
     for(i in 0 until rows.length()){
