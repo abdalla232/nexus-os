@@ -21,10 +21,40 @@ class ShrineLiveTests(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.guardian=SimpleNamespace(lock=threading.RLock(),path="ready",paused=False,failed=False)
+        self.guardian=SimpleNamespace(lock=threading.RLock(),path="ready",paused=False,failed=False,
+            allowed={"shrine_chat_control":False},authorize_shrine_control=Mock(return_value=True))
         self.gmgn=Mock()
         self.verify=Mock(return_value=dict(mint=MINT,pool=POOL,quote_mint=OTHER,token_first=True))
         self.service=ShrineLive(self.gmgn,self.guardian,Path(self.temp.name)/"prints.db",True,self.verify)
+    def test_agent_start_prepares_pool_under_chat_lock_and_revokes(self):
+        self.guardian.allowed["shrine_chat_control"]=True
+        self.gmgn.query.return_value=(200,{"identity_verified":True,"address":MINT,"token":{"platform":"Pump.fun","pool_address":POOL}})
+        with patch("nexus_market.shrine_live.job_gate",return_value=True), patch("nexus_market.shrine_live.shutil.which",return_value="/fake/node"), patch.object(Path,"is_file",return_value=True), patch.object(self.service,"run") as worker:
+            code,row=self.service.agent_control("start",[MINT],threading.Event(),time.monotonic()+10)
+            self.assertEqual(code,200)
+            self.service.worker.join(timeout=2)
+            worker.assert_called_once_with([MINT],{POOL:MINT})
+            self.gmgn.query.assert_called_once_with({"action":"info","address":MINT,"approved":True},_shared_held=True)
+            self.assertEqual(self.service.quote_mints[MINT],OTHER)
+            self.assertEqual(row["origin"],"CODEX")
+            self.assertTrue(self.service.allowed())
+            self.guardian.allowed["shrine_chat_control"]=False
+            self.assertFalse(self.service.allowed())
+
+    def test_agent_switch_bad_identity_preserves_previous_observer(self):
+        self.guardian.allowed["shrine_chat_control"]=True
+        self.service.worker=Mock()
+        self.service.worker.is_alive.return_value=True
+        self.service.mints=[OTHER]
+        self.gmgn.query.return_value=(200,{"identity_verified":False,"address":MINT})
+        with patch("nexus_market.shrine_live.job_gate",return_value=True), patch("nexus_market.shrine_live.shutil.which",return_value="/fake/node"), patch.object(Path,"is_file",return_value=True):
+            code,row=self.service.agent_control("switch",[MINT],threading.Event(),time.monotonic()+10)
+        self.assertEqual(code,503)
+        self.assertEqual(row["error"],"GMGN_IDENTITY")
+        self.assertEqual(self.service.mints,[OTHER])
+        self.assertFalse(self.service.stop.is_set())
+        self.service.worker.join.assert_not_called()
+
     def test_owner_approval_and_mint_limit(self):
         with self.assertRaises(ValueError):self.service.handle("start",{"mints":[MINT],"approved":False})
         with self.assertRaises(ValueError):self.service.handle("start",{"mints":[MINT,MINT],"approved":True})
