@@ -10,8 +10,8 @@ android {
         applicationId = "com.nexus.os.preview"
         minSdk = 26
         targetSdk = 35
-        versionCode = 57
-        versionName = "0.23.13-shrine-terminal"
+        versionCode = 58
+        versionName = "0.23.14-advanced-chart"
     }
     buildFeatures { compose = true; aidl = false }
     sourceSets.getByName("main").java.srcDir(rootProject.file("ipc/src/main/java"))
