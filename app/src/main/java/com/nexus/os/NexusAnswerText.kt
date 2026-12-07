@@ -32,13 +32,13 @@ private data class AnswerBlock(val kind:String,val text:String)
 // ordinary prose remain visible, and the original answer is never mutated.
 private fun jsonBlock(raw:String): String? = runCatching {
     val trimmed = raw.trim()
-    if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return null
+    if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return@runCatching null
     val input = JSONTokener(trimmed)
     val value = input.nextValue()
-    if (input.nextClean() != '\u0000') return null
+    if (input.nextClean() != '\u0000') return@runCatching null
+    // Keep exact source characters, including price precision and key order.
     when(value) {
-        is JSONObject -> value.toString(2)
-        is JSONArray -> value.toString(2)
+        is JSONObject, is JSONArray -> raw
         else -> null
     }
 }.getOrNull()
