@@ -65,6 +65,13 @@ def base58(raw):
     return "1"*(len(raw)-len(raw.lstrip(b"\0"))) + result
 
 
+class PoolMintError(ValueError):
+    """Stable public POOL_MINT code with a specific, safe diagnostic."""
+    def __init__(self, reason):
+        super().__init__("POOL_MINT")
+        self.reason = reason
+
+
 def inspect_pool(mint, pool, read=rpc):
     """Verify exact PumpSwap account and both mint/vault identities, not a symbol."""
     if not valid_mint(mint) or not valid_mint(pool) or mint == WSOL:
@@ -77,8 +84,10 @@ def inspect_pool(mint, pool, read=rpc):
     if len(raw) < 203 or raw[:8] != POOL_DISCRIMINATOR:
         raise ValueError("POOL_LAYOUT")
     left, right = base58(raw[43:75]), base58(raw[75:107])
-    if left == right or mint not in (left,right):
-        raise ValueError("POOL_MINT")
+    if left == right:
+        raise PoolMintError("IDENTICAL_POOL_MINTS")
+    if mint not in (left,right):
+        raise PoolMintError("SELECTED_MINT_NOT_IN_POOL")
     left_vault,right_vault=base58(raw[139:171]),base58(raw[171:203])
     if left_vault==right_vault:
         raise ValueError("POOL_VAULTS")
@@ -90,8 +99,10 @@ def inspect_pool(mint, pool, read=rpc):
 
 def verify_pool(mint, pool, read=rpc):
     result=inspect_pool(mint,pool,read)
-    if result["quote_mint"] != WSOL or not result["token_first"]:
-        raise ValueError("POOL_MINT")
+    if not result["token_first"]:
+        raise PoolMintError("REVERSED_POOL_UNSUPPORTED")
+    if result["quote_mint"] != WSOL:
+        raise PoolMintError("NON_SOL_QUOTE_UNSUPPORTED")
     return dict(mint=mint,pool=pool,base_vault=result["base_vault"],
                 sol_vault=result["quote_vault"],verified_slot=result["verified_slot"])
 
