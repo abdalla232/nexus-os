@@ -82,3 +82,19 @@ internal fun marketNumber(value:Double?):String{
     return if(value!=0.0&&kotlin.math.abs(value)<0.000001)String.format(Locale.US,"%.6g",value)
     else java.text.DecimalFormat("#,##0.########",java.text.DecimalFormatSymbols(Locale.US)).format(value)
 }
+
+
+internal fun compactMarketPrice(value: Double?): String {
+    if (value == null || !value.isFinite()) return "—"
+    if (value == 0.0) return "0"
+    val decimal = java.math.BigDecimal.valueOf(value)
+        .round(java.math.MathContext(6)).stripTrailingZeros()
+    val magnitude = decimal.abs()
+    val leadingZeros = magnitude.scale() - magnitude.precision()
+    if (leadingZeros >= 5) {
+        val count = leadingZeros.toString().map { "₀₁₂₃₄₅₆₇₈₉"[it.digitToInt()] }.joinToString("")
+        val digits = magnitude.unscaledValue().toString().take(4)
+        return (if (value < 0) "−" else "") + "0.0" + count + digits
+    }
+    return if (magnitude >= java.math.BigDecimal("1000000")) decimal.toEngineeringString() else decimal.toPlainString()
+}

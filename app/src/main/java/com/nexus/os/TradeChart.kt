@@ -64,15 +64,16 @@ internal suspend fun refreshTradeCandles(state:TradeChartState,token:String,arab
 }
 @Composable internal fun TradeChartView(chart:TradeChartState,arabic:Boolean,active:Boolean,now:Long,onFrame:(String)->Unit,entry:Double?=null,mint:String=chart.mint){
     fun tr(a:String,b:String)=if(arabic)a else b
-    NexusGlassCard(Modifier.fillMaxWidth()){Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-        ModuleHeading("trading",tr("شارت التداول","Trading chart"),"GMGN · "+tr("السعر بالدولار","USD price"),Icons.Outlined.ShowChart)
+    NexusGlassCard(Modifier.fillMaxWidth()){Column(Modifier.padding(8.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+        MarketIdentityRow(mint, arabic)
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(5.dp)){
             TradeFrames.keys.forEach{f->FilterChip(selected=chart.frame==f,onClick={onFrame(f)},label={Text(f)})}
         }
         val matching=chart.mint==mint
         val q=chart.estimate?.takeIf{matching&&active&&now-it.retrieved in 0L..15000L}
-        Text(q?.let{marketNumber(it.close)}?:"—",style=MaterialTheme.typography.headlineMedium)
-        Text(if(q==null)tr("لا يوجد سعر مستلم حديث","No recent received quote")else tr("سعر مرجعي · عمر المصدر غير معروف","Reference price · provider age unknown"),style=MaterialTheme.typography.labelSmall)
+        MarketPrice(q?.close?.toString(), "USD", if (q == null)
+            tr("لا يوجد سعر مستلم حديث", "No recent received quote")
+            else tr("سعر GMGN مستلم · عمر المصدر غير معروف", "GMGN quote received · provider age unknown"), arabic)
         chart.candles?.takeIf{matching}?.let{r->
             MarketChart(r,arabic,q,entry)
             val stamp=r.optLong("retrieved_ms")

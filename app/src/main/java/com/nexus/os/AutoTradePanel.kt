@@ -189,6 +189,13 @@ private fun autoReason(reason:String,ar:Boolean):String=if(!ar)reason else when(
     }
     NexusConnection(state.connected,arabic)
     ModuleHeading("auto", "Nexus AutoTrade",tr("مختبر مراقبة · لا تنفيذ صفقات","Research monitor · no trade execution"),Icons.Outlined.SmartToy)
+    if(validSolanaMint(first)){
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+            listOf(first,second).filter{validSolanaMint(it)}.distinct().forEach{mint->FilterChip(selected=chart.mint==mint,onClick={chart.select(mint,chart.frame)},label={Text(mint.take(6)+"…")},modifier=Modifier.weight(1f))}
+        }
+        Row(Modifier.fillMaxWidth()){Text(tr("تحديث الشموع أثناء المراقبة","Refresh candles while monitoring"),modifier=Modifier.weight(1f));Switch(checked=chartEnabled,onCheckedChange={chartEnabled=it})}
+        TradeChartView(chart,arabic,running,quoteNow,{chart.select(chart.mint,it)})
+    }
     NexusGlassCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
         Text(tr("محفظة التلقائي المستقلة","Independent auto wallet"),style=MaterialTheme.typography.titleMedium)
         Text(wallet?.let{autoMoney(it.cash)}?:"—",style=MaterialTheme.typography.headlineLarge)
@@ -236,13 +243,6 @@ private fun autoReason(reason:String,ar:Boolean):String=if(!ar)reason else when(
             Text(r.action+" · "+autoReason(r.reason,arabic),style=MaterialTheme.typography.bodyMedium)
         }
     }}
-    if(validSolanaMint(first)){
-        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-            listOf(first,second).filter{validSolanaMint(it)}.distinct().forEach{mint->FilterChip(selected=chart.mint==mint,onClick={chart.select(mint,chart.frame)},label={Text(mint.take(6)+"…")},modifier=Modifier.weight(1f))}
-        }
-        Row(Modifier.fillMaxWidth()){Text(tr("تحديث الشموع أثناء المراقبة","Refresh candles while monitoring"),modifier=Modifier.weight(1f));Switch(checked=chartEnabled,onCheckedChange={chartEnabled=it})}
-        TradeChartView(chart,arabic,running,quoteNow,{chart.select(chart.mint,it)})
-    }
     NexusSection(tr("سجل القرارات","Decision journal"),(wallet?.count?:0).toString())
     wallet?.journal?.forEach{r->
         NexusGlassCard(Modifier.fillMaxWidth()){Column(Modifier.padding(10.dp)){

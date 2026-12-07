@@ -18,6 +18,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.res.painterResource
+import androidx.compose.foundation.border
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -25,10 +27,10 @@ import androidx.compose.ui.unit.sp
 
 internal fun nexusColors(dark: Boolean, accent: Int): ColorScheme {
     val primary = Color(if (dark) ExperienceDarkAccents[accent] else ExperienceAccents[accent])
-    val background = Color(if (dark) 0xff111018 else 0xfff1eff6)
+    val background = Color(if (dark) 0xff14131b else 0xffefedf5)
     val foreground = Color(if (dark) 0xfff4f0fa else 0xff211d2b)
-    val surface = Color(if (dark) 0xff1d1b27 else 0xfffcfaff)
-    val variant = Color(if (dark) 0xff2b2838 else 0xffeae5f2)
+    val surface = Color(if (dark) 0xff201e29 else 0xfffcfaff)
+    val variant = Color(if (dark) 0xff2c2838 else 0xffeae5f2)
     val container = lerp(surface, primary, if (dark) .19f else .12f)
     return if (dark) darkColorScheme(
         primary = primary, onPrimary = Color(0xff211733), primaryContainer = container, onPrimaryContainer = foreground,
@@ -66,16 +68,43 @@ internal val NexusTypography=Typography().let{base->base.copy(
     bodyMedium=base.bodyMedium.copy(lineHeight=21.sp),
     bodySmall=base.bodySmall.copy(lineHeight=18.sp),
     labelMedium=base.labelMedium.copy(fontWeight=FontWeight.Medium))}
-internal fun moduleTint(id:String):Color=when(id){
-    "ai"->Color(0xff67b9ff);"terminal","tools"->Color(0xff98b7cf);"files","library"->Color(0xffe6bd77)
-    "gmgn","trading","paper","auto","shrine"->Color(0xff18e5a5);"forge","scripts","skills"->Color(0xff9caaff)
-    "guardian","recovery"->Color(0xff72cfbd);"tasks","activity","jobs"->Color(0xffd0a6ce)
-    else->Color(0xff93adba)
+internal fun moduleTint(id: String): Color = Color(when (id) {
+    "ai" -> 0xff9f90ff; "terminal" -> 0xff8dadd6; "files" -> 0xffe8b879
+    "trading" -> 0xff6edac6; "gmgn" -> 0xffa6d78e; "shrine" -> 0xff67cfd7
+    "paper" -> 0xff81c7a2; "auto" -> 0xff7c9fff; "apps" -> 0xffc4a4fd
+    "settings" -> 0xffa7afc9; "activity" -> 0xffe3a9d1; "tasks" -> 0xffefac9f
+    "updates" -> 0xff83cdee; "skills" -> 0xffb7a3ed; "system" -> 0xff9ebdc8
+    "tools" -> 0xffd5bb90; "guardian" -> 0xff8fd5b6; "forge" -> 0xffedaa83
+    "recovery" -> 0xff9db3f3; "library" -> 0xffe4be87; "scripts" -> 0xffa3cece
+    "jobs" -> 0xffc3a9cf
+    else -> 0xff93adba
+})
+
+@Composable internal fun NexusMark() {
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(14.dp)
+    Box(
+        Modifier.size(44.dp).clip(shape).background(
+            Brush.linearGradient(listOf(colors.primaryContainer, colors.surfaceContainerHigh))
+        ).border(1.dp, lerp(colors.outlineVariant, colors.primary, .25f), shape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(painterResource(R.drawable.ic_nexus_mark), null, Modifier.size(26.dp), tint = colors.primary)
+    }
 }
-@Composable internal fun ModuleIcon(id:String,icon:ImageVector,modifier:Modifier=Modifier){
-    val tint=moduleTint(id)
-    Box(modifier.clip(RoundedCornerShape(12.dp)).background(Brush.linearGradient(listOf(tint.copy(alpha=.20f),tint.copy(alpha=.07f)))),contentAlignment=Alignment.Center){
-        Icon(icon,null,tint=lerp(MaterialTheme.colorScheme.onSurface,tint,.65f),modifier=Modifier.size(24.dp))
+
+@Composable internal fun ModuleIcon(id: String, icon: ImageVector, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    val tint = moduleTint(id)
+    val shape = RoundedCornerShape(14.dp)
+    Box(
+        modifier.clip(shape).background(Brush.linearGradient(listOf(
+            lerp(colors.surfaceContainerHigh, tint, .24f), lerp(colors.surface, tint, .09f),
+        ))).border(1.dp, lerp(colors.outlineVariant, tint, .27f), shape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, null, tint = lerp(colors.onSurface, tint, if (colors.background.red < .5f) .70f else .24f),
+            modifier = Modifier.fillMaxSize(.54f))
     }
 }
 @Composable internal fun NexusSection(title:String,subtitle:String?=null){
@@ -102,20 +131,33 @@ internal fun moduleTint(id:String):Color=when(id){
         }
     }
 }
-@Composable internal fun NexusDock(screen:String,arabic:Boolean,open:(String)->Unit){
-    fun tr(a:String,e:String)=if(arabic)a else e
-    val entries=listOf(Triple("home",tr("الرئيسية","Home"),Icons.Outlined.Home),Triple("apps",tr("التطبيقات","Apps"),Icons.Outlined.Apps),
-        Triple("ai","Codex",Icons.Outlined.SmartToy),Triple("gmgn",tr("السوق","Market"),Icons.Outlined.ShowChart),Triple("activity",tr("النشاط","Activity"),Icons.Outlined.Notifications))
-    Surface(Modifier.fillMaxWidth().padding(top=6.dp,bottom=5.dp),shape=RoundedCornerShape(18.dp),color=MaterialTheme.colorScheme.surface,
-        border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant),shadowElevation=0.dp,tonalElevation=0.dp){
-        Row(Modifier.fillMaxWidth().selectableGroup().padding(4.dp),horizontalArrangement=Arrangement.spacedBy(2.dp)){
-            entries.forEach{(id,title,icon)->
-                val active=screen==id||(id=="gmgn"&&screen in listOf("trading","paper","auto","shrine"))
-                Column(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(if(active)MaterialTheme.colorScheme.primary.copy(alpha=.11f) else Color.Transparent).selectable(selected=active,role=Role.Tab,onClick={open(id)}).heightIn(min=56.dp).padding(vertical=5.dp),horizontalAlignment=Alignment.CenterHorizontally){
-                    Box(Modifier.width(42.dp).height(28.dp).clip(RoundedCornerShape(14.dp)).background(if(active)MaterialTheme.colorScheme.primaryContainer else Color.Transparent),contentAlignment=Alignment.Center){
-                        Icon(icon,null,Modifier.size(22.dp),tint=if(active)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Text(title,style=MaterialTheme.typography.labelSmall,maxLines=1,color=if(active)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+@Composable internal fun NexusDock(screen: String, arabic: Boolean, open: (String) -> Unit) {
+    fun tr(a: String, e: String) = if (arabic) a else e
+    val colors = MaterialTheme.colorScheme
+    val entries = listOf(
+        Triple("home", tr("الرئيسية", "Home"), Icons.Outlined.Home),
+        Triple("apps", tr("التطبيقات", "Apps"), Icons.Outlined.Apps),
+        Triple("ai", "Codex", Icons.Outlined.AutoAwesome),
+        Triple("gmgn", tr("السوق", "Market"), Icons.Outlined.CandlestickChart),
+        Triple("activity", tr("النشاط", "Activity"), Icons.Outlined.NotificationsNone),
+    )
+    NexusGlassCard(Modifier.fillMaxWidth().padding(top = 5.dp, bottom = 4.dp)) {
+        Row(Modifier.fillMaxWidth().selectableGroup().padding(4.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            entries.forEach { (id, title, icon) ->
+                val active = screen == id || (id == "gmgn" && screen in setOf("trading", "paper", "auto", "shrine"))
+                val color = if (active) colors.primary else colors.onSurfaceVariant
+                Column(
+                    Modifier.weight(1f).clip(MaterialTheme.shapes.medium)
+                        .background(if (active) colors.primaryContainer else Color.Transparent)
+                        .selectable(selected = active, role = Role.Tab, onClick = { open(id) })
+                        .heightIn(min = 49.dp).padding(horizontal = 1.dp, vertical = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Icon(icon, null, Modifier.size(21.dp), tint = color)
+                    Text(title, style = MaterialTheme.typography.labelSmall,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center, maxLines = 2,
+                        overflow = TextOverflow.Ellipsis, color = color)
                 }
             }
         }
@@ -125,10 +167,10 @@ internal fun moduleTint(id:String):Color=when(id){
 @Composable internal fun NexusGlassCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     val colors = MaterialTheme.colorScheme
     val glass = remember(colors.surfaceContainerHigh, colors.surface) {
-        Brush.linearGradient(listOf(lerp(colors.surface, colors.surfaceContainerHigh, .48f), colors.surface))
+        Brush.linearGradient(listOf(lerp(colors.surface, colors.surfaceContainerHigh, .72f).copy(alpha = .93f), colors.surface.copy(alpha = .84f)))
     }
     Surface(modifier, shape = MaterialTheme.shapes.large,
-        color = colors.surface, contentColor = colors.onSurface, border = BorderStroke(1.dp, colors.outlineVariant)) {
+        color = Color.Transparent, contentColor = colors.onSurface, border = BorderStroke(1.dp, colors.outlineVariant)) {
         Column(Modifier.background(glass), content = content)
     }
 }
@@ -158,7 +200,7 @@ internal fun moduleTint(id:String):Color=when(id){
 }
 @Composable internal fun NexusConnection(connected:Boolean,arabic:Boolean){
     val c=if(connected)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
-    Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).background(c.copy(alpha=.09f)).padding(10.dp),verticalAlignment=Alignment.CenterVertically){
+    Row(Modifier.clip(MaterialTheme.shapes.small).background(c.copy(alpha=.09f)).padding(horizontal = 7.dp, vertical = 4.dp),verticalAlignment=Alignment.CenterVertically){
         Box(Modifier.size(9.dp).clip(RoundedCornerShape(50)).background(c))
         Spacer(Modifier.width(8.dp))
         Text(if(connected){if(arabic)"جسر Termux متصل" else "Termux bridge connected"}else{if(arabic)"جسر Termux غير متصل" else "Termux bridge disconnected"},color=c,style=MaterialTheme.typography.labelMedium)

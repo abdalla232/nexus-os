@@ -150,6 +150,7 @@ private fun pct(v:Double?)=if(v==null)"—" else marketNumber(v)+"%"
                     }}
                 }
                 s.pools.firstOrNull{it.address==pair}?.let{p->
+                    SideEffect { rememberDexIdentity(p) }
                     Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
                         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
                             TokenLogo(p.logo,"DEX",p.symbol,54.dp)
@@ -163,7 +164,7 @@ private fun pct(v:Double?)=if(v==null)"—" else marketNumber(v)+"%"
                             TechnicalText(shortMint(p.mint),modifier=Modifier.weight(1f))
                             IconButton(onClick={clipboard.setText(AnnotatedString(p.mint))}){Icon(Icons.Outlined.ContentCopy,tr("نسخ العقد","Copy mint"))}
                         }
-                        Text(money(p.usd),style=MaterialTheme.typography.headlineSmall)
+                        MarketPrice(p.usd?.toString(), "USD", tr("لقطة DEX Screener", "DEX Screener snapshot"), arabic)
                         HorizontalDivider()
                         Row(Modifier.fillMaxWidth()){MemeMetric(tr("السيولة","Liquidity"),money(p.liquidity),Modifier.weight(1f));MemeMetric(tr("القيمة السوقية","Market cap"),money(p.marketCap),Modifier.weight(1f))}
                         Row(Modifier.fillMaxWidth()){MemeMetric(tr("حجم 5 دقائق","5m volume"),money(p.volume5),Modifier.weight(1f));MemeMetric(tr("حجم ساعة","1h volume"),money(p.volume1h),Modifier.weight(1f))}
