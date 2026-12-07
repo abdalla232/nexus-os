@@ -65,6 +65,7 @@ internal val tiles = listOf(
     Tile("files","الملفات","Files",Icons.Outlined.Folder),
     Tile("trading","ميم كوين","Meme Desk",Icons.Outlined.ShowChart),
     Tile("gmgn","GMGN","GMGN",Icons.Outlined.Analytics),
+    Tile("shrine","Shrine Live","Shrine Live",Icons.Outlined.ShowChart),
     Tile("paper","التداول الورقي","Paper",Icons.Outlined.AccountBalanceWallet),
     Tile("auto","التداول التلقائي","AutoTrade",Icons.Outlined.SmartToy),
     Tile("apps","التطبيقات","Apps",Icons.Outlined.Apps),
@@ -284,7 +285,7 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                             NexusSection(tr("النظام","System"))
                             ModuleRow("system",tr("موارد الجهاز","Device resources"),tr("الذاكرة والمراقبة","Memory and monitoring"),Icons.Outlined.Memory){navigate("system")}
                             ModuleRow("recovery",tr("النسخ والاستعادة","Backup and recovery"),tr("البيانات المدعومة","Supported data"),Icons.Outlined.Restore){navigate("recovery")}
-                            ModuleRow("updates",tr("حول الإصدار","About this release"),"Build 49 · com.nexus.os.preview",Icons.Outlined.Info){navigate("updates")}
+                            ModuleRow("updates",tr("حول الإصدار","About this release"),"Build 50 · com.nexus.os.preview",Icons.Outlined.Info){navigate("updates")}
                         }
                         "tasks" -> {
                             Glass(Modifier.fillMaxWidth()) {
@@ -318,6 +319,9 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                         "gmgn" -> GmgnPanel(bridge,arabic,{brief->
                             if(!bridge.busy&&!bridge.agentBusy&&bridge.prompt.isBlank()){bridge.prompt=brief;navigate("ai");true}else false
                         },{mint->if(dexMint!=mint)screenState.removeState("trading");dexMint=mint;navigate("trading")},{mint->if(paperMint!=mint)screenState.removeState("paper");paperMint=mint;navigate("paper")},{mint->if(autoMint!=mint)screenState.removeState("auto");autoMint=mint;navigate("auto")})
+                        "shrine" -> ShrineLivePanel(bridge,arabic){brief->
+                            if(!bridge.busy&&!bridge.agentBusy&&bridge.prompt.isBlank()){bridge.prompt=brief.take(4000);navigate("ai");true}else false
+                        }
                         "auto" -> AutoTradeWorkspace(bridge,arabic,autoMint,{navigate("gmgn")}){brief->
                             if(!bridge.busy&&!bridge.agentBusy&&bridge.prompt.isBlank()){
                                 bridge.prompt=brief.take(4000);navigate("ai");true
@@ -351,7 +355,7 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                             }else false
                         }
                         "updates" -> Glass(Modifier.fillMaxWidth()) {
-                            Text("V0.23.5 — Native Chat Charts · Build 49",style=MaterialTheme.typography.titleLarge)
+                            Text("V0.23.6 — Shrine Live · Build 50",style=MaterialTheme.typography.titleLarge)
                             Text(tr("التثبيت يدوي؛ لا تحديث تلقائي. استعمل الاستعادة للنسخ المدعومة.","Manual installation; no automatic updater. Use Recovery for supported backups."))
                             OutlinedButton(onClick={navigate("recovery")}){Text(tr("الاستعادة","Recovery"))}
                         }
