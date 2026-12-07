@@ -66,7 +66,7 @@ internal fun GuardianPanel(state:NexusChatState,arabic:Boolean,open: (String)->U
     val current=data
     val ready=current?.optBoolean("ready")==true
     val paused=current?.optBoolean("paused",true)!=false
-    Card(Modifier.fillMaxWidth()){
+    NexusGlassCard(Modifier.fillMaxWidth()){
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
             ModuleHeading("guardian","Nexus Guardian",tr("سياسات الأذونات","Permission policy"),Icons.Outlined.Shield)
             Text(tr("سياسات التشخيص ومرشحات Forge والتخطيط والتعديل والاختبار. لا يعزل Termux أو يتحكم بالتطبيقات الأخرى.",
@@ -90,7 +90,7 @@ internal fun GuardianPanel(state:NexusChatState,arabic:Boolean,open: (String)->U
         }
     }
     if(current!=null){
-        Card(Modifier.fillMaxWidth()){
+        NexusGlassCard(Modifier.fillMaxWidth()){
             Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                 Text(tr("سياسة الأدوات","Tool policy"),style=MaterialTheme.typography.titleMedium)
                 Text(tr("تفعيل قراءة API العامة يحفظ تفويض قراءات X العامة داخل المحادثة دون تأكيد لكل طلب. مهام التشخيص الأخرى تبقى بموافقة منفصلة. عطّل الإذن لإيقاف القراءات الجديدة.","Allowing public API reads saves permission for on-demand public X chat reads without per-call confirmation. Other diagnostic jobs still need individual approval. Disable to block new reads."),style=MaterialTheme.typography.bodySmall)
@@ -108,7 +108,7 @@ internal fun GuardianPanel(state:NexusChatState,arabic:Boolean,open: (String)->U
                 Text(tr("الملفات الخارجية، الأوامر الحرة، المهارات المستوردة: غير مفعلة عبر الوكيل.","External files, arbitrary commands, imported skills: not enabled through agent."))
             }
         }
-        Card(Modifier.fillMaxWidth()){
+        NexusGlassCard(Modifier.fillMaxWidth()){
             Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
                 Text(tr("سجل التدقيق","Audit log"),style=MaterialTheme.typography.titleMedium)
                 TextButton(onClick={audit=!audit}){Text(if(audit)tr("إخفاء","Hide")else tr("آخر 30 حدثاً","Last 30 events"))}

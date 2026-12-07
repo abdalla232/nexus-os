@@ -92,7 +92,7 @@ internal fun RecoveryPanel(state:NexusChatState,arabic:Boolean,onRestored:()->Un
         "sessions"->tr("المحادثات","Chats")
         else->tr("المكتبة","Library")
     }
-    Card(Modifier.fillMaxWidth()){
+    NexusGlassCard(Modifier.fillMaxWidth()){
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
             ModuleHeading("recovery","Nexus Recovery",tr("نسخ واستعادة محلية","Local backup and restore"),Icons.Outlined.Restore)
             Text(tr("نسخ البيانات المحلية: المحادثات والمهام والمكتبة واللغة والمظهر.","Local data: chats, tasks, library, language and theme."))
@@ -108,7 +108,7 @@ internal fun RecoveryPanel(state:NexusChatState,arabic:Boolean,onRestored:()->Un
         }
     }
     snapshot?.let{s->
-        Card(Modifier.fillMaxWidth()){
+        NexusGlassCard(Modifier.fillMaxWidth()){
             Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                 Text(tr("معاينة النسخة","Backup preview"),style=MaterialTheme.typography.titleLarge)
                 Text(tr("المحادثات: ","Chats: ")+s.chats)

@@ -80,10 +80,12 @@ def candidate(cid,d):
         or (not isinstance(d.get("test_log"),str) or d["test_log"].strip()!="KOTLIN_CONTRACT_PASS 23")
         or d.get("status")!="REVIEW_REQUIRED"):
         test="EVIDENCE_MISMATCH"
+    expected = "docs/FORGE_NOTES.md" if d["scope"] == "docs" else "app/src/main/java/com/nexus/os/ChatPresentation.kt"
+    changed = [expected] if d.get("status") == "REVIEW_REQUIRED" and d.get("changed") == [expected] else []
     return {"id":cid,"title":display_title(d),"scope":d["scope"],"base":d["base"][:12],"status":one(d.get("status"),CANDIDATE),
             "plan":one(d.get("plan_status"),PLAN),"developer":one(d.get("developer_status"),DEVELOPER),
             "test":test,"test_ms":integer(d.get("test_duration_ms")),"source_digest":short_digest(source),
-            "created":integer(d.get("created")),
+            "created":integer(d.get("created")),"changed_files":changed,
             "_base":d["base"],"_source":source if matches(source,DIGEST) else None,
             "_document":matches(d.get("document_sha256"),DIGEST)}
 

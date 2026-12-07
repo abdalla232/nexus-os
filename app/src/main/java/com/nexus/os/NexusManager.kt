@@ -6,6 +6,7 @@ import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
@@ -44,18 +45,21 @@ internal fun NexusApps(arabic:Boolean, open:(String)->Unit) {
     OutlinedTextField(query,{query=it.take(80)},singleLine=true,label={Text(tr("ابحث في التطبيقات","Search apps"))},modifier=Modifier.fillMaxWidth(),leadingIcon={Icon(Icons.Outlined.Search,null)})
     val groups=listOf(
         tr("مساحة العمل","Workspace") to listOf("ai","files","terminal","tasks","activity","library"),
-        tr("السوق والأبحاث","Market & research") to listOf("gmgn","trading","paper","auto"),
+        tr("السوق والأبحاث","Market & research") to listOf("gmgn","trading","paper","auto","shrine"),
         tr("أدوات التطوير","Developer tools") to listOf("tools","scripts","skills","jobs","forge"),
         tr("النظام والحماية","System & security") to listOf("system","guardian","recovery","settings","updates"))
     val extra=listOf(Tile("library","مكتبتي","Library",Icons.Outlined.Folder),
         Tile("scripts","السكربتات","Scripts",Icons.Outlined.Code),Tile("jobs","سجل التنفيذ","Jobs",Icons.Outlined.History))
     val all=tiles+extra
+    var hasMatches = false
     groups.forEach{(name,ids)->
         val matching=ids.mapNotNull{id->all.firstOrNull{it.id==id}}.filter{it.ar.contains(query,true)||it.en.contains(query,true)||it.id.contains(query,true)}
         if(matching.isNotEmpty()){
+            hasMatches = true
             NexusSection(name)
             matching.forEach{t->ModuleRow(t.id,tr(t.ar,t.en),when(t.id){
                 "gmgn"->tr("بيانات السوق والاشتراك","Market data & subscription")
+                "shrine"->tr("رصد الصفقات حسب عملة التسعير","Observe trades in the pool quote currency")
                 "paper"->tr("محفظة وصفقات افتراضية","Virtual wallet & positions")
                 "auto"->tr("مختبر مراقبة وقرارات","Research monitor & decisions")
                 "files"->tr("الملفات والمحرر","Files & editor")
@@ -65,10 +69,11 @@ internal fun NexusApps(arabic:Boolean, open:(String)->Unit) {
             },t.icon){open(t.id)}}
         }
     }
+    if (!hasMatches) NexusStatus(tr("لا توجد تطبيقات مطابقة", "No matching apps"))
 }
 
 @Composable
-internal fun NexusManager(state:NexusChatState, arabic:Boolean, section:String, open:(String)->Unit){
+internal fun NexusManager(state:NexusChatState, arabic:Boolean, section:String, foreground:Boolean, open:(String)->Unit){
     fun tr(ar:String,en:String)=if(arabic) ar else en
     val scope=rememberCoroutineScope()
     var scripts by remember {mutableStateOf<List<ScriptEntry>>(emptyList())}
@@ -88,7 +93,8 @@ internal fun NexusManager(state:NexusChatState, arabic:Boolean, section:String, 
         check(a.length()<=20)
         jobs=List(a.length()){i->val j=a.getJSONObject(i);RunEntry(j.getString("id"),j.getString("script"),j.getString("status"),j.getLong("elapsed_ms"),j.optString("log").take(4096))}
     }
-    LaunchedEffect(state.connected,state.token,section){
+    LaunchedEffect(state.connected,state.token,section,foreground){
+        if (!foreground) return@LaunchedEffect
         loaded=false;error="";scripts=emptyList();skills=emptyList();jobs=emptyList()
         if(!state.connected)return@LaunchedEffect
         val token=state.token
@@ -103,7 +109,9 @@ internal fun NexusManager(state:NexusChatState, arabic:Boolean, section:String, 
                     skills=List(k.length()){i->val v=k.getJSONObject(i);SkillEntry(v.getString("id"),v.getBoolean("present"))}
                     loaded=true
                 }
-                loadJobs(token);error=""
+                if (section != "skills") loadJobs(token)
+                error=""
+                if (section == "skills") return@LaunchedEffect
             }catch(e:CancellationException){throw e}
             catch(e:Exception){error=e.message?:"Bridge unavailable"}
             delay(if(jobs.any{it.active}) 700 else 3000)
@@ -126,13 +134,13 @@ internal fun NexusManager(state:NexusChatState, arabic:Boolean, section:String, 
             }){Text(tr("موافق، تشغيل","Approve and run"))}},
             dismissButton={TextButton(onClick={pending=null}){Text(tr("إلغاء","Cancel"))}})
     }
-    Card(Modifier.fillMaxWidth()){
+    NexusGlassCard(Modifier.fillMaxWidth()){
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
             Text(when(section){"skills"->"Nexus Skills";"jobs"->"Nexus Jobs";else->"Nexus Scripts"},style=MaterialTheme.typography.headlineSmall)
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
-                TextButton(onClick={open("scripts")}){Text("Scripts")}
-                TextButton(onClick={open("skills")}){Text("Skills")}
-                TextButton(onClick={open("jobs")}){Text("Jobs")}
+                TextButton(onClick={open("scripts")}){Text(tr("السكربتات","Scripts"))}
+                TextButton(onClick={open("skills")}){Text(tr("المهارات","Skills"))}
+                TextButton(onClick={open("jobs")}){Text(tr("المهام","Jobs"))}
             }
             if(!state.connected){
                 Text(tr("اربط Nexus AI أولاً.","Pair Nexus AI first."))
@@ -144,7 +152,13 @@ internal fun NexusManager(state:NexusChatState, arabic:Boolean, section:String, 
             when(section){
                 "skills"->{
                     Text(tr("مهارات المشروع المثبتة، فهرس فقط؛ لا يتم تشغيلها أو تثبيت غيرها.","Project skill catalog only; no activation or installation."))
-                    skills.forEach{item->HorizontalDivider();Text(item.id);Text(if(item.present)tr("موجودة","Present")else tr("غير موجودة","Missing"),style=MaterialTheme.typography.labelMedium)}
+                    skills.forEach { item ->
+                        HorizontalDivider()
+                        ListItem(headlineContent = { TechnicalText(item.id) },
+                            supportingContent = { Text(if(item.present) tr("مثبتة في المشروع", "Installed in project") else tr("غير موجودة", "Missing")) },
+                            leadingContent = { ModuleIcon("skills", Icons.Outlined.Extension, Modifier.size(40.dp)) },
+                            colors = ListItemDefaults.colors(containerColor = Color.Transparent))
+                    }
                 }
                 "jobs"->{
                     Text(if(persistent) tr("آخر 20 مهمة محفوظة محلياً في Termux.","Last 20 jobs stored locally in Termux.") else tr("السجل مؤقت.","Temporary log."))

@@ -1,6 +1,8 @@
 package com.nexus.os
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.material3.*
 import androidx.compose.material.icons.Icons
@@ -145,6 +147,52 @@ private fun TaskProgress(row:JSONObject,arabic:Boolean,expanded:Boolean){
     if(expanded)Text(if(arabic)"التقدم حسب السجل، وليس جاهزية التثبيت." else "Recorded milestones, not installation readiness.",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
 }
 @Composable
+internal fun ForgeEvidenceDialog(state: NexusChatState, arabic: Boolean, onDismiss: () -> Unit, openForge: () -> Unit) {
+    fun tr(ar: String, en: String) = if (arabic) ar else en
+    var result by remember(state.token) { mutableStateOf<JSONObject?>(null) }
+    var failed by remember(state.token) { mutableStateOf(false) }
+    LaunchedEffect(state.connected, state.token) {
+        result = null
+        failed = false
+        if (!state.connected) return@LaunchedEffect
+        try {
+            result = forgeInventory(state.token)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            failed = true
+        }
+    }
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(tr("سجل مرشحي Forge", "Forge candidate records")) }, text = {
+        Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            val candidates = result?.optJSONArray("candidates")
+            when {
+                !state.connected -> NexusStatus(tr("جسر Termux غير متصل", "Termux bridge disconnected"), error = true)
+                failed -> NexusStatus(tr("تعذر تحميل سجل Forge", "Could not load Forge records"), error = true)
+                candidates == null -> NexusStatus(tr("جارٍ جلب نتائج Forge", "Loading Forge records"), loading = true)
+                candidates.length() == 0 -> NexusStatus(tr("لا يوجد مرشح مسجّل", "No recorded candidates"))
+                else -> for (i in 0 until candidates.length()) {
+                    val row = candidates.optJSONObject(i) ?: continue
+                    if (i > 0) HorizontalDivider()
+                    Text(taskTitle(row, arabic), style = MaterialTheme.typography.titleSmall)
+                    TaskProgress(row, arabic, expanded = false)
+                    ForgeStage(tr("الاختبار", "Test"), row.optString("test"), arabic)
+                    val file = row.optJSONArray("changed_files")?.optString(0)?.takeIf { it.isNotBlank() }
+                    if (file != null) {
+                        Text(tr("الملف المعدّل", "Changed file"), style = MaterialTheme.typography.labelMedium)
+                        TechnicalText(file)
+                    } else {
+                        Text(tr("لا يوجد ملف معدّل مسجّل", "No changed file recorded"), style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }
+    }, confirmButton = { TextButton(onClick = openForge) { Text(tr("فتح Forge", "Open Forge")) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(tr("إغلاق", "Close")) } })
+}
+
+@Composable
 internal fun ForgePanel(state:NexusChatState,arabic:Boolean,open:(String)->Unit){
     fun tr(ar:String,en:String)=if(arabic)ar else en
     var result by remember{mutableStateOf<JSONObject?>(null)}
@@ -204,7 +252,7 @@ internal fun ForgePanel(state:NexusChatState,arabic:Boolean,open:(String)->Unit)
         catch(e:CancellationException){throw e}
         catch(e:Exception){error=e.message?:"Forge unavailable"}
     }
-    Card(Modifier.fillMaxWidth()){
+    NexusGlassCard(Modifier.fillMaxWidth()){
         Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
                 Text("Nexus Forge",style=MaterialTheme.typography.titleLarge)
@@ -251,7 +299,7 @@ internal fun ForgePanel(state:NexusChatState,arabic:Boolean,open:(String)->Unit)
         if(!history){
         val feedback=r.optJSONObject("feedback")
         if(feedback!=null){
-            Card(Modifier.fillMaxWidth()){
+            NexusGlassCard(Modifier.fillMaxWidth()){
                 Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                     Text(tr("مقترحات تطوير من Nexus Core","Nexus Core improvement suggestions"),style=MaterialTheme.typography.titleMedium)
                     Text(tr("مبنية على سجل المهام المحلي؛ ليست تشخيصاً مؤكداً ولا تعديلات تلقائية.","Based on recorded local jobs; not confirmed diagnoses or automatic edits."),style=MaterialTheme.typography.bodySmall)
@@ -288,7 +336,7 @@ internal fun ForgePanel(state:NexusChatState,arabic:Boolean,open:(String)->Unit)
         for(i in 0 until candidates.length()){
             val row=candidates.getJSONObject(i);val id=row.getString("id")
             key(id){
-            Card(Modifier.fillMaxWidth()){
+            NexusGlassCard(Modifier.fillMaxWidth()){
                 Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
                     val mainStatus=when{
                         row.getString("status") in badStages->row.getString("status")
@@ -354,7 +402,7 @@ internal fun ForgePanel(state:NexusChatState,arabic:Boolean,open:(String)->Unit)
         Text(tr("سجل الإصدارات","Release history"),style=MaterialTheme.typography.titleLarge)
         for(i in 0 until releases.length()){
             val row=releases.getJSONObject(i)
-            Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+            NexusGlassCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
                 ConversationText(relatedTitle(row.getString("candidate")),style=MaterialTheme.typography.titleMedium);ForgeStage(tr("البناء","Build"),row.getString("status"),arabic)
                 if(!row.isNull("build_ms"))TechnicalText("Build: "+row.getLong("build_ms")+" ms")
             }}
@@ -362,7 +410,7 @@ internal fun ForgePanel(state:NexusChatState,arabic:Boolean,open:(String)->Unit)
         Text(tr("سجل الاستعادة","Recovery history"),style=MaterialTheme.typography.titleLarge)
         for(i in 0 until snapshots.length()){
             val row=snapshots.getJSONObject(i)
-            Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+            NexusGlassCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
                 ConversationText(relatedTitle(row.getString("release").take(12)),style=MaterialTheme.typography.titleMedium);ForgeStage(tr("حفظ APK","APK snapshot"),row.getString("status"),arabic)
             }}
         }

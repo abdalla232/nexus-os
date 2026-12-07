@@ -24,6 +24,9 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.input.pointer.pointerInput
@@ -278,7 +281,17 @@ private fun marketLabel(value: String, arabic: Boolean): String {
     val rpc = selected?.optJSONObject("rpc")
     val gmgn = selected?.optJSONObject("gmgn")
     val decisions = response?.rows("decisions").orEmpty()
-    val fills = response?.rows("fills").orEmpty()
+    val fills = remember(response) { response?.rows("fills").orEmpty() }
+    val chartFills = remember(fills, selectedMint) {
+        fills.filter { it.optString("mint") == selectedMint }.mapNotNull { fill ->
+            val stamp = fill.optLong("at_ms")
+            when (fill.optString("side")) {
+                "BUY" -> PaperFillMark(stamp, buy = true)
+                "SELL" -> PaperFillMark(stamp, buy = false)
+                else -> null
+            }?.takeIf { it.at > 0L }
+        }
+    }
     val lab = response?.optJSONObject("lab")
     val paused = response?.optBoolean("entries_paused") == true
     val bridgeReady = state.connected && error.isEmpty() && response != null
@@ -411,6 +424,11 @@ private fun marketLabel(value: String, arabic: Boolean): String {
 
         }
         if(quoteMonitor==null) AutoCard {
+            when {
+                !bridgeReady -> NexusStatus(tr("الجسر غير متصل", "Bridge disconnected"), error = true)
+                (busy || active) && selected?.optJSONObject("chart") == null && failure == null ->
+                    NexusStatus(tr("بانتظار بيانات الشموع من Shrine", "Waiting for Shrine candles"), loading = true)
+            }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(tr("السعر المرصود / SOL", "Observed price / SOL"), style = MaterialTheme.typography.labelMedium)
@@ -445,7 +463,7 @@ private fun marketLabel(value: String, arabic: Boolean): String {
             }
             if (chart != null) {
                 key(selectedMint, frame) {
-                    AutoCandleChart(chart, arabic, evidence?.value("vwap"), if(frame==15)idea else null)
+                    AutoCandleChart(chart, arabic, evidence?.value("vwap"), if(frame==15)idea else null, paperFills = chartFills)
                 }
             } else {
                 Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
@@ -478,11 +496,20 @@ private fun marketLabel(value: String, arabic: Boolean): String {
                         if(fallbackError.isNotBlank())Text(fallbackError,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
                     }
                 }
-                fallback?.let{data->
+                fallback?.takeIf { it.optString("address") == fallbackMint }?.let{data->
                     Text(tr("مصدر احتياطي: GMGN · 30 ثانية · للقراءة فقط","Fallback: GMGN · 30 seconds · read only"),style=MaterialTheme.typography.titleSmall)
                     Text(tr("ليست شموع Shrine ذات الثانية الواحدة ولا تستخدم للتنفيذ الورقي.","Not Shrine 1-second candles; not used for paper fills."),style=MaterialTheme.typography.bodySmall)
                     MarketChart(data,arabic)
                 }
+            }
+            positions.firstOrNull { it.optString("mint") == selectedMint }?.let { position ->
+                HorizontalDivider()
+                ModuleHeading("paper", tr("مركز ورقي مفتوح", "Open paper position"), autoShortMint(selectedMint), Icons.Outlined.Science)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AutoMetric(tr("الكلفة", "Cost"), position.usd("cost"), Modifier.weight(1f))
+                    AutoMetric(tr("سعر الرصد USD", "Mark USD"), marketNumber(position.value("mark_usd")), Modifier.weight(1f))
+                }
+                TextButton(onClick = { openPage(AutoPage.PORTFOLIO) }) { Text(tr("إدارة المراكز والأرباح والخسائر", "Manage positions and P&L")) }
             }
             if(idea!=null){
                 HorizontalDivider()
@@ -878,10 +905,9 @@ private fun autoShortMint(mint: String) = when {
 
 @Composable private fun AutoCard(hero: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     val c = MaterialTheme.colorScheme
-    Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large,
-        color = c.surface, tonalElevation = 0.dp,
-        border = androidx.compose.foundation.BorderStroke(1.dp, if(hero)c.primary.copy(alpha=.35f) else c.outlineVariant)) {
-        Column(Modifier.fillMaxWidth().background(if(hero)Brush.linearGradient(listOf(c.surface,c.primaryContainer))else Brush.linearGradient(listOf(c.surface,c.surface))).padding(10.dp),
+    NexusGlassCard(Modifier.fillMaxWidth()) {
+        val backdrop = if (hero) Modifier.background(Brush.linearGradient(listOf(c.surface, c.primaryContainer))) else Modifier
+        Column(Modifier.fillMaxWidth().then(backdrop).padding(10.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp), content = content)
     }
 }
@@ -902,7 +928,7 @@ private fun autoShortMint(mint: String) = when {
     }
 }
 
-@Composable private fun AutoFlowBar(title: String, buy: Double?, arabic: Boolean) {
+@Composable internal fun AutoFlowBar(title: String, buy: Double?, arabic: Boolean) {
     val value = buy?.takeIf { it.isFinite() && it in 0.0..100.0 }
     Text(title, style = MaterialTheme.typography.labelMedium)
     if (value == null) {
@@ -912,29 +938,52 @@ private fun autoShortMint(mint: String) = when {
             Text((if (arabic) "شراء " else "Buy ") + marketNumber(value) + "%", style = MaterialTheme.typography.labelSmall)
             Text((if (arabic) "بيع " else "Sell ") + marketNumber(100-value) + "%", style = MaterialTheme.typography.labelSmall)
         }
+        val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
         Canvas(Modifier.fillMaxWidth().height(9.dp)) {
+            val buyWidth = size.width * (value / 100).toFloat()
             drawRect(Color(0xfff05c70))
-            drawRect(Color(0xff14c98b), size = androidx.compose.ui.geometry.Size(size.width * (value/100).toFloat(), size.height))
+            drawRect(Color(0xff14c98b), topLeft = Offset(if (rtl) size.width - buyWidth else 0f, 0f),
+                size = Size(buyWidth, size.height))
         }
     }
 }
 
-@Composable internal fun AutoCandleChart(chart: JSONObject, arabic: Boolean, vwap: Double?, idea:JSONObject?=null, providerSeries:Boolean=false,compact:Boolean=false) {
+internal data class PaperFillMark(val at: Long, val buy: Boolean)
+
+@Composable internal fun AutoCandleChart(chart: JSONObject, arabic: Boolean, vwap: Double?, idea:JSONObject?=null,
+    providerSeries:Boolean=false, compact:Boolean=false, paperFills: List<PaperFillMark> = emptyList()) {
     val start = chart.optLong("window_start_ms")
     val end = chart.optLong("window_end_ms")
     val step = chart.optLong("step_ms", 5000).coerceAtLeast(1)
     val total = chart.optInt("expected_count", 60).coerceIn(1, 200) + 1
-    val closed = chart.rows("candles")
-    val live = chart.optJSONObject("forming")?.takeIf { it.optLong("time") == end }
-    val observed = (closed + listOfNotNull(live)).filter { candle ->
-        listOf("open","high","low","close").all { (candle.value(it) ?: 0.0) > 0 }
+    val closed = remember(chart) { chart.rows("candles") }
+    val observed = remember(chart, end) {
+        val live = chart.optJSONObject("forming")?.takeIf { it.optLong("time") == end }
+        (closed + listOfNotNull(live)).filter { candle ->
+            val time = candle.optLong("time")
+            val open = candle.value("open")
+            val high = candle.value("high")
+            val low = candle.value("low")
+            val close = candle.value("close")
+            time in start..end && low != null && low > 0 && high != null && open != null && close != null &&
+                open in low..high && close in low..high
+        }
     }
     var visible by remember { mutableIntStateOf(total) }
     var offset by remember { mutableIntStateOf(0) }
     var selected by remember { mutableStateOf<Long?>(null) }
     val count = visible.coerceIn(minOf(10,total), total)
     val left = (total-count-offset).coerceIn(0,total-count)
-    val rows = observed.filter { (it.optLong("time")-start)/step in left.toLong() until (left+count).toLong() }
+    val rows = remember(observed, start, step, left, count) {
+        observed.filter { (it.optLong("time")-start)/step in left.toLong() until (left+count).toLong() }
+    }
+    val fillSlots = remember(paperFills, start, step, left, count) {
+        paperFills.filter { it.at >= start }.mapNotNull { fill ->
+            val slot = (fill.at - start) / step - left
+            if (slot in 0L until count.toLong()) slot.toInt() to fill.buy else null
+        }.distinct()
+    }
+    val dash = remember { PathEffect.dashPathEffect(floatArrayOf(6f,4f)) }
     val inspected = if (selected == null) rows.lastOrNull() else rows.firstOrNull { it.optLong("time") == selected }
     val up = Color(0xff14c98b)
     val down = Color(0xfff05c70)
@@ -961,7 +1010,9 @@ private fun autoShortMint(mint: String) = when {
             } else {
                 Text(autoPrice(high), style = MaterialTheme.typography.labelSmall.copy(textDirection=TextDirection.Ltr), color = ink)
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    val chartDescription = if (arabic) "شارت الشموع اليابانية" else "Candlestick chart"
                     Canvas(Modifier.fillMaxWidth().height(if(compact)180.dp else 260.dp)
+                        .semantics { contentDescription = chartDescription }
                         .pointerInput(total, count, left, start, step) {
                             detectTapGestures { point ->
                                 val slot = (point.x / size.width * count).toInt().coerceIn(0,count-1)
@@ -990,10 +1041,18 @@ private fun autoShortMint(mint: String) = when {
                             val raw = if (close >= open) up else down
                             val color = if (row.optLong("time")==end) raw.copy(alpha=.55f) else raw
                             drawLine(color, Offset(x,y(row.value("high")!!)), Offset(x,y(row.value("low")!!)), 1.5f)
-                            drawLine(color, Offset(x,y(open)), Offset(x,if(y(open)==y(close))y(close)+1f else y(close)), (slotWidth*.65f).coerceAtLeast(1f))
+                            val width = (slotWidth * .65f).coerceAtLeast(1f)
+                            val top = minOf(y(open), y(close))
+                            drawRect(color, Offset(x - width / 2, top), Size(width, kotlin.math.abs(y(open) - y(close)).coerceAtLeast(1f)))
                             row.value(volumeKey)?.takeIf { it>=0 }?.let {
                                 drawLine(color.copy(alpha=.5f), Offset(x,size.height), Offset(x,size.height-(it/maxVol*size.height*.18).toFloat()), (slotWidth*.65f).coerceAtLeast(1f))
                             }
+                        }
+                        fillSlots.forEach { (slot, buy) ->
+                            val x = slotWidth * (slot + .5f)
+                            val markY = h + (size.height - h) * if (buy) .25f else .55f
+                            if (buy) drawCircle(up, radius = 3.dp.toPx(), center = Offset(x, markY))
+                            else drawRect(down, Offset(x - 3.dp.toPx(), markY - 3.dp.toPx()), Size(6.dp.toPx(), 6.dp.toPx()))
                         }
                         if(idea?.optString("state")=="CONDITIONAL"){
                             val stamp=idea.optLong("anchor_ms")
@@ -1011,7 +1070,7 @@ private fun autoShortMint(mint: String) = when {
                         }
                         vwap?.takeIf { it in low..high }?.let {
                             drawLine(accent, Offset(0f,y(it)), Offset(size.width,y(it)), strokeWidth=1.5f,
-                                pathEffect=PathEffect.dashPathEffect(floatArrayOf(6f,4f)))
+                                pathEffect=dash)
                         }
                         rows.lastOrNull()?.value("close")?.let { price ->
                             drawLine(ink.copy(alpha=.65f),Offset(0f,y(price)),Offset(size.width,y(price)),strokeWidth=1f,pathEffect=PathEffect.dashPathEffect(floatArrayOf(3f,4f)))
@@ -1041,6 +1100,8 @@ private fun autoShortMint(mint: String) = when {
             }
         }
     }
+    if (fillSlots.isNotEmpty()) Text(if (arabic) "توقيت التنفيذ الورقي · دائرة شراء، مربع بيع" else "Paper fill times · buy circle, sell square",
+        style = MaterialTheme.typography.labelSmall, color = ink)
     Text((if (arabic) "شموع مغلقة " else "Closed candles ") + closed.size + "/" + (total-1) +
         (if (arabic) " · فجوات " else " · gaps ") + chart.optInt("missing_count", total-1-closed.size),
         style = MaterialTheme.typography.labelSmall)

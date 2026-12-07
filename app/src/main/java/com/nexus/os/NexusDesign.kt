@@ -1,7 +1,9 @@
 package com.nexus.os
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -15,35 +17,46 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-// Nexus Pro semantic palette. Accent customization and light mode remain available.
-internal fun nexusColors(dark:Boolean,accent:Int):ColorScheme{
-    val p=if(dark && accent==2) Color(0xff18e5a5) else Color(if(dark)ExperienceDarkAccents[accent] else ExperienceAccents[accent])
-    val bg=if(dark)Color(0xff071114) else Color(0xffedf4f2)
-    val fg=if(dark)Color(0xffedf7f6) else Color(0xff102824)
-    val surface=if(dark)Color(0xff101f23) else Color(0xfffafdfc)
-    val variant=if(dark)Color(0xff172c30) else Color(0xffe6efec)
-    val container=lerp(surface,p,if(dark).17f else .15f)
-    return if(dark)darkColorScheme(primary=p,onPrimary=Color(0xff05251c),primaryContainer=container,onPrimaryContainer=fg,
-        secondary=Color(0xff78d3c3),onSecondary=Color(0xff072923),secondaryContainer=Color(0xff113932),onSecondaryContainer=fg,
-        tertiary=Color(0xffa4baff),onTertiary=Color(0xff15254b),error=Color(0xffff6d7f),onError=Color(0xff3a0812),
-        errorContainer=Color(0xff421e29),onErrorContainer=Color(0xffffdce0),
-        background=bg,onBackground=fg,surface=surface,onSurface=fg,surfaceVariant=variant,onSurfaceVariant=Color(0xffa5bcbc),
-        surfaceContainer=surface,surfaceContainerLow=Color(0xff0c191d),surfaceContainerHigh=variant,
-        surfaceContainerHighest=Color(0xff20363a),surfaceContainerLowest=bg,
-        outline=Color(0xff648080),outlineVariant=Color(0xff294448))
-    else lightColorScheme(primary=p,onPrimary=Color.White,primaryContainer=container,onPrimaryContainer=fg,
-        secondary=Color(0xff24695c),secondaryContainer=variant,onSecondaryContainer=fg,tertiary=Color(0xff286e5c),onTertiary=Color.White,
-        background=bg,onBackground=fg,surface=surface,onSurface=fg,surfaceVariant=variant,onSurfaceVariant=Color(0xff48645e),
-        surfaceContainer=surface,surfaceContainerLow=lerp(surface,bg,.5f),surfaceContainerHigh=variant,
-        outline=Color(0xff648079),outlineVariant=Color(0xffcbded8))
+internal fun nexusColors(dark: Boolean, accent: Int): ColorScheme {
+    val primary = Color(if (dark) ExperienceDarkAccents[accent] else ExperienceAccents[accent])
+    val background = Color(if (dark) 0xff111018 else 0xfff1eff6)
+    val foreground = Color(if (dark) 0xfff4f0fa else 0xff211d2b)
+    val surface = Color(if (dark) 0xff1d1b27 else 0xfffcfaff)
+    val variant = Color(if (dark) 0xff2b2838 else 0xffeae5f2)
+    val container = lerp(surface, primary, if (dark) .19f else .12f)
+    return if (dark) darkColorScheme(
+        primary = primary, onPrimary = Color(0xff211733), primaryContainer = container, onPrimaryContainer = foreground,
+        secondary = Color(0xffd4c3e8), onSecondary = Color(0xff30263d),
+        secondaryContainer = variant, onSecondaryContainer = foreground,
+        tertiary = Color(0xff87d9bb), onTertiary = Color(0xff102f28),
+        error = Color(0xffffa4b0), onError = Color(0xff4a1423),
+        errorContainer = Color(0xff482533), onErrorContainer = Color(0xffffdce3),
+        background = background, onBackground = foreground, surface = surface, onSurface = foreground,
+        surfaceVariant = variant, onSurfaceVariant = Color(0xffc7bed2),
+        surfaceContainer = surface, surfaceContainerLow = Color(0xff191722), surfaceContainerHigh = variant,
+        surfaceContainerHighest = Color(0xff373245), surfaceContainerLowest = background,
+        outline = Color(0xff9a8da9), outlineVariant = Color(0xff463d55),
+    ) else lightColorScheme(
+        primary = primary, onPrimary = Color.White, primaryContainer = container, onPrimaryContainer = foreground,
+        secondary = Color(0xff655277), onSecondary = Color.White,
+        secondaryContainer = variant, onSecondaryContainer = foreground,
+        tertiary = Color(0xff246652), onTertiary = Color.White,
+        background = background, onBackground = foreground, surface = surface, onSurface = foreground,
+        surfaceVariant = variant, onSurfaceVariant = Color(0xff594f66),
+        surfaceContainer = surface, surfaceContainerLow = lerp(surface, background, .5f), surfaceContainerHigh = variant,
+        outline = Color(0xff7c708b), outlineVariant = Color(0xffd3c9df),
+    )
 }
-internal val NexusShapes=Shapes(extraSmall=RoundedCornerShape(6.dp),small=RoundedCornerShape(10.dp),
-    medium=RoundedCornerShape(14.dp),large=RoundedCornerShape(18.dp),extraLarge=RoundedCornerShape(24.dp))
+internal val NexusShapes = Shapes(
+    extraSmall = RoundedCornerShape(8.dp), small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(16.dp), large = RoundedCornerShape(22.dp), extraLarge = RoundedCornerShape(28.dp),
+)
 internal val NexusTypography=Typography().let{base->base.copy(
     headlineLarge=base.headlineLarge.copy(fontSize=32.sp,fontWeight=FontWeight.Bold),
     headlineMedium=base.headlineMedium.copy(fontSize=26.sp,fontWeight=FontWeight.Bold),
@@ -55,7 +68,7 @@ internal val NexusTypography=Typography().let{base->base.copy(
     labelMedium=base.labelMedium.copy(fontWeight=FontWeight.Medium))}
 internal fun moduleTint(id:String):Color=when(id){
     "ai"->Color(0xff67b9ff);"terminal","tools"->Color(0xff98b7cf);"files","library"->Color(0xffe6bd77)
-    "gmgn","trading","paper","auto"->Color(0xff18e5a5);"forge","scripts","skills"->Color(0xff9caaff)
+    "gmgn","trading","paper","auto","shrine"->Color(0xff18e5a5);"forge","scripts","skills"->Color(0xff9caaff)
     "guardian","recovery"->Color(0xff72cfbd);"tasks","activity","jobs"->Color(0xffd0a6ce)
     else->Color(0xff93adba)
 }
@@ -79,7 +92,7 @@ internal fun moduleTint(id:String):Color=when(id){
 }
 @Composable internal fun ModuleRow(id:String,title:String,subtitle:String,icon:ImageVector,onOpen:()->Unit){
     Surface(onClick=onOpen,modifier=Modifier.fillMaxWidth().heightIn(min=70.dp),shape=MaterialTheme.shapes.medium,color=MaterialTheme.colorScheme.surface,
-        border=androidx.compose.foundation.BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)){
+        border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)){
         Row(Modifier.padding(10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
             ModuleIcon(id,icon,Modifier.size(44.dp))
             Column(Modifier.weight(1f)){
@@ -94,13 +107,13 @@ internal fun moduleTint(id:String):Color=when(id){
     val entries=listOf(Triple("home",tr("الرئيسية","Home"),Icons.Outlined.Home),Triple("apps",tr("التطبيقات","Apps"),Icons.Outlined.Apps),
         Triple("ai","Codex",Icons.Outlined.SmartToy),Triple("gmgn",tr("السوق","Market"),Icons.Outlined.ShowChart),Triple("activity",tr("النشاط","Activity"),Icons.Outlined.Notifications))
     Surface(Modifier.fillMaxWidth().padding(top=6.dp,bottom=5.dp),shape=RoundedCornerShape(18.dp),color=MaterialTheme.colorScheme.surface,
-        border=androidx.compose.foundation.BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant),shadowElevation=0.dp,tonalElevation=0.dp){
-        Row(Modifier.fillMaxWidth().padding(4.dp),horizontalArrangement=Arrangement.spacedBy(2.dp)){
+        border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant),shadowElevation=0.dp,tonalElevation=0.dp){
+        Row(Modifier.fillMaxWidth().selectableGroup().padding(4.dp),horizontalArrangement=Arrangement.spacedBy(2.dp)){
             entries.forEach{(id,title,icon)->
-                val active=screen==id||(id=="gmgn"&&screen in listOf("trading","paper","auto"))
-                Column(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(if(active)MaterialTheme.colorScheme.primary.copy(alpha=.11f) else Color.Transparent).clickable{open(id)}.heightIn(min=56.dp).padding(vertical=5.dp),horizontalAlignment=Alignment.CenterHorizontally){
+                val active=screen==id||(id=="gmgn"&&screen in listOf("trading","paper","auto","shrine"))
+                Column(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(if(active)MaterialTheme.colorScheme.primary.copy(alpha=.11f) else Color.Transparent).selectable(selected=active,role=Role.Tab,onClick={open(id)}).heightIn(min=56.dp).padding(vertical=5.dp),horizontalAlignment=Alignment.CenterHorizontally){
                     Box(Modifier.width(42.dp).height(28.dp).clip(RoundedCornerShape(14.dp)).background(if(active)MaterialTheme.colorScheme.primaryContainer else Color.Transparent),contentAlignment=Alignment.Center){
-                        Icon(icon,title,Modifier.size(22.dp),tint=if(active)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                        Icon(icon,null,Modifier.size(22.dp),tint=if(active)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Text(title,style=MaterialTheme.typography.labelSmall,maxLines=1,color=if(active)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -109,11 +122,28 @@ internal fun moduleTint(id:String):Color=when(id){
     }
 }
 
-@Composable internal fun NexusGlassCard(modifier:Modifier=Modifier,content:@Composable ColumnScope.()->Unit){
-    Card(modifier,shape=MaterialTheme.shapes.large,
-        colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface.copy(alpha=.94f),contentColor=MaterialTheme.colorScheme.onSurface),
-        border=androidx.compose.foundation.BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant),
-        elevation=CardDefaults.cardElevation(defaultElevation=0.dp),content=content)
+@Composable internal fun NexusGlassCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val glass = remember(colors.surfaceContainerHigh, colors.surface) {
+        Brush.linearGradient(listOf(lerp(colors.surface, colors.surfaceContainerHigh, .48f), colors.surface))
+    }
+    Surface(modifier, shape = MaterialTheme.shapes.large,
+        color = colors.surface, contentColor = colors.onSurface, border = BorderStroke(1.dp, colors.outlineVariant)) {
+        Column(Modifier.background(glass), content = content)
+    }
+}
+
+@Composable internal fun NexusStatus(text: String, modifier: Modifier = Modifier, loading: Boolean = false, error: Boolean = false) {
+    val colors = MaterialTheme.colorScheme
+    val color = if (error) colors.error else colors.onSurfaceVariant
+    Row(modifier.fillMaxWidth().clip(MaterialTheme.shapes.small)
+        .background(if (error) colors.errorContainer.copy(alpha = .55f) else colors.surfaceVariant.copy(alpha = .6f))
+        .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (loading) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+        else Icon(if (error) Icons.Outlined.WarningAmber else Icons.Outlined.Info, null, Modifier.size(16.dp), tint = color)
+        Text(text, style = MaterialTheme.typography.bodySmall, color = color)
+    }
 }
 @Composable internal fun NexusAction(label:String,icon:ImageVector,onClick:()->Unit,modifier:Modifier=Modifier,enabled:Boolean=true,primary:Boolean=true){
     if(primary){
@@ -136,7 +166,7 @@ internal fun moduleTint(id:String):Color=when(id){
 }
 @Composable internal fun NexusHeaderAction(icon:ImageVector,label:String,onClick:()->Unit){
     Surface(shape=MaterialTheme.shapes.medium,color=MaterialTheme.colorScheme.surface.copy(alpha=.90f),
-        border=androidx.compose.foundation.BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)){
+        border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)){
         IconButton(onClick=onClick){Icon(icon,label,tint=MaterialTheme.colorScheme.onSurface)}
     }
 }

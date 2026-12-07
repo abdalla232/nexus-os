@@ -34,6 +34,14 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(result["candidates"][0]["title"],"Recovery notes")
         self.assertNotIn("secret",str(result));self.assertNotIn("private task",str(result))
         self.assertFalse(result["live_validation"])
+    def test_projects_only_recorded_scoped_file(self):
+        path = "app/src/main/java/com/nexus/os/ChatPresentation.kt"
+        data = {"id": CID, "base": "a" * 40, "scope": "chat-ui", "status": "REVIEW_REQUIRED", "changed": [path]}
+        self.put("forge-workspaces", CID, data)
+        self.assertEqual(dashboard(self.root)["candidates"][0]["changed_files"], [path])
+        self.put("forge-workspaces", CID, {**data, "changed": [".env", path]})
+        self.assertEqual(dashboard(self.root)["candidates"][0]["changed_files"], [])
+
     def test_legacy_title(self):
         self.put("forge-workspaces",CID,{"id":CID,"scope":"docs","base":"a"*40,
             "task":"تحسين المحادثة\\u202e".replace("\\u202e","\u202e")+"\n"+"private second line"})

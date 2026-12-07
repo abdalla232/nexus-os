@@ -83,7 +83,7 @@ private fun paperTime(ms:Long)=SimpleDateFormat("MM-dd HH:mm:ss",Locale.US).form
 @Composable private fun PaperNumber(value:String,change:(String)->Unit,label:String,modifier:Modifier=Modifier,enabled:Boolean=true){
     OutlinedTextField(value,{change(it.take(32))},singleLine=true,label={Text(label)},modifier=modifier,enabled=enabled,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal))
 }
-@Composable internal fun PaperPanel(state:NexusChatState,arabic:Boolean,initialMint:String,openMarket:()->Unit){
+@Composable internal fun PaperPanel(state:NexusChatState,arabic:Boolean,initialMint:String,foreground:Boolean,openMarket:()->Unit){
     fun tr(a:String,b:String)=if(arabic)a else b
     val scope=rememberCoroutineScope()
     var wallet by remember{mutableStateOf<JSONObject?>(null)}
@@ -117,7 +117,8 @@ private fun paperTime(ms:Long)=SimpleDateFormat("MM-dd HH:mm:ss",Locale.US).form
     val pos=wallet?.optJSONArray("positions")
     val positions=if(pos==null)emptyList()else List(pos.length().coerceAtMost(5)){pos.getJSONObject(it)}
     val fresh=positions.all{now-it.optLong("mark_at") in 0L..30000L}
-    val pnlColor: (Long)->Color={v->if(v>0)Color(0xff16845c)else if(v<0)Color(0xffc95165)else Color.Unspecified}
+    val colors=MaterialTheme.colorScheme
+    val pnlColor: (Long)->Color={v->if(v>0)colors.tertiary else if(v<0)colors.error else Color.Unspecified}
     fun request(action:String,body:JSONObject=JSONObject()){
         if(!state.connected||busy)return
         chartRunning=false;autoMarks=false
@@ -141,7 +142,10 @@ private fun paperTime(ms:Long)=SimpleDateFormat("MM-dd HH:mm:ss",Locale.US).form
         wallet=null;error=""
         if(state.connected&&!busy)request("status")
     }
-    LaunchedEffect(Unit){while(true){now=System.currentTimeMillis();delay(1000)}}
+    val hasTimedData = positions.isNotEmpty() || chart.candles != null || chartRunning
+    LaunchedEffect(foreground,hasTimedData){
+        if(foreground && hasTimedData) while(true){now=System.currentTimeMillis();delay(1000)}
+    }
     LaunchedEffect(mint){chart.select(mint,chart.frame)}
     LaunchedEffect(chartRunning,state.connected,state.token,tab,mint){
         if(!chartRunning)return@LaunchedEffect
@@ -270,7 +274,7 @@ private fun paperTime(ms:Long)=SimpleDateFormat("MM-dd HH:mm:ss",Locale.US).form
             OutlinedTextField(mint,{chartRunning=false;mint=it.trim().take(44)},singleLine=true,enabled=!busy,label={Text(tr("عقد Solana","Solana mint"))},modifier=Modifier.fillMaxWidth())
             if(validSolanaMint(mint)){
                 NexusAction(if(chartRunning)tr("إيقاف تحديث الشارت","Stop chart")else tr("تشغيل الشارت","Start chart"),Icons.Outlined.ShowChart,{autoMarks=false;chartRunning=!chartRunning},Modifier.fillMaxWidth(),chartRunning||enabled)
-                TradeChartView(chart,arabic,chartRunning,now,{chart.select(mint,it)})
+                TradeChartView(chart,arabic,chartRunning,now,{chart.select(mint,it)},mint=mint)
             }
             PaperNumber(budget,{budget=it},tr("المبلغ USD","Budget USD"),Modifier.fillMaxWidth(),!busy)
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
@@ -291,8 +295,24 @@ private fun paperTime(ms:Long)=SimpleDateFormat("MM-dd HH:mm:ss",Locale.US).form
             OutlinedTextField(mint,{chartRunning=false;mint=it.trim().take(44)},singleLine=true,enabled=!busy,label={Text(tr("عقد Solana","Solana mint"))},modifier=Modifier.fillMaxWidth())
             NexusAction(tr("اختيار من GMGN","Choose from GMGN"),Icons.Outlined.Search,openMarket,Modifier.fillMaxWidth(),!busy,false)
             NexusAction(if(chartRunning)tr("إيقاف تحديث الشارت","Stop chart")else tr("تشغيل تحديث الشارت","Start chart"),Icons.Outlined.ShowChart,{autoMarks=false;chartRunning=!chartRunning},Modifier.fillMaxWidth(),chartRunning||enabled&&validSolanaMint(mint))
-            val entry=positions.firstOrNull{it.optString("mint")==mint}?.optString("entry")?.toDoubleOrNull()
-            TradeChartView(chart,arabic,chartRunning,now,{chart.select(mint,it)},entry)
+            val mintPositions=positions.filter{it.optString("mint")==mint}
+            val entry=mintPositions.firstOrNull()?.optString("entry")?.toDoubleOrNull()
+            TradeChartView(chart,arabic,chartRunning,now,{chart.select(mint,it)},entry,mint)
+            if(mintPositions.isNotEmpty()) NexusGlassCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    NexusSection(tr("مراكز هذه العملة", "Positions for this token"), mintPositions.size.toString())
+                    mintPositions.forEach { position ->
+                        val pnl=position.optString("unrealized").toLongOrNull()
+                        val isFresh=now-position.optLong("mark_at") in 0L..30000L
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            PaperMetric(tr("دخول محاكى", "Sim. entry"), marketNumber(position.optString("entry").toDoubleOrNull()), Modifier.weight(1f))
+                            PaperMetric(if(isFresh) tr("ربح/خسارة تقديرية", "Est. P&L") else tr("ربح/خسارة بتقييم قديم", "P&L at stale mark"),
+                                pnl?.let(::paperUsd) ?: "—", Modifier.weight(1f), color=pnl?.let(pnlColor) ?: Color.Unspecified)
+                        }
+                    }
+                    TextButton(onClick={chartRunning=false;openTab(0)}){Text(tr("إدارة المراكز", "Manage positions"))}
+                }
+            }
             NexusAction(tr("صفقة ورقية جديدة","New paper trade"),Icons.Outlined.Add,{chartRunning=false;openTab(1)},Modifier.fillMaxWidth(),!busy&&validSolanaMint(mint))
         }
         2->{

@@ -10,7 +10,10 @@ class JobTests(unittest.TestCase):
     def test_catalog_and_allowlist(self):
         registry=Registry(threading.Lock())
         self.assertEqual(len(registry.catalog()["scripts"]),7)
-        self.assertEqual(len(registry.catalog()["skills"]),5)
+        skills = {row["id"]: row["present"] for row in registry.catalog()["skills"]}
+        self.assertEqual(set(skills), {"gpt-taste", "nexus-codex-integration", "nexus-forge-workflow",
+                                       "nexus-mobile-qa", "nexus-release-guardian", "nexus-runtime-compat"})
+        self.assertIs(skills["gpt-taste"], True)
         with self.assertRaises(ValueError): registry.start("sh")
         with self.assertRaises(ValueError): registry.start(["python_check"])
     def test_busy(self):

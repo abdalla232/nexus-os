@@ -29,3 +29,12 @@ The owner's V30 screenshots show black headings on dark backgrounds, a tall repe
 
 ### V30.2 — Codex readability pass
 Owner screenshot showed a GMGN candles analysis prompt rendered as a large raw JSON chat bubble, black headings and timing labels, and a tall two-row composer. Exact GMGN research envelopes now use a compact read-only summary, with an explicit original-data dialog and copy action. Drafts remain editable; normal prompts remain normal. Existing transmitted prompts and local conversation history are unchanged. The summary handles truncated envelopes without pretending the JSON is complete. Header/model and timing are compact; send/stop share a single-row composer. V30.1 root content color fix remains included. Four standalone Kotlin checks of the snapshot recognition/action extraction logic passed in the editing environment; Android Compose compilation and device layout remain unverified. No backend changes.
+
+
+## Build 55 — native design system
+
+- Lavender and gray are the default for fresh preferences. Saved accent and density choices are preserved. The Sage/Mint glass geometry, charcoal hierarchy and portrait navigation carry forward through shared Compose surfaces, typography, shapes and semantic status colors.
+- Home puts market entry points and bridge status first, then shortcuts and a compact module grid. The fixed dock anchors navigation during scrolling and includes the active market destination. The module grid expands with an Android animation that follows the system animator scale. English and Arabic use Android system fonts and font scaling.
+- Charts show only provider candles, observed samples, and recorded paper execution evidence. Paper execution marks indicate time within a candle bucket. Price and volume keep the chart source and currency. Historical gaps remain visible. Manual paper chart summaries show whether estimated P&L comes from stale marks.
+- Shrine Live refreshes UI status in the foreground, more slowly when idle. This controls the display refresh. Observation session lifetime continues under the existing bridge rules. Skills inventory is loaded on entry and no longer polls the job ledger. The existing approvals and rate limits govern market reads and paper operations.
+- In Codex, the tools menu links to provider status and the project skill inventory. Forge evidence is fetched when the owner opens the candidate records dialog. It shows recorded milestones, scoped changed files and test results for Forge candidates. The chat engine retains its existing command and approval contracts.

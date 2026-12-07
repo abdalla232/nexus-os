@@ -14,7 +14,7 @@ from pathlib import Path
 from nexus_capabilities import CATALOG, capability_rows
 from nexus_plan import PLAN_ID, valid_steps, execute_plan, valid_adaptive, execute_adaptive
 
-SKILLS = ("nexus-codex-integration", "nexus-forge-workflow", "nexus-mobile-qa",
+SKILLS = ("gpt-taste", "nexus-codex-integration", "nexus-forge-workflow", "nexus-mobile-qa",
           "nexus-release-guardian", "nexus-runtime-compat")
 ROOT = Path(__file__).resolve().parent.parent
 ACTIVE = {"QUEUED", "RUNNING", "STOPPING"}
