@@ -12,9 +12,9 @@ import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 
-@Composable internal fun ShrineLivePanel(bridge:NexusChatState,arabic:Boolean,openAi:(String)->Boolean){
+@Composable internal fun ShrineLivePanel(bridge:NexusChatState,arabic:Boolean,initialMint:String="",openAi:(String)->Boolean){
     fun tr(a:String,b:String)=if(arabic)a else b
-    var first by rememberSaveable{mutableStateOf("")}
+    var first by rememberSaveable(initialMint){mutableStateOf(initialMint)}
     var second by rememberSaveable{mutableStateOf("")}
     var frame by rememberSaveable{mutableStateOf(1)}
     var snapshot by remember(bridge.token){mutableStateOf<JSONObject?>(null)}
