@@ -10,7 +10,8 @@ import uuid
 from http.server import ThreadingHTTPServer
 import nexus_chat_lab as base
 import nexus_tool_provider as tool_provider
-from nexus_jobs import Registry
+from nexus_jobs import Registry, ROOT as SKILL_ROOT, SKILLS as PROJECT_SKILLS
+import nexus_skill_registry
 from nexus_turn_ledger import TurnLedger
 from nexus_chat_attachments import validate_attachment, codex_inputs, ATTACHED_BODY_LIMIT
 from nexus_guardian import Guardian
@@ -382,6 +383,8 @@ class Handler(base.Handler):
             self.fixed(200, GUARDIAN.snapshot())
         elif self.path == "/catalog":
             self.fixed(200, JOBS.catalog(GUARDIAN.snapshot()))
+        elif self.path == "/skills/registry":
+            self.fixed(200, nexus_skill_registry.catalog(SKILL_ROOT, PROJECT_SKILLS))
         elif self.path == "/jobs":
             self.fixed(200, JOBS.list())
         elif self.path == "/tools":
@@ -407,6 +410,12 @@ class Handler(base.Handler):
         global ACTIVE
         if not self.auth():
             self.fixed(401, {"error": "unauthorized"})
+            return
+        if self.path == "/skills/detail":
+            try:
+                self.fixed(200, nexus_skill_registry.detail(SKILL_ROOT, PROJECT_SKILLS, self.payload()))
+            except (OSError, ValueError, TypeError):
+                self.fixed(400, {"error": "SKILL_UNAVAILABLE_OR_CHANGED"})
             return
         if self.path == "/chat/status":
             try:
