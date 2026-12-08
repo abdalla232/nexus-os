@@ -14,6 +14,8 @@ from nexus_jobs import Registry, ROOT as SKILL_ROOT, SKILLS as PROJECT_SKILLS
 import nexus_skill_registry
 import nexus_skill_preview
 import nexus_skill_discovery
+import nexus_skill_runtime
+SKILL_RUNTIME = None
 from nexus_turn_ledger import TurnLedger
 from nexus_chat_attachments import validate_attachment, codex_inputs, ATTACHED_BODY_LIMIT
 from nexus_guardian import Guardian
@@ -385,6 +387,11 @@ class Handler(base.Handler):
             self.fixed(200, GUARDIAN.snapshot())
         elif self.path == "/catalog":
             self.fixed(200, JOBS.catalog(GUARDIAN.snapshot()))
+        elif self.path == "/skills/runtime":
+            try:
+                self.fixed(200, {"enabled": SKILL_RUNTIME is not None, "skills": SKILL_RUNTIME.list() if SKILL_RUNTIME is not None else [], "operations": list(nexus_skill_runtime.OPS)})
+            except (OSError, ValueError, TypeError, RecursionError):
+                self.fixed(503, {"error": "SKILL_RUNTIME_UNAVAILABLE"})
         elif self.path == "/skills/registry":
             self.fixed(200, nexus_skill_registry.catalog(SKILL_ROOT, PROJECT_SKILLS))
         elif self.path == "/jobs":
@@ -412,6 +419,43 @@ class Handler(base.Handler):
         global ACTIVE
         if not self.auth():
             self.fixed(401, {"error": "unauthorized"})
+            return
+        if self.path in ("/skills/runtime/preview", "/skills/runtime/install", "/skills/runtime/remove", "/skills/runtime/run"):
+            if SKILL_RUNTIME is None:
+                self.fixed(403, {"error": "SKILL_RUNTIME_DISABLED"})
+                return
+            if not LOCK.acquire(False):
+                self.fixed(409, {"error": "busy"})
+                return
+            try:
+                action = self.path.rsplit("/", 1)[-1]
+                request = self.payload()
+                fields = {"preview": {"manifest"}, "install": {"manifest", "sha256", "previous", "approved"},
+                          "remove": {"id", "sha256", "approved"}, "run": {"id", "sha256", "input", "approved"}}[action]
+                if not isinstance(request, dict) or set(request) != fields:
+                    raise ValueError("RUNTIME_REQUEST")
+                if action == "preview":
+                    manifest = nexus_skill_runtime.validate(request["manifest"])
+                    self.fixed(200, {"manifest": manifest, "sha256": nexus_skill_runtime.digest(manifest), "scope": "TEXT_ONLY"})
+                else:
+                    if request["approved"] is not True:
+                        raise ValueError("APPROVAL_REQUIRED")
+                    name = nexus_skill_runtime.validate(request["manifest"])["id"] if action == "install" else request["id"]
+                    if not isinstance(name, str) or not nexus_skill_runtime.ID.fullmatch(name):
+                        raise ValueError("RUNTIME_ID")
+                    if not GUARDIAN.authorize_skill_runtime(action, name):
+                        self.fixed(403, {"error": "GUARDIAN_DENIED"})
+                    elif action == "install":
+                        self.fixed(200, SKILL_RUNTIME.install(request["manifest"], request["sha256"], request["previous"]))
+                    elif action == "remove":
+                        SKILL_RUNTIME.remove(name, request["sha256"])
+                        self.fixed(200, {"removed": True})
+                    else:
+                        self.fixed(200, SKILL_RUNTIME.run(name, request["sha256"], request["input"]))
+            except (OSError, ValueError, TypeError, KeyError, RecursionError):
+                self.fixed(400, {"error": "SKILL_RUNTIME_REQUEST_FAILED"})
+            finally:
+                LOCK.release()
             return
         if self.path == "/skills/discover":
             try:
@@ -762,7 +806,7 @@ class Handler(base.Handler):
 
 
 def main():
-    global PAIRING, TURN_LEDGER
+    global PAIRING, TURN_LEDGER, SKILL_RUNTIME
     expected = os.path.realpath(os.path.expanduser("~/nexus-builder/codex-lab"))
     actual = os.environ.get("CODEX_HOME")
     if not actual or os.path.realpath(actual) != expected or not os.path.isdir(expected):
@@ -778,6 +822,8 @@ def main():
         JOBS.attach_ledger(directory)
         GUARDIAN.attach(directory)
         TURN_LEDGER = TurnLedger(directory)
+        if os.environ.get('NEXUS_SKILL_RUNTIME_ENABLED') == '1':
+            SKILL_RUNTIME = nexus_skill_runtime.RuntimeRegistry(directory)
         server.timeout = 1
         print("NEXUS V0.20 LAB BRIDGE: 127.0.0.1:18765", flush=True)
         if PAIRING is None:

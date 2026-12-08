@@ -77,6 +77,7 @@ internal fun NexusSkillsPanel(state:NexusChatState,arabic:Boolean,open:(String)-
             finally{busy=false}
         }
     }
+    SkillRuntimePanel(state,arabic,open)
     SkillInstallerPanel(state,arabic){item->
         review=ReviewedSkill(item.name,item.description,"AVAILABLE",item.sha256,true,"INSTALLED",item.content)
         excerpt=if(item.content.length<=2400)item.content else ""
