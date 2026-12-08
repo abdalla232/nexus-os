@@ -561,6 +561,17 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
                 }
             }
         }
+        if (state.unresolvedTurn && idle) {
+            NexusGlassCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                    Text(tr("طلب سابق غير محسوم","Previous request unresolved"),style=MaterialTheme.typography.titleSmall)
+                    Text(tr("ربما نُفذت أدوات قبل الانقطاع. تحقق من حالة المحركات وسجل المهام. لن يُعاد الطلب تلقائياً. المتابعة لا تعني تأكيد النتيجة أو إيقاف المهمة البعيدة.","Tools may have run before the interruption. Check engine status and job history. The request will not be replayed automatically. Continuing does not confirm the outcome or stop a remote task."),style=MaterialTheme.typography.bodySmall)
+                    TextButton(onClick={scope.launch{state.acknowledgeInterruptedTurn()}}){
+                        Text(tr("فهمت، متابعة دون إعادة الطلب","I understand, continue without replay"))
+                    }
+                }
+            }
+        }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(),state=list,verticalArrangement=Arrangement.spacedBy(if(compact)10.dp else 20.dp),contentPadding=PaddingValues(top=if(compact)6.dp else 16.dp,bottom=if(compact)8.dp else 18.dp)){
             if(state.current.turns.isEmpty()&&state.sent.isBlank())item{
                 NexusGlassCard(Modifier.fillMaxWidth().padding(top = 6.dp)) {
@@ -569,17 +580,6 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
                     Text(tr("بماذا يمكنني مساعدتك؟","How can I help?"),style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.SemiBold)
                     Text(tr("تحليل السوق، البحث، الأدوات والمهام المحلية.","Market research, analysis and local tools."),style=MaterialTheme.typography.bodyMedium,color=c.onSurfaceVariant,textAlign=TextAlign.Center)
                     TextButton(onClick={if(state.connected)tools=true else connectionDialog=true}){Text(if(state.connected)tr("استكشف الأدوات","Explore tools")else tr("اتصل بالمحرك","Connect engine"))}
-                    }
-                }
-            }
-            if (state.unresolvedTurn && idle) item(key="interrupted-turn"){
-                NexusGlassCard(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
-                        Text(tr("طلب سابق غير محسوم","Previous request unresolved"),style=MaterialTheme.typography.titleSmall)
-                        Text(tr("ربما نُفذت أدوات قبل الانقطاع. تحقق من حالة المحركات وسجل المهام. لن يُعاد الطلب تلقائياً. المتابعة لا تعني تأكيد النتيجة أو إيقاف المهمة البعيدة.","Tools may have run before the interruption. Check engine status and job history. The request will not be replayed automatically. Continuing does not confirm the outcome or stop a remote task."),style=MaterialTheme.typography.bodySmall)
-                        TextButton(onClick={scope.launch{state.acknowledgeInterruptedTurn()}}){
-                            Text(tr("فهمت، متابعة دون إعادة الطلب","I understand, continue without replay"))
-                        }
                     }
                 }
             }
