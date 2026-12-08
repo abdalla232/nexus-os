@@ -226,6 +226,19 @@ class Guardian:
                 raise ValueError("Unknown action")
             self._event("REJECTED",name,"agent")
 
+    def authorize_skill_runtime(self, action, name):
+        if action not in ("install", "remove", "run") or not isinstance(name, str) or not 1 <= len(name) <= 40 or not name.isascii() or not all(c.islower() or c.isdigit() or c == "-" for c in name):
+            raise ValueError("Invalid skill runtime action")
+        with self.lock:
+            if self.path is None or self.failed:
+                return False
+            try:
+                allowed = not self.paused and (self.admission is None or self.admission())
+                self._event("SKILL_RUNTIME_APPROVED" if allowed else "SKILL_RUNTIME_DENIED", name, "owner_" + action)
+                return allowed
+            except (OSError, ValueError):
+                return False
+
     def authorize_shrine_control(self, action):
         if action not in ("start","switch","stop"):
             raise ValueError("Invalid Shrine control")
