@@ -106,6 +106,8 @@ internal class NexusChatState(context: Context) {
     private val pendingTurnKey = "pending_chat_turn_v1"
     var unresolvedTurn by mutableStateOf(prefs.contains(pendingTurnKey))
         private set
+    var reconciliationStatus by mutableStateOf("UNCHECKED")
+        private set
     var stopping by mutableStateOf(false)
     var proposal by mutableStateOf<AgentProposal?>(null)
     var agentJob by mutableStateOf<String?>(null)
@@ -142,14 +144,30 @@ internal class NexusChatState(context: Context) {
     suspend fun beginTurn(request: String, session: String): Boolean {
         if (unresolvedTurn || sessions.none { it.id == session }) return false
         unresolvedTurn = true
+        reconciliationStatus = "UNCHECKED"
         val snapshot = sessionJson(sessions)
         return withContext(Dispatchers.IO) {
             prefs.edit().putString("sessions", snapshot).putString("selected_session", session)
                 .putString(pendingTurnKey, "$request:$session").commit()
         }
     }
+    suspend fun reconcileInterruptedTurn() {
+        if (busy || agentBusy || !unresolvedTurn || !connected) return
+        val parts = (prefs.all[pendingTurnKey] as? String).orEmpty().split(":")
+        if (parts.size != 2 || parts.any { value -> runCatching { UUID.fromString(value).toString() == value }.getOrDefault(false).not() }) {
+            reconciliationStatus = "INVALID_MARKER"
+            return
+        }
+        busy = true
+        reconciliationStatus = "UNCHECKED"
+        try {
+            reconciliationStatus = LabBridge.turnStatus(token, parts[0], parts[1])
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { reconciliationStatus = "UNAVAILABLE" }
+        finally { busy = false }
+    }
     suspend fun acknowledgeInterruptedTurn() {
-        if (busy || agentBusy || !unresolvedTurn) return
+        if (busy || agentBusy || !unresolvedTurn || reconciliationStatus in setOf("RUNNING", "STOPPING")) return
         busy = true
         try {
             val ok = withContext(Dispatchers.IO) {
@@ -158,7 +176,7 @@ internal class NexusChatState(context: Context) {
                 if (!committed) prefs.edit().putString(pendingTurnKey, marker).commit()
                 committed
             }
-            if (ok) { unresolvedTurn = false; error = "" }
+            if (ok) { unresolvedTurn = false; reconciliationStatus = "UNCHECKED"; error = "" }
             else error = "Unable to save acknowledgement; request remains blocked."
         } finally { busy = false }
     }
@@ -195,7 +213,7 @@ internal class NexusChatState(context: Context) {
             }
             committed
         }
-        if (ok) { sessions = next; unresolvedTurn = false }
+        if (ok) { sessions = next; unresolvedTurn = false; reconciliationStatus = "UNCHECKED" }
         return ok
     }
     fun reloadRecoveredChats() {
@@ -323,6 +341,24 @@ private object LabBridge {
                 val m = a.getJSONObject(i); val e = m.getJSONArray("efforts")
                 ChatModel(m.getString("model"), List(e.length()) { e.getString(it) }, m.getString("default"), m.getBoolean("fast"), m.getBoolean("isDefault"))
             }.also { check(it.isNotEmpty()) }
+        } finally { c.disconnect() }
+    }
+    suspend fun turnStatus(token: String, id: String, session: String): String = withContext(Dispatchers.IO) {
+        val c = connection("/chat/status", token)
+        try {
+            c.readTimeout = 5000
+            c.requestMethod = "POST"; c.doOutput = true
+            c.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            val bytes = JSONObject().put("id", id).put("session", session).toString().toByteArray(Charsets.UTF_8)
+            c.setFixedLengthStreamingMode(bytes.size)
+            c.outputStream.use { it.write(bytes) }
+            if (c.responseCode == 404) return@withContext "UNSUPPORTED"
+            check(c.responseCode == 200)
+            val result = JSONObject(c.inputStream.bufferedReader().use { it.readText() })
+            check(result.optString("scope") == "bridge_process" && result.has("response_recoverable") && !result.getBoolean("response_recoverable"))
+            result.getString("status").also {
+                check(it in setOf("RUNNING", "STOPPING", "COMPLETED_ON_BRIDGE", "STOPPED_ON_BRIDGE", "FAILED_OR_INTERRUPTED", "UNKNOWN"))
+            }
         } finally { c.disconnect() }
     }
     suspend fun stop(token: String, id: String): Boolean = withContext(Dispatchers.IO) {
@@ -566,7 +602,23 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
                 Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
                     Text(tr("طلب سابق غير محسوم","Previous request unresolved"),style=MaterialTheme.typography.titleSmall)
                     Text(tr("ربما نُفذت أدوات قبل الانقطاع. تحقق من حالة المحركات وسجل المهام. لن يُعاد الطلب تلقائياً. المتابعة لا تعني تأكيد النتيجة أو إيقاف المهمة البعيدة.","Tools may have run before the interruption. Check engine status and job history. The request will not be replayed automatically. Continuing does not confirm the outcome or stop a remote task."),style=MaterialTheme.typography.bodySmall)
-                    TextButton(onClick={scope.launch{state.acknowledgeInterruptedTurn()}}){
+                    val statusLabel = when(state.reconciliationStatus){
+                        "RUNNING" -> tr("كان الطلب قيد التنفيذ عند الفحص","Request was running at last check")
+                        "STOPPING" -> tr("كان إيقاف الطلب جارياً عند الفحص","Stop was pending at last check")
+                        "COMPLETED_ON_BRIDGE" -> tr("اكتمل على المحرك؛ الرد غير قابل للاستعادة","Completed on bridge; reply not recoverable")
+                        "STOPPED_ON_BRIDGE" -> tr("أبلغ المحرك عن إيقاف الطلب","Bridge reported stopped")
+                        "FAILED_OR_INTERRUPTED" -> tr("فشل أو انقطع؛ تحقق من آثار الأدوات","Failed or interrupted; inspect tool effects")
+                        "UNKNOWN" -> tr("لا يوجد سجل مطابق في عملية المحرك الحالية","No matching record in current bridge process")
+                        "UNSUPPORTED" -> tr("نسخة المحرك لا تدعم فحص الطلب","Bridge version does not support request status")
+                        "UNAVAILABLE" -> tr("تعذر فحص المحرك","Bridge status unavailable")
+                        "INVALID_MARKER" -> tr("معرّف الطلب غير صالح","Invalid request marker")
+                        else -> tr("لم تُفحص حالة المحرك بعد","Bridge status not checked")
+                    }
+                    Text(statusLabel, style=MaterialTheme.typography.bodySmall)
+                    TextButton(enabled=state.connected,onClick={scope.launch{state.reconcileInterruptedTurn()}}){
+                        Text(tr("فحص حالة الطلب في Termux","Check request status in Termux"))
+                    }
+                    TextButton(enabled=state.reconciliationStatus !in setOf("RUNNING","STOPPING"),onClick={scope.launch{state.acknowledgeInterruptedTurn()}}){
                         Text(tr("فهمت، متابعة دون إعادة الطلب","I understand, continue without replay"))
                     }
                 }
