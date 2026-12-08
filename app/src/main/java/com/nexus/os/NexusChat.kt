@@ -102,6 +102,10 @@ internal class NexusChatState(context: Context) {
     var runningTool by mutableStateOf("")
     var restored by mutableStateOf(false)
     var requestId by mutableStateOf("")
+    // Metadata only: no prompt, credentials, or tool payload in the interruption marker.
+    private val pendingTurnKey = "pending_chat_turn_v1"
+    var unresolvedTurn by mutableStateOf(prefs.contains(pendingTurnKey))
+        private set
     var stopping by mutableStateOf(false)
     var proposal by mutableStateOf<AgentProposal?>(null)
     var agentJob by mutableStateOf<String?>(null)
@@ -122,14 +126,36 @@ internal class NexusChatState(context: Context) {
             }.takeLast(12))
         }.take(8).ifEmpty { listOf(ChatSession()) }
     }.getOrDefault(listOf(ChatSession()))
-    private fun save() {
+    private fun sessionJson(rows: List<ChatSession>): String {
         val a = JSONArray()
-        sessions.forEach { s ->
+        rows.forEach { s ->
             val t = JSONArray()
             s.turns.forEach { turn -> val trace=JSONArray(); turn.tools.forEach { trace.put(it) }; t.put(JSONObject().put("user", turn.user).put("assistant", turn.assistant).put("tools", trace).put("chart", turn.chart ?: "")) }
             a.put(JSONObject().put("id", s.id).put("turns", t))
         }
-        prefs.edit().putString("sessions", a.toString()).apply()
+        return a.toString()
+    }
+    private fun save() {
+        prefs.edit().putString("sessions", sessionJson(sessions)).apply()
+    }
+    // Durable before dispatch. A crash or failed write must never trigger automatic replay.
+    suspend fun beginTurn(request: String, session: String): Boolean {
+        if (unresolvedTurn || sessions.none { it.id == session }) return false
+        unresolvedTurn = true
+        val snapshot = sessionJson(sessions)
+        return withContext(Dispatchers.IO) {
+            prefs.edit().putString("sessions", snapshot).putString("selected_session", session)
+                .putString(pendingTurnKey, "$request:$session").commit()
+        }
+    }
+    suspend fun acknowledgeInterruptedTurn() {
+        if (busy || agentBusy || !unresolvedTurn) return
+        busy = true
+        try {
+            val ok = withContext(Dispatchers.IO) { prefs.edit().remove(pendingTurnKey).commit() }
+            if (ok) { unresolvedTurn = false; error = "" }
+            else error = "Unable to save acknowledgement; request remains blocked."
+        } finally { busy = false }
     }
     fun select(id: String) { proposal = null; agentJob = null; selected = id; prefs.edit().putString("selected_session", id).apply(); sent = ""; reply = ""; prompt = ""; error = ""; stage = ""; toolTrace = emptyList(); latestChart=null; runningTool = ""; firstMs = null; totalMs = null; restored = false }
     fun newChat() {
@@ -143,9 +169,17 @@ internal class NexusChatState(context: Context) {
         if (selected == id) select(sessions.first().id)
         save()
     }
-    fun complete(user: String, answer: String, tools: List<String> = emptyList(), chart: String? = null) {
-        sessions = sessions.map { if (it.id == selected) it.copy(turns = (it.turns + ChatTurn(user, answer.take(8000), tools.takeLast(8), chart?.takeIf{it.length<=24000})).takeLast(12)) else it }
-        save()
+    suspend fun complete(request: String, session: String, user: String, answer: String, tools: List<String> = emptyList(), chart: String? = null): Boolean {
+        if (!unresolvedTurn || prefs.getString(pendingTurnKey, null) != "$request:$session" ||
+            sessions.none { it.id == session }) return false
+        val next = sessions.map { if (it.id == session) it.copy(turns = (it.turns + ChatTurn(user, answer.take(8000), tools.takeLast(8), chart?.takeIf{it.length<=24000})).takeLast(12)) else it }
+        val snapshot = sessionJson(next)
+        // One preference transaction: completed history and marker clearance cannot be split.
+        val ok = withContext(Dispatchers.IO) {
+            prefs.edit().putString("sessions", snapshot).remove(pendingTurnKey).commit()
+        }
+        if (ok) { sessions = next; unresolvedTurn = false }
+        return ok
     }
     fun reloadRecoveredChats() {
         check(!busy && !agentBusy)
@@ -377,6 +411,10 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
     fun send() {
         val prompt = state.prompt.trim()
         if (prompt.isBlank() || state.busy || state.agentBusy || !state.connected) return
+        if (state.unresolvedTurn) {
+            state.error = tr("راجع الطلب السابق قبل إرسال طلب جديد","Review the previous request before sending another.")
+            return
+        }
         if(prompt=="/shrine"||prompt.startsWith("/shrine ")){
             val mints=prompt.split(Regex("\\s+")).drop(1)
             if(mints.size !in 1..2||mints.distinct().size!=mints.size||!mints.all{validSolanaMint(it)}){state.error=tr("استخدم /shrine ثم عقد عملة أو عملتين","Use /shrine followed by one or two mint addresses");return}
@@ -392,7 +430,8 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
         val past = JSONArray()
         state.current.turns.forEach { past.put(JSONObject().put("user", it.user).put("assistant", it.assistant)) }
         val request = uid()
-        val body = JSONObject().put("id", request).put("session", state.selected)
+        val session = state.selected
+        val body = JSONObject().put("id", request).put("session", session)
             .put("prompt", prompt).put("history", past).put("model", if(state.localOnly)"" else state.model)
             .put("effort", if(state.localOnly)"" else state.effort).put("tier", if (state.fast && !state.localOnly) "priority" else "default").put("local_only",state.localOnly)
         val token = state.token
@@ -403,6 +442,12 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
         val started = SystemClock.elapsedRealtime()
         scope.launch {
             try {
+                if (!state.beginTurn(request, session)) {
+                    state.error = tr("تعذر حفظ حالة الطلب؛ لم يُرسل","Could not persist request state; not sent.")
+                    state.prompt = prompt
+                    state.stage = "failed"
+                    return@launch
+                }
                 var candidate: AgentProposal? = null
                 val completed = LabBridge.chat(token, body) { e ->
                     withContext(Dispatchers.Main) {
@@ -430,8 +475,15 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
                     }
                 }
                 state.totalMs = SystemClock.elapsedRealtime()-started
-                if (completed) { state.complete(prompt, state.reply, state.toolTrace,state.latestChart); state.toolTrace=emptyList(); state.latestChart=null; state.proposal = candidate; state.sent = ""; state.reply = ""; state.stage = "done" }
-                else { state.stage = "stopped"; state.prompt = prompt }
+                if (completed) {
+                    if (state.complete(request, session, prompt, state.reply, state.toolTrace, state.latestChart)) {
+                        state.toolTrace=emptyList(); state.latestChart=null; state.proposal = candidate
+                        state.sent = ""; state.reply = ""; state.stage = "done"
+                    } else {
+                        state.error = tr("تعذر تأكيد حفظ الرد؛ راجع الحالة قبل إعادة الطلب","Response storage not confirmed; review before retrying.")
+                        state.stage = "failed"
+                    }
+                } else { state.stage = "stopped"; state.prompt = prompt }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { state.error = e.message ?: "Bridge error"; state.prompt = prompt; state.stage = "failed" }
             finally { state.busy = false; state.stopping = false; state.runningTool = "" }
@@ -500,6 +552,17 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
                     Text(tr("بماذا يمكنني مساعدتك؟","How can I help?"),style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.SemiBold)
                     Text(tr("تحليل السوق، البحث، الأدوات والمهام المحلية.","Market research, analysis and local tools."),style=MaterialTheme.typography.bodyMedium,color=c.onSurfaceVariant,textAlign=TextAlign.Center)
                     TextButton(onClick={if(state.connected)tools=true else connectionDialog=true}){Text(if(state.connected)tr("استكشف الأدوات","Explore tools")else tr("اتصل بالمحرك","Connect engine"))}
+                    }
+                }
+            }
+            if (state.unresolvedTurn && idle) item(key="interrupted-turn"){
+                NexusGlassCard(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                        Text(tr("طلب سابق غير محسوم","Previous request unresolved"),style=MaterialTheme.typography.titleSmall)
+                        Text(tr("ربما نُفذت أدوات قبل الانقطاع. تحقق من حالة المحركات وسجل المهام. لن يُعاد الطلب تلقائياً. المتابعة لا تعني تأكيد النتيجة أو إيقاف المهمة البعيدة.","Tools may have run before the interruption. Check engine status and job history. The request will not be replayed automatically. Continuing does not confirm the outcome or stop a remote task."),style=MaterialTheme.typography.bodySmall)
+                        TextButton(onClick={scope.launch{state.acknowledgeInterruptedTurn()}}){
+                            Text(tr("فهمت، متابعة دون إعادة الطلب","I understand, continue without replay"))
+                        }
                     }
                 }
             }
