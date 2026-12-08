@@ -90,6 +90,9 @@ internal class NexusChatState(context: Context) {
     var error by mutableStateOf("")
     var connected by mutableStateOf(false)
     var busy by mutableStateOf(false)
+    // Connection polling retains the operation lock but must not disable the draft editor.
+    var connectionRefreshing by mutableStateOf(false)
+        private set
     var firstMs by mutableStateOf<Long?>(null)
     var totalMs by mutableStateOf<Long?>(null)
     var models by mutableStateOf<List<ChatModel>>(emptyList())
@@ -310,6 +313,7 @@ internal class NexusChatState(context: Context) {
     }
     suspend fun refreshConnection(){
         if(!wantsConnection||busy||agentBusy)return
+        connectionRefreshing=true
         busy=true
         try{
             if(connected){
@@ -325,7 +329,7 @@ internal class NexusChatState(context: Context) {
             }
         }catch(e:CancellationException){throw e}
         catch(_:Exception){error="Bridge unavailable; saved pairing retained. Start Termux bridge."}
-        finally{busy=false}
+        finally{busy=false;connectionRefreshing=false}
     }
     suspend fun forgetPairing(){
         disconnect()
@@ -582,6 +586,7 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
     val c = MaterialTheme.colorScheme
     val compact=state.compactChat
     val idle = !state.busy && !state.agentBusy
+    val draftEditable = !state.agentBusy && (!state.busy || state.connectionRefreshing)
     val status = when(state.stage){
         "connecting" -> tr("جارٍ الاتصال","Connecting")
         "starting" -> tr("تهيئة الطلب","Preparing request")
@@ -745,10 +750,10 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
                         TextButton(onClick={editSnapshot=true},enabled=idle){Text(tr("عرض / تحرير","View / edit"))}
                     }
                 }else BasicTextField(value=state.prompt,onValueChange={state.prompt=it.take(4000)},modifier=Modifier.weight(1f).padding(vertical=if(compact)7.dp else 13.dp),
-                    enabled=idle,minLines=1,maxLines=if(compact)4 else 5,cursorBrush=SolidColor(c.primary),
+                    enabled=draftEditable,minLines=1,maxLines=if(compact)4 else 5,cursorBrush=SolidColor(c.primary),
                     textStyle=(if(compact)MaterialTheme.typography.bodyMedium.copy(fontSize=14.sp,lineHeight=21.sp) else MaterialTheme.typography.bodyLarge).copy(color=c.onSurface,textDirection=if(ChatPresentation.isCommand(state.prompt))TextDirection.Ltr else TextDirection.ContentOrLtr,fontFamily=if(ChatPresentation.isCommand(state.prompt))FontFamily.Monospace else FontFamily.Default),
                     decorationBox={inner->Box{if(state.prompt.isEmpty())Text(tr("اسأل Nexus","Ask Nexus"),style=if(compact)MaterialTheme.typography.bodyMedium.copy(fontSize=14.sp) else MaterialTheme.typography.bodyLarge,color=c.onSurfaceVariant);inner()}})
-                if(state.busy&&state.connected&&state.sent.isNotBlank()&&state.requestId.isNotBlank()){
+                if(state.busy&&!state.connectionRefreshing&&state.connected&&state.sent.isNotBlank()&&state.requestId.isNotBlank()){
                     FilledIconButton(modifier=Modifier.size(48.dp),enabled=!state.stopping&&state.stage!="connecting",onClick={
                         state.stopping=true;scope.launch{
                             try{if(!LabBridge.stop(state.token,state.requestId))state.error=tr("لم يعد الطلب نشطاً","Request no longer active")}
