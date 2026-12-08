@@ -27,6 +27,7 @@ import org.json.JSONTokener
 
 // Render a bounded subset of Markdown without executing HTML or opening links.
 private data class AnswerBlock(val kind:String,val text:String)
+private val inlineAnswerPattern=Regex("\\*\\*([^*\\n]+)\\*\\*|\u0060([^\u0060\\n]+)\u0060")
 
 // Only fold a complete, standalone JSON value. Unfinished streaming data and
 // ordinary prose remain visible, and the original answer is never mutated.
@@ -109,10 +110,9 @@ internal fun NexusAnswerText(source:String,compact:Boolean=false,arabic:Boolean=
                 }
                 else->{
                     val text=block.text
-                    val styled=buildAnnotatedString{
-                        val pattern=Regex("\\*\\*([^*\\n]+)\\*\\*|\u0060([^\u0060\\n]+)\u0060")
+                    val styled=remember(text,color.surfaceVariant){buildAnnotatedString{
                         var offset=0
-                        pattern.findAll(text).forEach{match->
+                        inlineAnswerPattern.findAll(text).forEach{match->
                             append(text.substring(offset,match.range.first))
                             val bold=match.groups[1]?.value
                             if(bold!=null)withStyle(SpanStyle(fontWeight=FontWeight.Bold)){append(bold)}
@@ -120,7 +120,7 @@ internal fun NexusAnswerText(source:String,compact:Boolean=false,arabic:Boolean=
                             offset=match.range.last+1
                         }
                         append(text.substring(offset))
-                    }
+                    }}
                     val style=if(compact){
                         if(block.kind=="heading")MaterialTheme.typography.titleMedium.copy(fontSize=16.sp,lineHeight=22.sp,fontWeight=FontWeight.SemiBold)
                         else MaterialTheme.typography.bodyMedium.copy(fontSize=14.sp,lineHeight=21.sp)
