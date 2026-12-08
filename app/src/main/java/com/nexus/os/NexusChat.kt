@@ -950,6 +950,8 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
             TextButton(onClick={tools=false;openModule("skills")}){Text(tr("مهارات المشروع المثبتة","Installed project skills"))}
             TextButton(onClick={tools=false;openModule("mcp")}){Text(tr("اتصالات وأدوات MCP","MCP connections and tools"))}
             HorizontalDivider()
+            TextButton(enabled=idle&&state.connected&&!state.localOnly&&state.attachment==null&&!state.attachmentLoading&&!state.unresolvedTurn&&state.prompt.isBlank(),onClick={state.prompt="/core ";tools=false}){Text(tr("استعلام Nexus Core","Nexus Core query"))}
+            Text(tr("طلب /core يسمح لـ Codex بقراءة بيانات Core المحلية المرتبطة بطلبك، بما فيها الأهداف والأدلة. لا يسمح بتنفيذ المهام.","A /core request allows Codex to read relevant local Core data, including goals and evidence. It does not authorize task execution."),style=MaterialTheme.typography.bodySmall)
             val actions=listOf(
                 tr("Shrine Live (أضف عقداً أو عقدين)","Shrine Live (append one or two mints)") to "/shrine ",
                 tr("مراقبة عملة (أضف العقد)","Observe token (append mint)") to "/observe ",
