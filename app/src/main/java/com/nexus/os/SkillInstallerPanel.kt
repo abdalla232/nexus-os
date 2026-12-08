@@ -28,6 +28,8 @@ internal fun SkillInstallerPanel(state:NexusChatState,arabic:Boolean,onUse:(Inst
     var preview by remember{mutableStateOf<InstalledSkill?>(null)}
     var approved by remember{mutableStateOf(false)}
     var deleting by remember{mutableStateOf<InstalledSkill?>(null)}
+    var discovered by remember{mutableStateOf<List<Pair<String,String>>>(emptyList())}
+    var discoveryNotice by remember{mutableStateOf("")}
     LaunchedEffect(state.skillInstallUrl){
         state.skillInstallUrl?.let{source=it;state.skillInstallUrl=null}
     }
@@ -44,6 +46,32 @@ internal fun SkillInstallerPanel(state:NexusChatState,arabic:Boolean,onUse:(Inst
             try{withContext(Dispatchers.IO){store.save(expected,next)};rows=next;done()}
             catch(e:CancellationException){throw e}
             catch(_:Exception){ready=false;error=tr("تعذر تأكيد الحفظ؛ أعد فتح المدير.","Save not confirmed; reopen manager.")}
+            finally{busy=false}
+        }
+    }
+    fun discover(){
+        val url=source.trim()
+        if(busy||!ready||!state.connected||state.busy||state.agentBusy||state.unresolvedTurn||!SkillInstallRules.isRepository(url))return
+        busy=true;error="";discovered=emptyList();discoveryNotice=""
+        val token=state.token
+        scope.launch{
+            try{
+                val result=managerRequest(token,"/skills/discover",JSONObject().put("source",url),readTimeoutMs=25000)
+                check(state.connected&&state.token==token)
+                check(result.getString("schema")=="nexus-skill-discovery-v1"&&result.getString("repository")==url.trimEnd('/'))
+                val commit=result.getString("commit");check(Regex("[0-9a-f]{40}").matches(commit))
+                val entries=result.getJSONArray("skills");check(entries.length()<=30)
+                discovered=List(entries.length()){i->
+                    val row=entries.getJSONObject(i)
+                    val path=row.getString("path");val link=row.getString("source")
+                    check(link==url.trimEnd('/')+"/blob/"+commit+"/"+path&&SkillInstallRules.sourceKey(link)!=null)
+                    path to link
+                }
+                discoveryNotice=tr("النتائج: ","Results: ")+discovered.size+" · "+commit.take(8)+
+                    (if(result.getBoolean("partial"))tr(" · نتائج جزئية"," · Partial results")else "")+
+                    (if(result.getInt("skipped")>0)tr(" · تم تخطي مسارات غير مدعومة"," · Unsupported paths skipped")else "")
+            }catch(e:CancellationException){throw e}
+            catch(_:Exception){error=tr("تعذر اكتشاف المهارات؛ تحقق من المستودع العام والاتصال وحدود GitHub.","Discovery failed; check public repository, connection and GitHub limits.")}
             finally{busy=false}
         }
     }
@@ -68,10 +96,15 @@ internal fun SkillInstallerPanel(state:NexusChatState,arabic:Boolean,onUse:(Inst
     NexusGlassCard(Modifier.fillMaxWidth()){
         Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Text(tr("تثبيت مهارة من GitHub","Install from GitHub"),style=MaterialTheme.typography.titleLarge)
-            Text(tr("تعليمات فقط · رابط عام لملف SKILL.md مثبت على commit كامل. لا تنزيل تبعيات أو تشغيل سكربتات.","Instructions only · public SKILL.md link pinned to a full commit. No dependency download or script execution."),style=MaterialTheme.typography.bodySmall)
-            OutlinedTextField(source,{source=it.take(1024)},label={Text(tr("رابط المهارة","Skill link"))},enabled=!busy,minLines=2,maxLines=3,modifier=Modifier.fillMaxWidth())
-            if(source.isNotBlank()&&SkillInstallRules.sourceKey(source.trim())==null)Text(tr("افتح SKILL.md على GitHub واضغط y للحصول على رابط commit ثابت.","Open SKILL.md on GitHub and press y for the permanent commit link."),style=MaterialTheme.typography.bodySmall)
+            Text(tr("رابط مستودع GitHub عام أو رابط SKILL.md ثابت. اختر مهارة واحدة للمراجعة، دون تشغيل سكربتات.","Public GitHub repository or pinned SKILL.md link. Select one skill for review; no script execution."),style=MaterialTheme.typography.bodySmall)
+            OutlinedTextField(source,{source=it.take(1024);discovered=emptyList();discoveryNotice=""},label={Text(tr("رابط المهارة","Skill link"))},enabled=!busy,minLines=2,maxLines=3,modifier=Modifier.fillMaxWidth())
+            if(source.isNotBlank()&&SkillInstallRules.sourceKey(source.trim())==null&&!SkillInstallRules.isRepository(source.trim()))Text(tr("افتح SKILL.md على GitHub واضغط y للحصول على رابط commit ثابت.","Open SKILL.md on GitHub and press y for the permanent commit link."),style=MaterialTheme.typography.bodySmall)
             Button(enabled=ready&&!busy&&state.connected&&!state.busy&&!state.agentBusy&&!state.unresolvedTurn&&SkillInstallRules.sourceKey(source.trim())!=null,onClick={fetch()},modifier=Modifier.fillMaxWidth()){Text(tr("جلب ومعاينة","Fetch and review"))}
+            if(SkillInstallRules.isRepository(source.trim()))Button(enabled=ready&&!busy&&state.connected&&!state.busy&&!state.agentBusy&&!state.unresolvedTurn,onClick={discover()},modifier=Modifier.fillMaxWidth()){Text(tr("اكتشاف المهارات","Discover skills"))}
+            if(discoveryNotice.isNotBlank())Text(discoveryNotice,style=MaterialTheme.typography.labelMedium)
+            discovered.forEach{(path,link)->
+                OutlinedButton(enabled=!busy,onClick={source=link;discovered=emptyList();discoveryNotice=""},modifier=Modifier.fillMaxWidth()){Text(path,style=MaterialTheme.typography.bodySmall)}
+            }
             if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
             if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
             Text(tr("المهارات المعتمدة","Approved skills")+" · "+rows.size+"/12",style=MaterialTheme.typography.titleMedium)
