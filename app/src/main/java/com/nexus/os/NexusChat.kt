@@ -355,7 +355,7 @@ private object LabBridge {
             if (c.responseCode == 404) return@withContext "UNSUPPORTED"
             check(c.responseCode == 200)
             val result = JSONObject(c.inputStream.bufferedReader().use { it.readText() })
-            check(result.optString("scope") == "bridge_process" && result.has("response_recoverable") && !result.getBoolean("response_recoverable"))
+            check(result.optString("scope") in setOf("bridge_process", "bridge_persistent") && result.has("response_recoverable") && !result.getBoolean("response_recoverable"))
             result.getString("status").also {
                 check(it in setOf("RUNNING", "STOPPING", "COMPLETED_ON_BRIDGE", "STOPPED_ON_BRIDGE", "FAILED_OR_INTERRUPTED", "UNKNOWN"))
             }
@@ -608,7 +608,7 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
                         "COMPLETED_ON_BRIDGE" -> tr("اكتمل على المحرك؛ الرد غير قابل للاستعادة","Completed on bridge; reply not recoverable")
                         "STOPPED_ON_BRIDGE" -> tr("أبلغ المحرك عن إيقاف الطلب","Bridge reported stopped")
                         "FAILED_OR_INTERRUPTED" -> tr("فشل أو انقطع؛ تحقق من آثار الأدوات","Failed or interrupted; inspect tool effects")
-                        "UNKNOWN" -> tr("لا يوجد سجل مطابق في عملية المحرك الحالية","No matching record in current bridge process")
+                        "UNKNOWN" -> tr("لا يوجد سجل مطابق متاح؛ النتيجة غير معروفة","No matching receipt available; outcome unknown")
                         "UNSUPPORTED" -> tr("نسخة المحرك لا تدعم فحص الطلب","Bridge version does not support request status")
                         "UNAVAILABLE" -> tr("تعذر فحص المحرك","Bridge status unavailable")
                         "INVALID_MARKER" -> tr("معرّف الطلب غير صالح","Invalid request marker")
