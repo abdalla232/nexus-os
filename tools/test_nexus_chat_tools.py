@@ -250,9 +250,13 @@ class ChartEventTests(unittest.TestCase):
 class ProtocolFixture(unittest.TestCase):
     def test_freeform_chat_tool_result_returns_to_same_turn(self):
         import nexus_chat_v3 as bridge
-        engine=object.__new__(bridge.Engine)
-        engine.thread=engine.session=engine.model=engine.history=engine.offered=None
-        engine.experimental_api=True; engine.cancel=threading.Event()
+        # Exercise the real Engine initializer without starting the Codex process.
+        with patch.object(bridge.base.WarmCodex,"__init__",return_value=None), patch.dict("os.environ",{"NEXUS_CHAT_CORE_READS":"0","NEXUS_CHAT_MARKET_READS":"1"}):
+            engine=bridge.Engine()
+        engine.cancel=threading.Event()
+        self.assertFalse(engine.core_enabled)
+        self.assertFalse(engine.core_mode)
+        self.assertFalse(engine.core_plan)
         engine.work=SimpleNamespace(name="/tmp"); engine.turns=0
         engine.rpc=Mock(return_value={"thread":{"id":"fixture-thread","ephemeral":True}})
         engine.request=Mock(return_value=4); engine.send=Mock()
