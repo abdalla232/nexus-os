@@ -769,7 +769,7 @@ class Handler(base.Handler):
                 if not isinstance(data,dict) or set(data)!={"id"}:
                     raise ValueError("Invalid request")
                 self.fixed(200,nexus_forge_preflight.report(data["id"],GUARDIAN))
-            except (OSError,ValueError,TypeError,KeyError,RuntimeError,RecursionError):
+            except (OSError,ValueError,TypeError,KeyError,RuntimeError,RecursionError,nexus_forge_preflight.subprocess.TimeoutExpired):
                 self.fixed(409,{"error":"forge preflight unavailable; inspect candidate"})
             finally:
                 LOCK.release()
