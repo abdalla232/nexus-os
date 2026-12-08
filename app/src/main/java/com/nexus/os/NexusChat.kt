@@ -102,6 +102,16 @@ internal class NexusChatState(context: Context) {
     var runningTool by mutableStateOf("")
     var restored by mutableStateOf(false)
     var requestId by mutableStateOf("")
+    // Metadata only: no prompt, credentials, or tool payload in the interruption marker.
+    private val pendingTurnKey = "pending_chat_turn_v1"
+    private val pendingPreviewKey = "pending_chat_preview_v1"
+    private var lastPreviewAt = 0L
+    var interruptedPreview by mutableStateOf(loadInterruptedPreview())
+        private set
+    var unresolvedTurn by mutableStateOf(prefs.contains(pendingTurnKey))
+        private set
+    var reconciliationStatus by mutableStateOf("UNCHECKED")
+        private set
     var stopping by mutableStateOf(false)
     var proposal by mutableStateOf<AgentProposal?>(null)
     var agentJob by mutableStateOf<String?>(null)
@@ -110,6 +120,12 @@ internal class NexusChatState(context: Context) {
     var chatMissionMint by mutableStateOf("")
     var chatMissionSnapshot by mutableStateOf<JSONObject?>(null)
     var chatMissionRenew by mutableStateOf(false)
+    private fun loadInterruptedPreview(): String = runCatching {
+        val marker = prefs.all[pendingTurnKey] as? String ?: return@runCatching ""
+        val saved = JSONObject(prefs.getString(pendingPreviewKey, "") ?: "")
+        val text = saved.getString("text")
+        if (saved.getString("marker") == marker && text.length <= 8000) text else ""
+    }.getOrDefault("")
     private fun load(): List<ChatSession> = runCatching {
         val a = JSONArray(prefs.getString("sessions", "[]") ?: "[]")
         List(a.length()) { i ->
@@ -122,14 +138,81 @@ internal class NexusChatState(context: Context) {
             }.takeLast(12))
         }.take(8).ifEmpty { listOf(ChatSession()) }
     }.getOrDefault(listOf(ChatSession()))
-    private fun save() {
+    private fun sessionJson(rows: List<ChatSession>): String {
         val a = JSONArray()
-        sessions.forEach { s ->
+        rows.forEach { s ->
             val t = JSONArray()
             s.turns.forEach { turn -> val trace=JSONArray(); turn.tools.forEach { trace.put(it) }; t.put(JSONObject().put("user", turn.user).put("assistant", turn.assistant).put("tools", trace).put("chart", turn.chart ?: "")) }
             a.put(JSONObject().put("id", s.id).put("turns", t))
         }
-        prefs.edit().putString("sessions", a.toString()).apply()
+        return a.toString()
+    }
+    private fun save() {
+        prefs.edit().putString("sessions", sessionJson(sessions)).apply()
+    }
+    // Durable before dispatch. A crash or failed write must never trigger automatic replay.
+    suspend fun beginTurn(request: String, session: String): Boolean {
+        if (unresolvedTurn || sessions.none { it.id == session }) return false
+        unresolvedTurn = true
+        reconciliationStatus = "UNCHECKED"
+        interruptedPreview = ""
+        lastPreviewAt = 0L
+        val snapshot = sessionJson(sessions)
+        return withContext(Dispatchers.IO) {
+            prefs.edit().putString("sessions", snapshot).putString("selected_session", session)
+                .putString(pendingTurnKey, "$request:$session").remove(pendingPreviewKey).commit()
+        }
+    }
+    // Private local preview only; not a completed turn and never included in model history.
+    suspend fun checkpointTurn(request: String, session: String, answer: String, force: Boolean = false) {
+        val marker = "$request:$session"
+        if (!unresolvedTurn || prefs.all[pendingTurnKey] != marker) return
+        val text = answer.take(8000)
+        if (text.isEmpty() || text == interruptedPreview) return
+        val now = SystemClock.elapsedRealtime()
+        if (!force && lastPreviewAt != 0L && now - lastPreviewAt < 2000L) return
+        lastPreviewAt = now
+        val saved = JSONObject().put("marker", marker).put("text", text).toString()
+        try {
+            val ok = withContext(Dispatchers.IO) {
+                val previous = prefs.getString(pendingPreviewKey, null)
+                val committed = prefs.edit().putString(pendingPreviewKey, saved).commit()
+                if (!committed) prefs.edit().putString(pendingPreviewKey, previous).commit()
+                committed
+            }
+            if (ok) interruptedPreview = text
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { /* Preview failure does not authorize replay or stop streaming. */ }
+    }
+    suspend fun reconcileInterruptedTurn() {
+        if (busy || agentBusy || !unresolvedTurn || !connected) return
+        val parts = (prefs.all[pendingTurnKey] as? String).orEmpty().split(":")
+        if (parts.size != 2 || parts.any { value -> runCatching { UUID.fromString(value).toString() == value }.getOrDefault(false).not() }) {
+            reconciliationStatus = "INVALID_MARKER"
+            return
+        }
+        busy = true
+        reconciliationStatus = "UNCHECKED"
+        try {
+            reconciliationStatus = LabBridge.turnStatus(token, parts[0], parts[1])
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { reconciliationStatus = "UNAVAILABLE" }
+        finally { busy = false }
+    }
+    suspend fun acknowledgeInterruptedTurn() {
+        if (busy || agentBusy || !unresolvedTurn || reconciliationStatus in setOf("RUNNING", "STOPPING")) return
+        busy = true
+        try {
+            val ok = withContext(Dispatchers.IO) {
+                val marker = prefs.all[pendingTurnKey] as? String ?: "unresolved"
+                val preview = prefs.getString(pendingPreviewKey, null)
+                val committed = prefs.edit().remove(pendingTurnKey).remove(pendingPreviewKey).commit()
+                if (!committed) prefs.edit().putString(pendingTurnKey, marker).putString(pendingPreviewKey, preview).commit()
+                committed
+            }
+            if (ok) { unresolvedTurn = false; interruptedPreview = ""; reconciliationStatus = "UNCHECKED"; error = "" }
+            else error = "Unable to save acknowledgement; request remains blocked."
+        } finally { busy = false }
     }
     fun select(id: String) { proposal = null; agentJob = null; selected = id; prefs.edit().putString("selected_session", id).apply(); sent = ""; reply = ""; prompt = ""; error = ""; stage = ""; toolTrace = emptyList(); latestChart=null; runningTool = ""; firstMs = null; totalMs = null; restored = false }
     fun newChat() {
@@ -143,9 +226,30 @@ internal class NexusChatState(context: Context) {
         if (selected == id) select(sessions.first().id)
         save()
     }
+    // Existing explicitly approved manual mission acknowledgements do not use the streamed-turn journal.
     fun complete(user: String, answer: String, tools: List<String> = emptyList(), chart: String? = null) {
         sessions = sessions.map { if (it.id == selected) it.copy(turns = (it.turns + ChatTurn(user, answer.take(8000), tools.takeLast(8), chart?.takeIf{it.length<=24000})).takeLast(12)) else it }
         save()
+    }
+    suspend fun completeJournaled(request: String, session: String, user: String, answer: String, tools: List<String> = emptyList(), chart: String? = null): Boolean {
+        if (!unresolvedTurn || prefs.getString(pendingTurnKey, null) != "$request:$session" ||
+            sessions.none { it.id == session }) return false
+        val next = sessions.map { if (it.id == session) it.copy(turns = (it.turns + ChatTurn(user, answer.take(8000), tools.takeLast(8), chart?.takeIf{it.length<=24000})).takeLast(12)) else it }
+        val snapshot = sessionJson(next)
+        val previous = sessionJson(sessions)
+        // One preference transaction: completed history and marker clearance cannot be split.
+        val ok = withContext(Dispatchers.IO) {
+            val preview = prefs.getString(pendingPreviewKey, null)
+            val committed = prefs.edit().putString("sessions", snapshot).remove(pendingTurnKey).remove(pendingPreviewKey).commit()
+            if (!committed) {
+                // SharedPreferences can change its in-memory map even when disk commit fails.
+                // Restore the conservative marker and prior history before any later edit.
+                prefs.edit().putString("sessions", previous).putString(pendingTurnKey, "$request:$session").putString(pendingPreviewKey, preview).commit()
+            }
+            committed
+        }
+        if (ok) { sessions = next; unresolvedTurn = false; interruptedPreview = ""; reconciliationStatus = "UNCHECKED" }
+        return ok
     }
     fun reloadRecoveredChats() {
         check(!busy && !agentBusy)
@@ -274,6 +378,24 @@ private object LabBridge {
             }.also { check(it.isNotEmpty()) }
         } finally { c.disconnect() }
     }
+    suspend fun turnStatus(token: String, id: String, session: String): String = withContext(Dispatchers.IO) {
+        val c = connection("/chat/status", token)
+        try {
+            c.readTimeout = 5000
+            c.requestMethod = "POST"; c.doOutput = true
+            c.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            val bytes = JSONObject().put("id", id).put("session", session).toString().toByteArray(Charsets.UTF_8)
+            c.setFixedLengthStreamingMode(bytes.size)
+            c.outputStream.use { it.write(bytes) }
+            if (c.responseCode == 404) return@withContext "UNSUPPORTED"
+            check(c.responseCode == 200)
+            val result = JSONObject(c.inputStream.bufferedReader().use { it.readText() })
+            check(result.optString("scope") in setOf("bridge_process", "bridge_persistent") && result.has("response_recoverable") && !result.getBoolean("response_recoverable"))
+            result.getString("status").also {
+                check(it in setOf("RUNNING", "STOPPING", "COMPLETED_ON_BRIDGE", "STOPPED_ON_BRIDGE", "FAILED_OR_INTERRUPTED", "UNKNOWN"))
+            }
+        } finally { c.disconnect() }
+    }
     suspend fun stop(token: String, id: String): Boolean = withContext(Dispatchers.IO) {
         val c = connection("/stop", token)
         try {
@@ -377,6 +499,10 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
     fun send() {
         val prompt = state.prompt.trim()
         if (prompt.isBlank() || state.busy || state.agentBusy || !state.connected) return
+        if (state.unresolvedTurn) {
+            state.error = tr("راجع الطلب السابق قبل إرسال طلب جديد","Review the previous request before sending another.")
+            return
+        }
         if(prompt=="/shrine"||prompt.startsWith("/shrine ")){
             val mints=prompt.split(Regex("\\s+")).drop(1)
             if(mints.size !in 1..2||mints.distinct().size!=mints.size||!mints.all{validSolanaMint(it)}){state.error=tr("استخدم /shrine ثم عقد عملة أو عملتين","Use /shrine followed by one or two mint addresses");return}
@@ -392,7 +518,8 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
         val past = JSONArray()
         state.current.turns.forEach { past.put(JSONObject().put("user", it.user).put("assistant", it.assistant)) }
         val request = uid()
-        val body = JSONObject().put("id", request).put("session", state.selected)
+        val session = state.selected
+        val body = JSONObject().put("id", request).put("session", session)
             .put("prompt", prompt).put("history", past).put("model", if(state.localOnly)"" else state.model)
             .put("effort", if(state.localOnly)"" else state.effort).put("tier", if (state.fast && !state.localOnly) "priority" else "default").put("local_only",state.localOnly)
         val token = state.token
@@ -403,6 +530,12 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
         val started = SystemClock.elapsedRealtime()
         scope.launch {
             try {
+                if (!state.beginTurn(request, session)) {
+                    state.error = tr("تعذر حفظ حالة الطلب؛ لم يُرسل","Could not persist request state; not sent.")
+                    state.prompt = prompt
+                    state.stage = "failed"
+                    return@launch
+                }
                 var candidate: AgentProposal? = null
                 val completed = LabBridge.chat(token, body) { e ->
                     withContext(Dispatchers.Main) {
@@ -425,15 +558,24 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
                             "delta" -> {
                                 if (state.firstMs == null) state.firstMs = SystemClock.elapsedRealtime()-started
                                 state.stage = "receiving"; state.reply += e.getString("text")
+                                state.checkpointTurn(request, session, state.reply)
                             }
                         }
                     }
                 }
                 state.totalMs = SystemClock.elapsedRealtime()-started
-                if (completed) { state.complete(prompt, state.reply, state.toolTrace,state.latestChart); state.toolTrace=emptyList(); state.latestChart=null; state.proposal = candidate; state.sent = ""; state.reply = ""; state.stage = "done" }
-                else { state.stage = "stopped"; state.prompt = prompt }
+                state.checkpointTurn(request, session, state.reply, force = true)
+                if (completed) {
+                    if (state.completeJournaled(request, session, prompt, state.reply, state.toolTrace, state.latestChart)) {
+                        state.toolTrace=emptyList(); state.latestChart=null; state.proposal = candidate
+                        state.sent = ""; state.reply = ""; state.stage = "done"
+                    } else {
+                        state.error = tr("تعذر تأكيد حفظ الرد؛ راجع الحالة قبل إعادة الطلب","Response storage not confirmed; review before retrying.")
+                        state.stage = "failed"
+                    }
+                } else { state.stage = "stopped"; state.prompt = prompt }
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { state.error = e.message ?: "Bridge error"; state.prompt = prompt; state.stage = "failed" }
+            catch (e: Exception) { state.checkpointTurn(request, session, state.reply, force = true); state.error = e.message ?: "Bridge error"; state.prompt = prompt; state.stage = "failed" }
             finally { state.busy = false; state.stopping = false; state.runningTool = "" }
         }
     }
@@ -488,6 +630,40 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
                         HorizontalDivider()
                         DropdownMenuItem(text={Text(tr("الرئيسية","Home"))},onClick={menu=false;onHome()})
                         DropdownMenuItem(text={Text(tr("إعدادات Nexus","Nexus settings"))},onClick={menu=false;onSettings()})
+                    }
+                }
+            }
+        }
+        if (state.unresolvedTurn && idle) {
+            NexusGlassCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                    Text(tr("طلب سابق غير محسوم","Previous request unresolved"),style=MaterialTheme.typography.titleSmall)
+                    Text(tr("ربما نُفذت أدوات قبل الانقطاع. تحقق من حالة المحركات وسجل المهام. لن يُعاد الطلب تلقائياً. المتابعة لا تعني تأكيد النتيجة أو إيقاف المهمة البعيدة.","Tools may have run before the interruption. Check engine status and job history. The request will not be replayed automatically. Continuing does not confirm the outcome or stop a remote task."),style=MaterialTheme.typography.bodySmall)
+                    val statusLabel = when(state.reconciliationStatus){
+                        "RUNNING" -> tr("كان الطلب قيد التنفيذ عند الفحص","Request was running at last check")
+                        "STOPPING" -> tr("كان إيقاف الطلب جارياً عند الفحص","Stop was pending at last check")
+                        "COMPLETED_ON_BRIDGE" -> tr("اكتمل على المحرك؛ الرد غير قابل للاستعادة","Completed on bridge; reply not recoverable")
+                        "STOPPED_ON_BRIDGE" -> tr("أبلغ المحرك عن إيقاف الطلب","Bridge reported stopped")
+                        "FAILED_OR_INTERRUPTED" -> tr("فشل أو انقطع؛ تحقق من آثار الأدوات","Failed or interrupted; inspect tool effects")
+                        "UNKNOWN" -> tr("لا يوجد سجل مطابق متاح؛ النتيجة غير معروفة","No matching receipt available; outcome unknown")
+                        "UNSUPPORTED" -> tr("نسخة المحرك لا تدعم فحص الطلب","Bridge version does not support request status")
+                        "UNAVAILABLE" -> tr("تعذر فحص المحرك","Bridge status unavailable")
+                        "INVALID_MARKER" -> tr("معرّف الطلب غير صالح","Invalid request marker")
+                        else -> tr("لم تُفحص حالة المحرك بعد","Bridge status not checked")
+                    }
+                    Text(statusLabel, style=MaterialTheme.typography.bodySmall)
+                    if(state.interruptedPreview.isNotEmpty()){
+                        Text(tr("آخر جزء محفوظ محلياً — ليس رداً مكتملاً","Last locally saved preview — not a completed reply"),style=MaterialTheme.typography.labelMedium)
+                        Text(state.interruptedPreview,maxLines=3,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.bodySmall)
+                        TextButton(onClick={clipboard.setText(AnnotatedString(state.interruptedPreview))}){
+                            Text(tr("نسخ الجزء المحفوظ","Copy saved preview"))
+                        }
+                    }
+                    TextButton(enabled=state.connected,onClick={scope.launch{state.reconcileInterruptedTurn()}}){
+                        Text(tr("فحص حالة الطلب في Termux","Check request status in Termux"))
+                    }
+                    TextButton(enabled=state.reconciliationStatus !in setOf("RUNNING","STOPPING"),onClick={scope.launch{state.acknowledgeInterruptedTurn()}}){
+                        Text(tr("فهمت، متابعة دون إعادة الطلب","I understand, continue without replay"))
                     }
                 }
             }
