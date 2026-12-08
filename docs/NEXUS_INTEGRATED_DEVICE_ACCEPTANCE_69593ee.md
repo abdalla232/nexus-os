@@ -14,11 +14,11 @@ Source: owner's explicit checklist submission in conversation. This is owner-rep
 | API Anything MCP probe | PASS |
 | External MCP provider registration | PASS |
 | Execution Gateway | PASS |
-| GMGN and Shrine Live | UNCONFIRMED |
+| GMGN and Shrine Live | PASS (both confirmed in follow-up) |
 | Paper trading | PASS |
 | Background stability | PASS |
 
-11 of 12 checklist items reported passed; one combined market-feed item remains unconfirmed. This is not a failure report. Actual provider identity, exact calls, measured latencies, APK signer and full regression outputs were not supplied. Gateway pass is limited to the implemented fixed-call workflow; not autonomous tool binding or a broader security assurance. Background pass is not proof of indefinite Android process survival.
+All 12 checklist items reported passed. In a separate follow-up, the owner explicitly confirmed GMGN and Shrine Live both passed the specified market-feed checks. No failures reported. Actual provider identity, exact calls, measured latencies, APK signer and full regression outputs were not supplied. Gateway pass is limited to the implemented fixed-call workflow; not autonomous tool binding or a broader security assurance. Background pass is not proof of indefinite Android process survival.
 
-## Remaining gate
-Independently verify GMGN read-only connection and fresh price with exact Solana mint, and Shrine Live subscription, real trade-derived 1-second candle coverage and stop behavior. Do not start a live trade or use private wallet keys. If blocked, record observed status/error and distinguish missing data from provider failure. Preserve tested candidate and all existing data. No stable promotion or automatic merge until remaining check is resolved. Documentation-only follow-up; no runtime source changed.
+## Acceptance disposition
+Owner-reported functional acceptance is complete for the tested commit, including GMGN read-only connection and price/liquidity retrieval, and Shrine Live subscription, one-second candle updates and stop behavior as defined by the submitted checklist. Raw provider logs, timing measurements, signer evidence, full regression outputs and independent security verification were not supplied. Preserve the tested candidate; use it as the functional reference for subsequent development. Keep PR in draft; no automatic merge or stable release promotion. Documentation-only follow-up; no runtime source changed.
