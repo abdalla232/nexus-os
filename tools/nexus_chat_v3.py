@@ -18,6 +18,8 @@ import nexus_skill_runtime
 import nexus_mcp_registry
 import nexus_remote_mcp
 import nexus_mcp_gateway
+import nexus_heartbeat
+HEARTBEAT = None
 SKILL_RUNTIME = None
 from nexus_turn_ledger import TurnLedger
 from nexus_chat_attachments import validate_attachment, codex_inputs, ATTACHED_BODY_LIMIT
@@ -382,6 +384,8 @@ class Handler(base.Handler):
                 self.fixed(200, {"candidates": list_candidates(), "mode": "manual-candidate"})
             except OSError:
                 self.fixed(503, {"error": "forge inventory unavailable"})
+        elif self.path == "/heartbeat":
+            self.fixed(200, HEARTBEAT.snapshot() if HEARTBEAT is not None else {"schema":"nexus-heartbeat-v1","enabled":False,"storage_error":False,"scope":"LOCAL_OBSERVATION_ONLY"})
         elif self.path == "/supervisor":
             with ACTIVE_LOCK:
                 chat_active = ACTIVE is not None
@@ -872,8 +876,15 @@ class Handler(base.Handler):
                 pass
 
 
+def heartbeat_sample():
+    with ACTIVE_LOCK:
+        chat_active = ACTIVE is not None
+    sample = SUPERVISOR.snapshot(JOBS, GUARDIAN, ENGINE, chat_active)
+    return nexus_heartbeat.project(sample, None if TURN_LEDGER is None else TURN_LEDGER.failed)
+
+
 def main():
-    global PAIRING, TURN_LEDGER, SKILL_RUNTIME
+    global PAIRING, TURN_LEDGER, SKILL_RUNTIME, HEARTBEAT
     expected = os.path.realpath(os.path.expanduser("~/nexus-builder/codex-lab"))
     actual = os.environ.get("CODEX_HOME")
     if not actual or os.path.realpath(actual) != expected or not os.path.isdir(expected):
@@ -891,6 +902,9 @@ def main():
         TURN_LEDGER = TurnLedger(directory)
         if os.environ.get('NEXUS_SKILL_RUNTIME_ENABLED') == '1':
             SKILL_RUNTIME = nexus_skill_runtime.RuntimeRegistry(directory)
+        if os.environ.get('NEXUS_HEARTBEAT_ENABLED') == '1':
+            HEARTBEAT = nexus_heartbeat.Heartbeat(directory, heartbeat_sample)
+            HEARTBEAT.start()
         server.timeout = 1
         print("NEXUS V0.20 LAB BRIDGE: 127.0.0.1:18765", flush=True)
         if PAIRING is None:
@@ -907,11 +921,15 @@ def main():
                             close_engine()
                     finally:
                         LOCK.release()
+                if HEARTBEAT is not None:
+                    HEARTBEAT.tick()
         except KeyboardInterrupt:
             with ACTIVE_LOCK:
                 if ACTIVE is not None:
                     ACTIVE[1].set()
         finally:
+            if HEARTBEAT is not None:
+                HEARTBEAT.stop()
             SHRINE.shutdown()
             MARKET.shutdown()
             FORGE_BUILDER.stop.set()
