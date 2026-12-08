@@ -98,8 +98,8 @@ internal fun RecoveryPanel(state:NexusChatState,arabic:Boolean,onRestored:()->Un
             Text(tr("نسخ البيانات المحلية: المحادثات والمهام والمكتبة واللغة والمظهر.","Local data: chats, tasks, library, language and theme."))
             Text(tr("ملف JSON غير مشفّر. قد تحتوي النصوص والكود على أسرار أدخلتها بنفسك. احفظه في مكان خاص؛ لا ترفعه لخدمة عامة.",
                 "Unencrypted JSON. Chats or code may contain secrets you entered. Store privately; do not upload publicly."),color=MaterialTheme.colorScheme.error)
-            Text(tr("لا يشمل رموز الربط أو حساب Codex أو بيانات Termux أو سجل الوظائف. البصمة لكشف التلف وليست توقيعاً أمنياً.",
-                "Excludes pairing tokens, Codex account, Termux and job ledger. Checksum detects corruption; it is not a signature."),style=MaterialTheme.typography.bodySmall)
+            Text(tr("لا يشمل رموز الربط أو حساب Codex أو بيانات Termux أو سجل الوظائف أو الردود غير المكتملة. البصمة لكشف التلف وليست توقيعاً أمنياً.",
+                "Excludes pairing tokens, Codex account, Termux, job ledger and unfinished replies. Checksum detects corruption; it is not a signature."),style=MaterialTheme.typography.bodySmall)
             Button(onClick={exportConfirm=true},enabled=idle&&!busy,modifier=Modifier.fillMaxWidth()){Text(tr("تصدير نسخة احتياطية","Export backup"))}
             OutlinedButton(onClick={importer.launch(arrayOf("application/json","text/plain","application/octet-stream"))},enabled=idle&&!busy,modifier=Modifier.fillMaxWidth()){Text(tr("فحص نسخة احتياطية","Inspect backup"))}
             if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -117,8 +117,9 @@ internal fun RecoveryPanel(state:NexusChatState,arabic:Boolean,onRestored:()->Un
                 TechnicalText("SHA256: "+s.digest)
                 Text(tr("صدّر نسخة من بياناتك الحالية قبل الاستعادة. كل زر يستبدل القسم المحدد فقط؛ لا يتم تشغيل أي سكربت.",
                     "Export current data before restoring. Each button replaces only its section; no scripts execute."))
+                if(state.unresolvedTurn)Text(tr("عالج الطلب غير المحسوم في المحادثات قبل استعادة سجلها.","Resolve the interrupted chat before restoring chat history."),style=MaterialTheme.typography.bodySmall)
                 for(key in listOf("settings","tasks","sessions","library")){
-                    OutlinedButton(onClick={confirm=key},enabled=idle&&!busy&&exportedCurrent!=null,modifier=Modifier.fillMaxWidth()){
+                    OutlinedButton(onClick={confirm=key},enabled=idle&&!busy&&exportedCurrent!=null&&(key!="sessions"||!state.unresolvedTurn),modifier=Modifier.fillMaxWidth()){
                         Text(tr("استعادة ","Restore ")+name(key))
                     }
                 }
