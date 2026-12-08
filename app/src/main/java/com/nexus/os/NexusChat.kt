@@ -111,6 +111,10 @@ internal class NexusChatState(context: Context) {
     var model by mutableStateOf("")
     var effort by mutableStateOf("")
     var fast by mutableStateOf(false)
+    var autoReasoning by mutableStateOf(prefs.getBoolean("auto_reasoning_v1",false))
+        private set
+    fun setAutoReasoning(value:Boolean){autoReasoning=value;prefs.edit().putBoolean("auto_reasoning_v1",value).apply()}
+    var lastRequestedEffort by mutableStateOf("")
     var stage by mutableStateOf("")
     var toolTrace by mutableStateOf<List<String>>(emptyList())
     var latestChart by mutableStateOf<String?>(null)
@@ -230,7 +234,7 @@ internal class NexusChatState(context: Context) {
             else error = "Unable to save acknowledgement; request remains blocked."
         } finally { busy = false }
     }
-    fun select(id: String) { proposal = null; agentJob = null; selected = id; attachment=null; prefs.edit().putString("selected_session", id).apply(); sent = ""; reply = ""; prompt = ""; error = ""; stage = ""; toolTrace = emptyList(); latestChart=null; latestChartOffset=0; runningTool = ""; firstMs = null; totalMs = null; restored = false }
+    fun select(id: String) { proposal = null; agentJob = null; selected = id; attachment=null; prefs.edit().putString("selected_session", id).apply(); sent = ""; reply = ""; prompt = ""; error = ""; stage = ""; toolTrace = emptyList(); latestChart=null; latestChartOffset=0; runningTool = ""; firstMs = null; totalMs = null; restored = false; lastRequestedEffort = ""; lastRoute = "" }
     fun newChat() {
         val s = ChatSession()
         sessions = (listOf(s) + sessions).take(8)
@@ -577,13 +581,17 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
         state.current.turns.forEach { past.put(JSONObject().put("user", it.user).put("assistant", it.assistant)) }
         val request = uid()
         val session = state.selected
+        val chosenModel=state.models.firstOrNull{it.id==state.model}
+        val route=ModelRouter.choose(state.autoReasoning,state.localOnly,attachment!=null,prompt,chosenModel?.efforts.orEmpty(),state.effort,chosenModel?.default.orEmpty())
+        val requestedEffort=if(state.localOnly)"" else route.effort
         val body = JSONObject().put("id", request).put("session", session)
             .put("prompt", prompt).put("history", past).put("model", if(state.localOnly)"" else state.model)
-            .put("effort", if(state.localOnly)"" else state.effort).put("tier", if (state.fast && !state.localOnly) "priority" else "default").put("local_only",state.localOnly)
+            .put("effort", requestedEffort).put("tier", if (state.fast && !state.localOnly) "priority" else "default").put("local_only",state.localOnly)
         val displayPrompt=if(attachment==null)prompt else (prompt.take(3800)+"\n["+tr("مرفق","Attachment")+": "+attachment.name+"]").take(4000)
         val token = state.token
         state.proposal = null
         state.agentJob = null
+        state.lastRequestedEffort=requestedEffort
         state.requestId = request; state.sent = displayPrompt; state.prompt = ""; state.reply = ""; state.error = ""
         state.toolTrace = emptyList(); state.latestChart=null; state.latestChartOffset=0; state.runningTool = ""; state.lastRoute=""; state.stage = "connecting"; state.restored = false; state.busy = true; state.firstMs = null; state.totalMs = null
         val started = SystemClock.elapsedRealtime()
@@ -691,7 +699,7 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
                 TextButton(onClick={if(!state.connected)connectionDialog=true else menu=true},modifier=Modifier.weight(1f),enabled=idle){
                     Column(horizontalAlignment=Alignment.Start,modifier=Modifier.weight(1f,false)){
                         Text("Nexus Codex",style=if(compact)MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,fontWeight=FontWeight.SemiBold,color=c.onSurface,maxLines=1)
-                        Text(if(!state.connected)tr("غير متصل","Offline")else if(state.localOnly)tr("محلي","Local")else state.model+" · "+state.effort,
+                        Text(if(!state.connected)tr("غير متصل","Offline")else if(state.localOnly)tr("محلي","Local")else state.model+" · "+if(state.autoReasoning)tr("تفكير تلقائي","Auto reasoning")else state.effort,
                             color=if(state.connected)c.onSurfaceVariant else c.error,style=MaterialTheme.typography.labelSmall,maxLines=1,overflow=TextOverflow.Ellipsis)
                     }
                     Icon(Icons.Outlined.KeyboardArrowDown,null,tint=c.onSurfaceVariant,modifier=Modifier.size(18.dp))
@@ -803,6 +811,7 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
                 Text(buildList{
                     if(status.isNotEmpty())add(status)
                     if(state.lastRoute.isNotBlank())add(if(state.lastRoute=="local")tr("محلي","Local")else "Codex")
+                    if(state.lastRoute=="codex"&&state.lastRequestedEffort.isNotBlank())add(state.lastRequestedEffort)
                     state.totalMs?.let{add(String.format(java.util.Locale.US,"%.1f s",it/1000.0))}
                 }.joinToString(" · "),style=MaterialTheme.typography.labelSmall,color=c.onSurfaceVariant,maxLines=1)
             }
@@ -998,7 +1007,20 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
             itemsIndexed(state.models) { _, m ->
                 Row { RadioButton(state.model == m.id, { state.choose(m) }); TextButton(onClick = { state.choose(m) }) { TechnicalText(m.id) } }
             }
-            item { HorizontalDivider(); Text(tr("مستوى التفكير", "Reasoning effort")) }
+            item {
+                HorizontalDivider()
+                Row(verticalAlignment=Alignment.CenterVertically){
+                    Column(Modifier.weight(1f)){
+                        Text(tr("التفكير التلقائي","Automatic reasoning"),style=MaterialTheme.typography.titleSmall)
+                        Text(tr("اختيار مستوى مدعوم للنموذج المحدد حسب المهمة. لا يغير النموذج أو وضع Fast.","Choose a supported effort for the selected model by task. Model and Fast stay unchanged."),style=MaterialTheme.typography.bodySmall)
+                    }
+                    Switch(checked=state.autoReasoning,onCheckedChange={state.setAutoReasoning(it)})
+                }
+                val selected=state.models.firstOrNull{it.id==state.model}
+                val suggested=ModelRouter.choose(state.autoReasoning,state.localOnly,state.attachment!=null,state.prompt,selected?.efforts.orEmpty(),state.effort,selected?.default.orEmpty())
+                if(state.autoReasoning&&state.prompt.isNotBlank())Text(tr("المستوى المقترح للمسودة: ","Draft effort: ")+suggested.effort,style=MaterialTheme.typography.labelMedium)
+                Text(if(state.autoReasoning)tr("مستوى التفكير الاحتياطي","Fallback effort")else tr("مستوى التفكير","Reasoning effort"))
+            }
             itemsIndexed(state.models.firstOrNull { it.id == state.model }?.efforts.orEmpty()) { _, e ->
                 Row { RadioButton(state.effort == e, { state.chooseEffort(e) }); TextButton(onClick = { state.chooseEffort(e) }) { TechnicalText(e) } }
             }
