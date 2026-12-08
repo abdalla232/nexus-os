@@ -313,7 +313,8 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                                 bridge.prompt=brief; navigate("ai"); true
                             }else false
                         }
-                        "skills", "scripts", "jobs" -> NexusManager(bridge, arabic, screen, resumed) { navigate(it) }
+                        "skills" -> NexusSkillsPanel(bridge,arabic){navigate(it)}
+                        "scripts", "jobs" -> NexusManager(bridge, arabic, screen, resumed) { navigate(it) }
                         "recovery" -> RecoveryPanel(bridge, arabic) {
                             arabic=prefs.getBoolean("arabic",true)
                             dark=prefs.getBoolean("dark",true)
