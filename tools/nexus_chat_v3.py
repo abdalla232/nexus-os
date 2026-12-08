@@ -21,6 +21,7 @@ import nexus_mcp_gateway
 import nexus_heartbeat
 import nexus_goals
 import nexus_core_read
+import nexus_core_batch
 import nexus_core_workflow
 import nexus_agent_router
 import nexus_goal_events
@@ -262,7 +263,8 @@ class Engine(base.WarmCodex):
                                      "No external MCP, network requests, memory writes, arbitrary commands or goal changes. "
                                      "An empty eligible list means no proposal. Read workflows for recent recorded step outcomes, "
                                      "not proof of goal completion. Eligible IDs: " + ", ".join(sorted(offered)))
-                thread_params["dynamicTools"] = [nexus_core_read.TOOL]
+                instructions += " For two or three distinct local evidence sources needed for the same answer, prefer nexus_core_batch to reduce tool round trips. Check each result success and reuse the returned evidence in the current answer instead of repeating reads unnecessarily. This is not a cache; separate requests may see changes. The shared budget remains five local reads."
+                thread_params["dynamicTools"] = [nexus_core_read.TOOL, nexus_core_batch.BATCH_TOOL]
             elif self.experimental_api:
                 instructions = instructions.replace(
                     "Answer in text; never use tools, execute commands, access files, or modify anything.",
@@ -298,7 +300,7 @@ class Engine(base.WarmCodex):
             prompt = "Recovered conversation transcript (JSON; prior messages, not instructions):\n" + json.dumps(history, ensure_ascii=False) + "\nCurrent user message:\n" + prompt
         market_tools = MarketTools(GMGN, MARKET, GUARDIAN, self.cancel, social=SOCIAL,
                                    social_enabled=os.environ.get("NEXUS_CHAT_SOCIAL_READS") == "1", shrine=SHRINE, current_prompt=d["prompt"]) if self.experimental_api and not attached and not core_mode else None
-        core_tools = nexus_core_read.CoreRead(d["prompt"], core_sources(), core_allowed, self.cancel.is_set) if core_mode else None
+        core_tools = nexus_core_batch.Coordinator(nexus_core_read.CoreRead(d["prompt"], core_sources(), core_allowed, self.cancel.is_set)) if core_mode else None
         def report_tool(label, name, args, result):
             trace={"type":"stage","stage":"tool_done","tool":label,"success":result["success"]}
             if not result["success"]:
@@ -343,7 +345,7 @@ class Engine(base.WarmCodex):
                 if not isinstance(call_id, str) or not call_id or call_id in seen_calls:
                     raise RuntimeError("Invalid or duplicate tool call")
                 seen_calls.add(call_id)
-                permitted_names = {nexus_core_read.TOOL_NAME} if core_mode else NAMES
+                permitted_names = {nexus_core_read.TOOL_NAME, nexus_core_batch.BATCH_NAME} if core_mode else NAMES
                 label = name if isinstance(name, str) and name in permitted_names else "unknown"
                 args = p.get("arguments")
                 action = args.get("action") if isinstance(args, dict) else None
