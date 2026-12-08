@@ -67,6 +67,7 @@ internal val tiles = listOf(
     Tile("tasks","المهام","Tasks",Icons.Outlined.Checklist),
     Tile("updates","التحديثات","Updates",Icons.Outlined.Sync),
     Tile("skills","المهارات","Skills",Icons.Outlined.Extension),
+    Tile("mcp","اتصالات MCP","MCP",Icons.Outlined.Extension),
     Tile("system","المراقبة","Monitor",Icons.Outlined.Memory),
     Tile("tools","الأدوات","Tools",Icons.Outlined.Build),
     Tile("guardian","الحماية","Guardian",Icons.Outlined.Shield),
@@ -314,6 +315,7 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                             }else false
                         }
                         "skills" -> NexusSkillsPanel(bridge,arabic){navigate(it)}
+                        "mcp" -> NexusMcpPanel(bridge,arabic){navigate(it)}
                         "scripts", "jobs" -> NexusManager(bridge, arabic, screen, resumed) { navigate(it) }
                         "recovery" -> RecoveryPanel(bridge, arabic) {
                             arabic=prefs.getBoolean("arabic",true)
