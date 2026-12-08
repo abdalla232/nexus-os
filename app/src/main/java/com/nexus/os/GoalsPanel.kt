@@ -129,7 +129,7 @@ internal fun GoalsPanel(state:NexusChatState,arabic:Boolean,open:(String)->Unit)
                 }){Text(tr("إضافة الهدف لمسودة Codex","Append goal to Codex draft"))}
                 TextButton(enabled=idle&&!state.localOnly&&original.isBlank()&&state.attachment==null&&!state.attachmentLoading&&status=="OPEN",onClick={
                     if(!state.busy&&!state.agentBusy&&!state.unresolvedTurn&&state.prompt.isBlank()&&state.attachment==null&&!state.attachmentLoading){
-                        state.prompt="/core plan "+tr("راجع الهدف التالي واقترح خطة محلية للخطوة الحالية إن أمكن. معرّف الهدف: ","Review this goal and propose a supported local plan for its next step if possible. Goal ID: ")+goal.getString("id")
+                        state.prompt="/core plan orchestrate "+tr("راجع الهدف التالي واقترح خطة محلية للخطوة الحالية إن أمكن. معرّف الهدف: ","Review this goal and propose a supported local plan for its next step if possible. Goal ID: ")+goal.getString("id")
                         open("ai")
                     }
                 }){Text(tr("اقتراح خطة للهدف في Codex","Propose goal workflow in Codex"))}
