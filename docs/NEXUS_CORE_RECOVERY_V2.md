@@ -1,0 +1,12 @@
+# Nexus Recovery V2 — Core data recovery
+2026-12-08. Base 493c2aa572a76b6cb4c0710cd0a1ec9b5ad086e2. Last owner-tested functional reference 467028a9 (15/15).
+
+One private Termux snapshot at ~/nexus-builder/manager-data/core-recovery-v2.json, maximum 256 KiB. Includes validated goal records and installed declarative text-skill manifests, not permissions, pairing keys, accounts, trades, schedules, jobs, chat history or Android data. Existing Android Recovery remains separate. Local unencrypted backup may contain sensitive owner-entered text; SHA256 detects corruption, not authenticity. A backup on the same device does not protect against loss of its storage.
+
+Authenticated GET /recovery/core and POST /recovery/core/capture or /recovery/core/restore. Both registries must be enabled. Capture requires explicit approval and matching prior checksum (or null for first capture). Replacing a backup is explicit. No arbitrary paths, upload, download, cloud sync or automatic backups. Shared operation lock plus registry locks. Atomic private file replacement. Inspection checks schema, checksum and per-section limits and returns metadata only. Refuses corrupted, oversized, nonprivate or symlink storage.
+
+Restore one section into an empty, readable registry only, with explicit approval and matching backup checksum. No replacement of live data or automatic repair of corrupt registries. Goal records preserve step progress and evidence, get new IDs and revisions, and incomplete goals remain paused. Completed goals remain historical COMPLETE records. Skill manifests are digest-validated and require current Guardian installation authorization; no execution. Global Guardian and resource gates remain required for restoration. Existing schedules are not restored or linked to new goal IDs. No changes to permissions.
+
+Seven regression tests added using actual goal and runtime registries and temporary directories. Test command: python -m unittest discover -s tools -p 'test_nexus_core_recovery.py'. These new tests, full regression, HTTP/Android integration and device acceptance have not been executed in this session. Keep as draft.
+
+Acceptance: first build integrated candidate. In a disposable test environment capture goals and skills, inspect checksum, verify nonempty targets reject restore, restore into empty test registries, confirm new goal IDs/PAUSED state and no automatic execution. Do not delete valuable live records merely to test recovery. Check prior 15/15 functionality and new Router, Batch, Context, Forge and Guardian behavior.
