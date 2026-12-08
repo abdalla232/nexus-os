@@ -38,6 +38,15 @@ internal fun SkillInstallerPanel(state:NexusChatState,arabic:Boolean,onUse:(Inst
         catch(e:CancellationException){throw e}
         catch(_:Exception){error=tr("تعذر قراءة المهارات المثبتة؛ لم تتغير البيانات.","Cannot read installed skills; data not replaced.")}
     }
+    LaunchedEffect(ready,rows,state.skillSuggestedKey){
+        val key=state.skillSuggestedKey
+        if(ready&&key!=null){
+            state.skillSuggestedKey=null
+            val item=rows.firstOrNull{it.key==key&&it.enabled}
+            if(item!=null)onUse(item)
+            else error=tr("المهارة لم تعد متاحة للاختيار.","Suggested skill is no longer enabled.")
+        }
+    }
     fun save(next:List<InstalledSkill>,done:()->Unit){
         if(!ready||busy)return
         val expected=rows
