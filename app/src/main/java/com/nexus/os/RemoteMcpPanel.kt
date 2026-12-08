@@ -139,6 +139,7 @@ internal fun RemoteMcpPanel(state:NexusChatState,arabic:Boolean,open:(String)->U
                         Text(name,Modifier.weight(1f),style=MaterialTheme.typography.titleSmall)
                     }
                     Text(tool.getString("description"),style=MaterialTheme.typography.bodySmall)
+                    if(tool.has("definition_sha256"))SelectionContainer{Text("Definition SHA-256: "+tool.getString("definition_sha256"),style=MaterialTheme.typography.labelSmall)}
                     if(tool.getBoolean("read_only_hint"))Text(tr("المزود يصرّح بأنها للقراءة فقط (غير متحقق).","Provider claims read-only (unverified)."),style=MaterialTheme.typography.labelSmall)
                     if(!tool.isNull("schema"))SelectionContainer{Text(tool.getString("schema"),style=MaterialTheme.typography.bodySmall)}
                     else Text(tr("المخطط كبير وغير معروض.","Schema exceeds preview limit."),style=MaterialTheme.typography.labelSmall)
