@@ -397,7 +397,7 @@ class Handler(base.Handler):
             self.fixed(200, nexus_mcp_registry.snapshot(
                 os.environ.get("PREFIX", ""), GUARDIAN.snapshot(), JOBS.list(),
                 social_enabled=os.environ.get("NEXUS_SOCIAL_ENABLED") == "1",
-                chat_social_enabled=os.environ.get("NEXUS_CHAT_SOCIAL_READS") == "1"))
+                chat_social_enabled=os.environ.get("NEXUS_CHAT_SOCIAL_READS") == "1" and os.environ.get("NEXUS_CHAT_MARKET_READS") == "1"))
         elif self.path == "/skills/registry":
             self.fixed(200, nexus_skill_registry.catalog(SKILL_ROOT, PROJECT_SKILLS))
         elif self.path == "/jobs":
