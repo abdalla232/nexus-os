@@ -116,7 +116,7 @@ def prepare(task, scope, root=ROOT, base=BASE, title=None):
     save(directory,data)
     return data, checkout
 
-def inspect_candidate(cid, base=BASE):
+def inspect_candidate(cid, base=BASE, *, persist=True):
     if not isinstance(cid,str) or not ID.fullmatch(cid):
         raise ValueError("Invalid candidate ID")
     directory=Path(base)/cid
@@ -146,7 +146,8 @@ def inspect_candidate(cid, base=BASE):
     status="OUT_OF_SCOPE" if blocked else ("REVIEW_REQUIRED" if changed else "NO_CHANGES")
     data.update(status=status,changed=sorted(changed)[:50],blocked=sorted(blocked)[:50],
                 reviewed_at=int(time.time()))
-    save(directory,data)
+    if persist:
+        save(directory,data)
     return data
 
 def list_candidates(base=BASE):
