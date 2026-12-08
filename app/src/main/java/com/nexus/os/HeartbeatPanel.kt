@@ -111,6 +111,7 @@ internal fun HeartbeatPanel(state:NexusChatState,arabic:Boolean,open:(String)->U
             Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
                 OutlinedButton(onClick={open("system")}){Text("Supervisor")}
                 OutlinedButton(onClick={open("jobs")}){Text("Jobs")}
+                OutlinedButton(onClick={open("goals")}){Text(tr("الأهداف","Goals"))}
             }
         }
     }
