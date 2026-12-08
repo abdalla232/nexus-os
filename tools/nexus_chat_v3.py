@@ -276,7 +276,7 @@ class Engine(base.WarmCodex):
             if method == "item/started":
                 kind = p.get("item", {}).get("type")
                 allowed = {"userMessage", "agentMessage", "reasoning", "plan"}
-                if self.experimental_api:
+                if self.experimental_api and not attached:
                     allowed.add("dynamicToolCall")
                 if kind not in allowed:
                     raise RuntimeError("Unsupported tool item")
@@ -302,7 +302,7 @@ class Engine(base.WarmCodex):
                 self.last_used = time.monotonic()
                 total = int((time.monotonic()-started)*1000)
                 print("PERF thread_ms=%d first_delta_ms=%s turn_total_ms=%d restored=%s" % (thread_ms, first, total, restored), flush=True)
-                proposal = PROPOSALS.issue(answer, d["session"], d["id"], offered & allowed_ids(GUARDIAN.snapshot()))
+                proposal = None if attached else PROPOSALS.issue(answer, d["session"], d["id"], offered & allowed_ids(GUARDIAN.snapshot()))
                 if proposal is not None:
                     emit({"type": "proposal", **proposal})
                 emit({"type": "done"})
@@ -602,7 +602,7 @@ class Handler(base.Handler):
                 return
             d = validate(d)
             if self.path == "/chat/attached":
-                if d.get("local_only") is not False:
+                if d.get("local_only") is not False or d["prompt"].lstrip().startswith("/"):
                     raise ValueError("Attachments require Codex")
                 validate_attachment(d.get("attachment"))
             elif "attachment" in d:
