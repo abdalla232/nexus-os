@@ -226,6 +226,19 @@ class Guardian:
                 raise ValueError("Unknown action")
             self._event("REJECTED",name,"agent")
 
+    def authorize_mcp_gateway(self, name):
+        if not isinstance(name, str) or not 1 <= len(name) <= 40 or not name.isascii() or not all(c.islower() or c.isdigit() or c == "-" for c in name):
+            raise ValueError("Invalid gateway action")
+        with self.lock:
+            if self.path is None or self.failed:
+                return False
+            try:
+                allowed = not self.paused and (self.admission is None or self.admission())
+                self._event("MCP_CALL_APPROVED" if allowed else "MCP_CALL_DENIED", name, "owner")
+                return allowed
+            except (OSError, ValueError):
+                return False
+
     def authorize_remote_mcp_probe(self):
         with self.lock:
             if self.path is None or self.failed:
