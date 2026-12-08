@@ -77,6 +77,11 @@ internal fun NexusSkillsPanel(state:NexusChatState,arabic:Boolean,open:(String)-
             finally{busy=false}
         }
     }
+    SkillInstallerPanel(state,arabic){item->
+        review=ReviewedSkill(item.name,item.description,"AVAILABLE",item.sha256,true,"INSTALLED",item.content)
+        excerpt=if(item.content.length<=2400)item.content else ""
+        reviewed=false
+    }
     NexusGlassCard(Modifier.fillMaxWidth()){
         Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Text("Nexus Skills",style=MaterialTheme.typography.headlineSmall)
