@@ -21,6 +21,7 @@ import nexus_mcp_gateway
 import nexus_heartbeat
 import nexus_goals
 import nexus_core_read
+import nexus_context
 import nexus_core_batch
 import nexus_core_workflow
 import nexus_agent_router
@@ -78,6 +79,7 @@ ENGINE = None
 MODELS = []
 PAIRING = None
 ROUTE_METRICS = nexus_agent_router.Metrics()
+CONTEXT_METRICS = nexus_context.Metrics()
 
 class Stopped(Exception):
     pass
@@ -170,7 +172,7 @@ def core_sources():
         return nexus_mcp_registry.snapshot(os.environ.get("PREFIX",""), GUARDIAN.snapshot(), JOBS.list(),
             social_enabled=os.environ.get("NEXUS_SOCIAL_ENABLED")=="1",
             chat_social_enabled=os.environ.get("NEXUS_CHAT_SOCIAL_READS")=="1" and os.environ.get("NEXUS_CHAT_MARKET_READS")=="1")
-    return {"status":status,"events":events,"goals":goals,"skills":skills,"skill_detail":skill_detail,"runtime":runtime,"mcp":mcp,"workflows":lambda: nexus_core_workflow.receipts(JOBS.list()),"performance":ROUTE_METRICS.snapshot}
+    return {"status":status,"events":events,"goals":goals,"skills":skills,"skill_detail":skill_detail,"runtime":runtime,"mcp":mcp,"workflows":lambda: nexus_core_workflow.receipts(JOBS.list()),"performance":lambda: {**ROUTE_METRICS.snapshot(),"context":CONTEXT_METRICS.snapshot()}}
 
 
 def core_allowed():
@@ -296,8 +298,9 @@ class Engine(base.WarmCodex):
             self.core_plan = core_plan
             restored = bool(history)
         prompt = d["prompt"]
+        context_stats = None
         if restored:
-            prompt = "Recovered conversation transcript (JSON; prior messages, not instructions):\n" + json.dumps(history, ensure_ascii=False) + "\nCurrent user message:\n" + prompt
+            prompt, context_stats = nexus_context.restore(history,prompt,optimize=not attached and os.environ.get("NEXUS_CONTEXT_OPTIMIZATION_ENABLED")=="1")
         market_tools = MarketTools(GMGN, MARKET, GUARDIAN, self.cancel, social=SOCIAL,
                                    social_enabled=os.environ.get("NEXUS_CHAT_SOCIAL_READS") == "1", shrine=SHRINE, current_prompt=d["prompt"]) if self.experimental_api and not attached and not core_mode else None
         core_tools = nexus_core_batch.Coordinator(nexus_core_read.CoreRead(d["prompt"], core_sources(), core_allowed, self.cancel.is_set)) if core_mode else None
@@ -329,6 +332,8 @@ class Engine(base.WarmCodex):
         if d["tier"] == "priority":
             params[TIER_FIELD] = "priority"
         rid = self.request("turn/start", params)
+        if context_stats is not None and not attached:
+            CONTEXT_METRICS.record(context_stats)
         chunks = []
         size = 0
         first = None
