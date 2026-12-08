@@ -6,12 +6,14 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Base64
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 
-internal class ChatAttachment(val name:String,val mime:String,val bytes:ByteArray){
+internal class ChatAttachment(val name:String,val mime:String,val bytes:ByteArray,val thumbnail:ImageBitmap?=null){
     fun json()=JSONObject().put("name",name).put("mime",mime)
         .put("data",Base64.encodeToString(bytes,Base64.NO_WRAP))
     val image get()=mime.startsWith("image/")
@@ -55,7 +57,7 @@ internal object ChatAttachmentReader {
         val bounds=BitmapFactory.Options().apply{inJustDecodeBounds=true}
         BitmapFactory.decodeByteArray(data,0,data.size,bounds)
         require(bounds.outWidth in 1..16000&&bounds.outHeight in 1..16000&&bounds.outMimeType==mime){"Invalid image"}
-        if(data.size<=IMAGE_LIMIT&&maxOf(bounds.outWidth,bounds.outHeight)<=2048)return ChatAttachment(name,mime,data)
+        if(data.size<=IMAGE_LIMIT&&maxOf(bounds.outWidth,bounds.outHeight)<=2048)return imageAttachment(name,mime,data)
         var sample=1
         while(maxOf(bounds.outWidth,bounds.outHeight)/sample>1600)sample*=2
         val bitmap=BitmapFactory.decodeByteArray(data,0,data.size,BitmapFactory.Options().apply{inSampleSize=sample})
@@ -65,7 +67,16 @@ internal object ChatAttachmentReader {
             check(bitmap.compress(Bitmap.CompressFormat.JPEG,88,out))
             val encoded=out.toByteArray()
             require(encoded.size in 1..IMAGE_LIMIT){"Compressed image too large"}
-            return ChatAttachment(name,"image/jpeg",encoded)
+            return imageAttachment(name,"image/jpeg",encoded)
         }finally{bitmap.recycle()}
+    }
+    private fun imageAttachment(name:String,mime:String,data:ByteArray):ChatAttachment {
+        val bounds=BitmapFactory.Options().apply{inJustDecodeBounds=true}
+        BitmapFactory.decodeByteArray(data,0,data.size,bounds)
+        var sample=1
+        while(maxOf(bounds.outWidth,bounds.outHeight)/sample>384)sample*=2
+        val thumbnail=BitmapFactory.decodeByteArray(data,0,data.size,BitmapFactory.Options().apply{inSampleSize=sample})
+            ?:error("Image preview decode failed")
+        return ChatAttachment(name,mime,data,thumbnail.asImageBitmap())
     }
 }
