@@ -59,7 +59,7 @@ internal fun NexusMcpPanel(state:NexusChatState,arabic:Boolean,open:(String)->Un
                 val actions=data?.getJSONArray("actions")?:return@repeat
                 for(i in 0 until actions.length()){
                     val row=actions.getJSONObject(i).optJSONObject("last_job")
-                    if(row?.optString("id")==job&&row.optString("status") !in setOf("QUEUED","RUNNING","STOPPING")){
+                    if(row!=null&&row.optString("id")==job&&row.optString("status") !in setOf("QUEUED","RUNNING","STOPPING")){
                         tracked=null
                         return@LaunchedEffect
                     }
