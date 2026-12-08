@@ -19,6 +19,8 @@ import nexus_mcp_registry
 import nexus_remote_mcp
 import nexus_mcp_gateway
 import nexus_heartbeat
+import nexus_goals
+GOALS = None
 HEARTBEAT = None
 SKILL_RUNTIME = None
 from nexus_turn_ledger import TurnLedger
@@ -384,6 +386,12 @@ class Handler(base.Handler):
                 self.fixed(200, {"candidates": list_candidates(), "mode": "manual-candidate"})
             except OSError:
                 self.fixed(503, {"error": "forge inventory unavailable"})
+        elif self.path == "/goals":
+            try:
+                self.fixed(200, {"schema":"nexus-goals-v1","enabled":GOALS is not None,
+                                 "goals":GOALS.list() if GOALS is not None else [],"automatic_execution":False})
+            except (OSError, ValueError, TypeError, KeyError, RecursionError):
+                self.fixed(503, {"error":"GOAL_STORAGE_UNAVAILABLE"})
         elif self.path == "/heartbeat":
             self.fixed(200, HEARTBEAT.snapshot() if HEARTBEAT is not None else {"schema":"nexus-heartbeat-v1","enabled":False,"storage_error":False,"scope":"LOCAL_OBSERVATION_ONLY"})
         elif self.path == "/supervisor":
@@ -440,6 +448,29 @@ class Handler(base.Handler):
         global ACTIVE
         if not self.auth():
             self.fixed(401, {"error": "unauthorized"})
+            return
+        if self.path in ("/goals/create", "/goals/change"):
+            if GOALS is None:
+                self.fixed(403, {"error":"GOALS_DISABLED"})
+                return
+            try:
+                d = self.payload()
+                if not isinstance(d, dict) or d.get("approved") is not True:
+                    raise ValueError("GOAL_APPROVAL_REQUIRED")
+                if self.path == "/goals/create":
+                    if set(d) != {"title","objective","steps","approved"}:
+                        raise ValueError("GOAL_REQUEST")
+                    row = GOALS.create(d["title"],d["objective"],d["steps"])
+                else:
+                    fields = {"id","revision","action","approved"}
+                    if d.get("action") == "complete_step":
+                        fields.add("evidence")
+                    if set(d) != fields:
+                        raise ValueError("GOAL_REQUEST")
+                    row = GOALS.change(d["id"],d["revision"],d["action"],d.get("evidence"))
+                self.fixed(200,row)
+            except (OSError, ValueError, TypeError, KeyError, RecursionError):
+                self.fixed(400, {"error":"GOAL_CHANGE_UNCONFIRMED"})
             return
         if self.path == "/mcp/gateway/run":
             if os.environ.get("NEXUS_MCP_GATEWAY_ENABLED") != "1" or os.environ.get("NEXUS_REMOTE_MCP_ENABLED") != "1":
@@ -884,7 +915,7 @@ def heartbeat_sample():
 
 
 def main():
-    global PAIRING, TURN_LEDGER, SKILL_RUNTIME, HEARTBEAT
+    global PAIRING, TURN_LEDGER, SKILL_RUNTIME, HEARTBEAT, GOALS
     expected = os.path.realpath(os.path.expanduser("~/nexus-builder/codex-lab"))
     actual = os.environ.get("CODEX_HOME")
     if not actual or os.path.realpath(actual) != expected or not os.path.isdir(expected):
@@ -905,6 +936,8 @@ def main():
         if os.environ.get('NEXUS_HEARTBEAT_ENABLED') == '1':
             HEARTBEAT = nexus_heartbeat.Heartbeat(directory, heartbeat_sample)
             HEARTBEAT.start()
+        if os.environ.get('NEXUS_GOALS_ENABLED') == '1':
+            GOALS = nexus_goals.GoalRegistry(directory)
         server.timeout = 1
         print("NEXUS V0.20 LAB BRIDGE: 127.0.0.1:18765", flush=True)
         if PAIRING is None:
