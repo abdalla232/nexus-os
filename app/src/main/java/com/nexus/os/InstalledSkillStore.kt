@@ -7,7 +7,8 @@ import java.security.MessageDigest
 
 internal object SkillInstallRules {
     private const val component="[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}"
-    private val sourcePattern=Regex("https://github\\.com/($component)/($component)/blob/([0-9a-f]{40})/((?:$component/){0,12}SKILL\\.md)")
+    private const val pathComponent="(?:[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}|\\.[A-Za-z0-9_][A-Za-z0-9_.-]{0,98})"
+    private val sourcePattern=Regex("https://github\\.com/($component)/($component)/blob/([0-9a-f]{40})/((?:$pathComponent/){0,12}SKILL\\.md)")
     private val command=Regex("^(?:/skill install|install skill|ثبت المهارة|ثبّت المهارة|نزل المهارة|نزّل المهارة|ضيف المهارة)\\s+(https://\\S+)$",RegexOption.IGNORE_CASE)
     fun requestedUrl(text:String):String?=command.matchEntire(text.trim())?.groupValues?.get(1)?.takeIf{it.length<=1024}
     fun sourceKey(url:String):String? {
