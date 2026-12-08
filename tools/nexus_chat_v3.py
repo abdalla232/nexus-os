@@ -16,6 +16,7 @@ import nexus_skill_preview
 import nexus_skill_discovery
 import nexus_skill_runtime
 import nexus_mcp_registry
+import nexus_remote_mcp
 SKILL_RUNTIME = None
 from nexus_turn_ledger import TurnLedger
 from nexus_chat_attachments import validate_attachment, codex_inputs, ATTACHED_BODY_LIMIT
@@ -393,6 +394,8 @@ class Handler(base.Handler):
                 self.fixed(200, {"enabled": SKILL_RUNTIME is not None, "skills": SKILL_RUNTIME.list() if SKILL_RUNTIME is not None else [], "operations": list(nexus_skill_runtime.OPS)})
             except (OSError, ValueError, TypeError, RecursionError):
                 self.fixed(503, {"error": "SKILL_RUNTIME_UNAVAILABLE"})
+        elif self.path == "/mcp/remote/status":
+            self.fixed(200, {"enabled": os.environ.get("NEXUS_REMOTE_MCP_ENABLED") == "1", "execution_enabled": False})
         elif self.path == "/mcp/registry":
             self.fixed(200, nexus_mcp_registry.snapshot(
                 os.environ.get("PREFIX", ""), GUARDIAN.snapshot(), JOBS.list(),
@@ -425,6 +428,27 @@ class Handler(base.Handler):
         global ACTIVE
         if not self.auth():
             self.fixed(401, {"error": "unauthorized"})
+            return
+        if self.path == "/mcp/remote/probe":
+            if os.environ.get("NEXUS_REMOTE_MCP_ENABLED") != "1":
+                self.fixed(403, {"error": "REMOTE_MCP_DISABLED"})
+                return
+            if not LOCK.acquire(False):
+                self.fixed(409, {"error": "busy"})
+                return
+            try:
+                request = self.payload()
+                if not isinstance(request, dict) or set(request) != {"url", "approved"} or request["approved"] is not True:
+                    raise ValueError("MCP_APPROVAL_REQUIRED")
+                nexus_remote_mcp.endpoint(request["url"])
+                if not GUARDIAN.authorize_remote_mcp_probe():
+                    self.fixed(403, {"error": "GUARDIAN_DENIED"})
+                else:
+                    self.fixed(200, nexus_remote_mcp.probe(request["url"]))
+            except (OSError, ValueError, TypeError, AttributeError, RecursionError, nexus_remote_mcp.http.client.HTTPException):
+                self.fixed(400, {"error": "REMOTE_MCP_PROBE_FAILED"})
+            finally:
+                LOCK.release()
             return
         if self.path in ("/skills/runtime/preview", "/skills/runtime/install", "/skills/runtime/remove", "/skills/runtime/run"):
             if SKILL_RUNTIME is None:

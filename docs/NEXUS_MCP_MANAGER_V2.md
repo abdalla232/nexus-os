@@ -1,0 +1,18 @@
+# Nexus MCP Manager V2 — remote catalog registration
+2026-12-08. Based on 5754e09fbf3b8a9071600bd8e3bd84384743ab03. Earlier attachment candidate was owner-tested; newer stacked candidates await Android acceptance.
+
+## Implemented scope
+Optional authenticated GET /mcp/remote/status and POST /mcp/remote/probe, enabled only when NEXUS_REMOTE_MCP_ENABLED=1. Explicit owner confirmation, existing bridge lock, Guardian nonpaused/ready and lightweight resource admission; audit records approval/denial without URL or credentials. Same trusted-local bearer model, not independent authorization.
+Public HTTPS DNS hostname, port 443 only, bounded plain path, no userinfo/query/fragment, no proxy or redirects. Reject nonpublic resolved addresses and pin selected public IP while validating TLS hostname. No arbitrary shell, credentials, OAuth, model transcript or attachment transfer. Socket inactivity timeouts and response-size caps; DNS resolution and slow network I/O are not guaranteed hard wall-clock bounds. This is not a production network sandbox.
+Probe implements the 2025 handshake-era MCP JSON-response subset: initialize (2025-11-25, 2025-06-18 or 2025-03-26), notifications/initialized, tools/list; best-effort DELETE for a returned session. No SSE parsing, 2026 stateless discovery, additional pages, tools/call, resources, prompts or server-initiated requests. Return at most 20 entries, bounded descriptions and schemas, explicit partial indicator. Read-only annotations are unverified claims, never permission grants. Reference: https://modelcontextprotocol.io/specification/2025-11-25/basic/transports
+Native MCP panel supports public URL entry, explicit probe approval, original tool names/descriptions and bounded input schemas review, local registration of up to eight catalogs, up to four selected tools per catalog, replacement after fresh probe, deletion. Saved catalogs are historical snapshots; no live connection and no automatic polling. Selected names and descriptions can be appended as untrusted reference data to an ordinary editable Codex draft; final Send remains explicit. No dynamic executable tool registration. App-private registry is not encrypted or included in Recovery export. Existing API Anything and trading integration unchanged.
+
+## Evidence
+Six Python unit tests actually executed (0.002 s) on Linux. Exact Git blob hashes matched tested files:
+- tools/nexus_remote_mcp.py d54b32c3f2352a6d661e765600f689abdf7d3a46
+- tools/test_nexus_remote_mcp.py 03da3ec2b0028448b8f3d75d095b882c3b684712
+Reproduce: python -m unittest discover -s tools -p 'test_nexus_remote_mcp.py'
+Tests use mocked transport/DNS, cover invalid URLs, blocked addresses, mixed DNS, handshake/list sequence only, truncation and schema/version rejection. Actual TLS/HTTP MCP connection, Guardian/bridge integration, Android build and device tests not run; external GitHub DNS failed in the editing environment. No stable promotion.
+
+## Acceptance and next increment
+Build from separate candidate worktree, verify signer, start matching bridge with approved existing flags and NEXUS_REMOTE_MCP_ENABLED=1. Open MCP -> remote providers, explicitly probe a known trusted public unauthenticated JSON-compatible MCP endpoint. Verify review, partial labels, save/reopen/remove, selected context draft, pause Guardian denial, invalid endpoint refusal and existing API Anything regression. Future: version-specific transport support, credential handling, verified typed provider manifests and narrowly scoped execution gates. Do not expose arbitrary external tool execution or assume readOnlyHint establishes safety.
