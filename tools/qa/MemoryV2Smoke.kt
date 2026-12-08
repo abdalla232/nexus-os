@@ -25,13 +25,13 @@ fun main() {
     check(AutomaticMemoryRules.reviewContext(matches,"Other",setOf(b.id),"Review Android").text.isEmpty())
     check(AutomaticMemoryRules.reviewContext(matches,"Nexus OS",setOf(b.id),"/core status").text.isEmpty())
     check(AutomaticMemoryRules.reviewContext(matches,"Nexus OS",setOf(b.id),"password: example").text.isEmpty())
-    val full=AutomaticMemoryRules.reviewContext(matches,"Nexus OS",setOf(b.id),"x".repeat(3990))
+    val full=AutomaticMemoryRules.reviewContext(matches,"Nexus OS",setOf(b.id),"x ".repeat(1995))
     check(full.text.isEmpty()&&full.omitted==1)
     val longRows=(1..4).map{fact("Nexus OS","FACT","Android "+("x ".repeat(285))+it,it.toLong())}
     val longMatches=AutomaticMemoryRules.ranked(longRows,"Nexus OS","Android")
-    val packed=AutomaticMemoryRules.reviewContext(longMatches,"Nexus OS",longRows.map{it.id}.toSet(),"Android "+"z".repeat(2800))
+    val packed=AutomaticMemoryRules.reviewContext(longMatches,"Nexus OS",longRows.map{it.id}.toSet(),"Android "+"z ".repeat(1400))
     check(packed.included.isNotEmpty()&&packed.omitted>0)
-    check(AutomaticMemoryRules.appendContext("Android "+"z".repeat(2800),packed.text)!!.length<=4000)
+    check(AutomaticMemoryRules.appendContext("Android "+"z ".repeat(1400),packed.text)!!.length<=4000)
     check(longRows.filter{it.id in packed.included}.all{packed.text.contains(it.text)})
     println("Memory V2 smoke: 16 checks passed")
 }
