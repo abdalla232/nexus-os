@@ -152,7 +152,12 @@ internal class NexusChatState(context: Context) {
         if (busy || agentBusy || !unresolvedTurn) return
         busy = true
         try {
-            val ok = withContext(Dispatchers.IO) { prefs.edit().remove(pendingTurnKey).commit() }
+            val ok = withContext(Dispatchers.IO) {
+                val marker = prefs.all[pendingTurnKey] as? String ?: "unresolved"
+                val committed = prefs.edit().remove(pendingTurnKey).commit()
+                if (!committed) prefs.edit().putString(pendingTurnKey, marker).commit()
+                committed
+            }
             if (ok) { unresolvedTurn = false; error = "" }
             else error = "Unable to save acknowledgement; request remains blocked."
         } finally { busy = false }
@@ -169,14 +174,26 @@ internal class NexusChatState(context: Context) {
         if (selected == id) select(sessions.first().id)
         save()
     }
-    suspend fun complete(request: String, session: String, user: String, answer: String, tools: List<String> = emptyList(), chart: String? = null): Boolean {
+    // Existing explicitly approved manual mission acknowledgements do not use the streamed-turn journal.
+    fun complete(user: String, answer: String, tools: List<String> = emptyList(), chart: String? = null) {
+        sessions = sessions.map { if (it.id == selected) it.copy(turns = (it.turns + ChatTurn(user, answer.take(8000), tools.takeLast(8), chart?.takeIf{it.length<=24000})).takeLast(12)) else it }
+        save()
+    }
+    suspend fun completeJournaled(request: String, session: String, user: String, answer: String, tools: List<String> = emptyList(), chart: String? = null): Boolean {
         if (!unresolvedTurn || prefs.getString(pendingTurnKey, null) != "$request:$session" ||
             sessions.none { it.id == session }) return false
         val next = sessions.map { if (it.id == session) it.copy(turns = (it.turns + ChatTurn(user, answer.take(8000), tools.takeLast(8), chart?.takeIf{it.length<=24000})).takeLast(12)) else it }
         val snapshot = sessionJson(next)
+        val previous = sessionJson(sessions)
         // One preference transaction: completed history and marker clearance cannot be split.
         val ok = withContext(Dispatchers.IO) {
-            prefs.edit().putString("sessions", snapshot).remove(pendingTurnKey).commit()
+            val committed = prefs.edit().putString("sessions", snapshot).remove(pendingTurnKey).commit()
+            if (!committed) {
+                // SharedPreferences can change its in-memory map even when disk commit fails.
+                // Restore the conservative marker and prior history before any later edit.
+                prefs.edit().putString("sessions", previous).putString(pendingTurnKey, "$request:$session").commit()
+            }
+            committed
         }
         if (ok) { sessions = next; unresolvedTurn = false }
         return ok
@@ -476,7 +493,7 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
                 }
                 state.totalMs = SystemClock.elapsedRealtime()-started
                 if (completed) {
-                    if (state.complete(request, session, prompt, state.reply, state.toolTrace, state.latestChart)) {
+                    if (state.completeJournaled(request, session, prompt, state.reply, state.toolTrace, state.latestChart)) {
                         state.toolTrace=emptyList(); state.latestChart=null; state.proposal = candidate
                         state.sent = ""; state.reply = ""; state.stage = "done"
                     } else {
