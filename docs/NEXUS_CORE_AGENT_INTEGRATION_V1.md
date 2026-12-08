@@ -1,0 +1,17 @@
+# Nexus Core Agent Integration V1
+2026-12-08. Base Goals candidate 701fe9c626356e63b69ee6b957d39a520e4256ed; latest owner-tested integrated functional reference is 69593ee85b04768d54119b9d6c7c7cd26f1ec650. Heartbeat and Goals are still untested on Android.
+
+## Scope
+Opt-in NEXUS_CHAT_CORE_READS=1. In Codex mode, submit a current message beginning with /core followed by a question. A separate ephemeral thread tool set exposes only nexus_core_read, not the existing market dynamic tools, shell or executable proposals. Mode transition recreates the thread and reconstructs bounded conversation history; normal chat remains on its original path. Existing attachment and local-only restrictions retained. Disabled Core requests return a local explanation without dispatch to model. One explicit /core request permits relevant Core data (including stored goals/evidence) to be read and sent to the configured Codex model; not approval to execute or modify anything. No automatic scheduler or model turns.
+
+Eight read actions: current Supervisor and sampled Heartbeat status, recent 12 Heartbeat events, bounded goal summaries, exact goal detail, allowlisted project skill catalog, exact explicitly named project skill detail (12,000-character preview, digest checked), Skill Runtime manifest metadata, built-in API Anything MCP readiness/diagnostic metadata. No secret, arbitrary file paths, arbitrary network requests, remote tool calls, raw job logs, marketplace data access, or automatic goal mutations. Android-only imported/approved external instruction registry and remote MCP catalog are not exposed by this server-side read path. Gateway actions remain owner-approved through their existing separate UI. No direct native external skill or MCP tool execution. Each read checks Guardian, admission, cancellation and deadline before and after, up to five calls and 32,000 UTF-8 output bytes per call. Returned text is untrusted reference data. UI shortcut in existing Codex tools dialog with explicit data-sharing explanation. No new screen or permission.
+
+## Evidence
+Eight isolated Python unit tests ran successfully (0.002 s) in Linux on exact uploaded files:
+- tools/nexus_core_read.py fe8ef6c96d834d71b4347b6325b80405b524a096
+- tools/test_nexus_core_read.py bca04ba835e43f935c17725f4217131889566f02
+Reproduce: python -m unittest discover -s tools -p 'test_nexus_core_read.py'.
+Tests cover explicit mode, projection, exact goal selection, explicit skill ID, permission revocation, cancellation, call/output limits, mutation rejection and source failure. Mock source callbacks only; actual Codex app-server tool dispatch, integrated bridge tests, full regression, Android build and phone QA not run. No stable promotion.
+
+## Phone gate
+Use a separate candidate worktree and existing QA script. Match APK and bridge; enable Heartbeat, Goals and Core reads, preserving previous approved flags. Create a harmless goal and send /core ما تقدمي الحالي؟; verify actual tool trace and exact saved progress. Ask /core اعرض حالة الخدمات وآخر الأحداث; verify observed state/time. Ask /core استخدم nexus-mobile-qa لمراجعة خطوات اختبار Android; verify exact skill read. Pause Guardian and verify no data read, then resume only if desired. Disable Core flag and verify local rejection. Normal market chat, attachments and original workflows must remain functional. Next integration increment should prioritize bounded owner-approved goal task dispatch and event routing, not more standalone dashboards.
