@@ -24,9 +24,9 @@ import java.util.UUID
 
 private const val MAX_CONTENT=32768
 private const val MAX_ITEMS=12
-private data class LibraryItem(val id:String,val name:String,val kind:String,val content:String,val hash:String)
+internal data class LibraryItem(val id:String,val name:String,val kind:String,val content:String,val hash:String)
 private fun digest(text:String)=MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8)).joinToString(""){"%02x".format(it.toInt() and 255)}
-private class LibraryStore(context:Context){
+internal class LibraryStore(context:Context){
     private val prefs=context.getSharedPreferences("nexus_import_library_v1",Context.MODE_PRIVATE)
     fun load():List<LibraryItem>{
         val a=JSONArray(prefs.getString("items","[]")?:"[]")
