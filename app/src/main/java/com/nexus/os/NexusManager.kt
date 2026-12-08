@@ -21,10 +21,10 @@ private data class RunEntry(val id:String, val script:String, val status:String,
     val active get() = status in setOf("QUEUED", "RUNNING", "STOPPING")
 }
 
-internal suspend fun managerRequest(token:String, path:String, body:JSONObject?=null):JSONObject = withContext(Dispatchers.IO) {
+internal suspend fun managerRequest(token:String, path:String, body:JSONObject?=null, readTimeoutMs:Int=10000):JSONObject = withContext(Dispatchers.IO) {
     val c=URL("http://127.0.0.1:18765"+path).openConnection(Proxy.NO_PROXY) as HttpURLConnection
     try {
-        c.instanceFollowRedirects=false; c.useCaches=false; c.connectTimeout=5000; c.readTimeout=10000
+        c.instanceFollowRedirects=false; c.useCaches=false; c.connectTimeout=5000; c.readTimeout=readTimeoutMs.coerceIn(1000,25000)
         c.setRequestProperty("Authorization","Bearer "+token)
         if(body!=null){
             c.requestMethod="POST"; c.doOutput=true
