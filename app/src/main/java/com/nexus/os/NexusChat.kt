@@ -954,6 +954,9 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
             Text(tr("طلب /core يسمح لـ Codex بقراءة بيانات Core المحلية المرتبطة بطلبك، بما فيها الأهداف والأدلة. لا يسمح بتنفيذ المهام.","A /core request allows Codex to read relevant local Core data, including goals and evidence. It does not authorize task execution."),style=MaterialTheme.typography.bodySmall)
             TextButton(enabled=idle&&state.connected&&!state.localOnly&&state.attachment==null&&!state.attachmentLoading&&!state.unresolvedTurn&&state.prompt.isBlank(),onClick={state.prompt="/core plan ";tools=false}){Text(tr("تخطيط وتنفيذ Core","Core workflow"))}
             Text(tr("يقترح خطة محلية محددة من خطوة إلى ثلاث خطوات. التنفيذ بعد موافقتك فقط.","Proposes one to three fixed local steps. Execution requires your approval."),style=MaterialTheme.typography.bodySmall)
+            TextButton(enabled=idle&&state.connected&&state.attachment==null&&!state.attachmentLoading&&!state.unresolvedTurn&&state.prompt.isBlank(),onClick={state.prompt="/core local status";tools=false}){Text(tr("فحص محلي سريع","Fast local status"))}
+            TextButton(enabled=idle&&state.connected&&state.attachment==null&&!state.attachmentLoading&&!state.unresolvedTurn&&state.prompt.isBlank(),onClick={state.prompt="/core local performance";tools=false}){Text(tr("قياسات الأداء","Performance metrics"))}
+            Text(tr("الأوامر المحلية لا تستدعي النموذج في الطلب الحالي. نتائجها قد تدخل سياق محادثة لاحقة مع Codex؛ لا تستخدم أسراراً.","Local commands do not call the model for this request. Results may enter later Codex chat context; avoid secrets."),style=MaterialTheme.typography.bodySmall)
             val actions=listOf(
                 tr("Shrine Live (أضف عقداً أو عقدين)","Shrine Live (append one or two mints)") to "/shrine ",
                 tr("مراقبة عملة (أضف العقد)","Observe token (append mint)") to "/observe ",
