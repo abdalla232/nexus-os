@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
 import org.json.JSONObject
 
@@ -45,20 +46,26 @@ internal fun validatedChatChart(raw:String):JSONObject? = runCatching {
     event
 }.getOrNull()
 
-@Composable internal fun ChatCandleCard(raw:String,arabic:Boolean){
+@Composable internal fun ChatCandleCard(raw:String,arabic:Boolean,compact:Boolean=false){
     val event=remember(raw){validatedChatChart(raw)}?:return
     val chart=event.getJSONObject("data")
     val source=event.getString("source")
     val mint=event.getString("mint")
     val stamp=event.optLong("retrieved_ms",0)
-    ElevatedCard(Modifier.fillMaxWidth().padding(horizontal=8.dp)){
-        Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
-            Text(source+" · "+chart.getString("frame"),style=MaterialTheme.typography.titleMedium)
-            Text(mint.take(8)+"…"+mint.takeLast(6),style=MaterialTheme.typography.labelMedium)
-            Text(if(arabic)"لقطة محفوظة من الأداة، وليست بثاً مباشراً" else "Saved tool snapshot, not a live stream",style=MaterialTheme.typography.labelSmall)
-            if(stamp>0) Text(java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss",java.util.Locale.US).format(java.util.Date(stamp)),style=MaterialTheme.typography.labelSmall)
-            if(event.optBoolean("cached"))Text(if(arabic)"بيانات من الذاكرة المؤقتة" else "Cached data",style=MaterialTheme.typography.labelSmall)
-            key(raw){AutoCandleChart(chart,arabic,null,providerSeries=source=="GMGN")}
+    var expanded by remember(raw){mutableStateOf(false)}
+    ElevatedCard(Modifier.fillMaxWidth().padding(horizontal=if(compact)0.dp else 8.dp)){
+        Column(Modifier.padding(if(compact)6.dp else 10.dp),verticalArrangement=Arrangement.spacedBy(if(compact)3.dp else 6.dp)){
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                Column(Modifier.weight(1f)){
+                    Text(source+" · "+chart.getString("frame")+" · "+mint.take(6)+"…"+mint.takeLast(4),style=MaterialTheme.typography.labelMedium)
+                    Text((if(arabic)"لقطة محفوظة" else "Saved snapshot")+(if(event.optBoolean("cached"))" · "+(if(arabic)"مخزنة" else "Cached")else ""),style=MaterialTheme.typography.labelSmall)
+                    if(stamp>0)Text(java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss",java.util.Locale.US).format(java.util.Date(stamp)),style=MaterialTheme.typography.labelSmall)
+                }
+                if(compact)TextButton(onClick={expanded=!expanded},contentPadding=PaddingValues(horizontal=6.dp)){
+                    Text(if(expanded){if(arabic)"تصغير"else "Smaller"}else{if(arabic)"تكبير"else "Larger"},style=MaterialTheme.typography.labelSmall)
+                }
+            }
+            key(raw){AutoCandleChart(chart,arabic,null,providerSeries=source=="GMGN",compact=compact&&!expanded)}
         }
     }
 }
