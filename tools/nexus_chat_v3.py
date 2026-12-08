@@ -22,6 +22,7 @@ import nexus_heartbeat
 import nexus_goals
 import nexus_core_read
 import nexus_core_workflow
+import nexus_agent_router
 import nexus_goal_events
 GOAL_EVENTS = None
 GOALS = None
@@ -75,6 +76,7 @@ TURN_LEDGER = None
 ENGINE = None
 MODELS = []
 PAIRING = None
+ROUTE_METRICS = nexus_agent_router.Metrics()
 
 class Stopped(Exception):
     pass
@@ -167,7 +169,7 @@ def core_sources():
         return nexus_mcp_registry.snapshot(os.environ.get("PREFIX",""), GUARDIAN.snapshot(), JOBS.list(),
             social_enabled=os.environ.get("NEXUS_SOCIAL_ENABLED")=="1",
             chat_social_enabled=os.environ.get("NEXUS_CHAT_SOCIAL_READS")=="1" and os.environ.get("NEXUS_CHAT_MARKET_READS")=="1")
-    return {"status":status,"events":events,"goals":goals,"skills":skills,"skill_detail":skill_detail,"runtime":runtime,"mcp":mcp,"workflows":lambda: nexus_core_workflow.receipts(JOBS.list())}
+    return {"status":status,"events":events,"goals":goals,"skills":skills,"skill_detail":skill_detail,"runtime":runtime,"mcp":mcp,"workflows":lambda: nexus_core_workflow.receipts(JOBS.list()),"performance":ROUTE_METRICS.snapshot}
 
 
 def core_allowed():
@@ -915,6 +917,8 @@ class Handler(base.Handler):
             LOCK.release()
             self.fixed(409, {"error": "request already recorded or active"})
             return
+        route_started = time.monotonic()
+        route = "LOCAL_OTHER"
         streaming = False
         completed = False
         outcome = "FAILED_OR_INTERRUPTED"
@@ -929,13 +933,21 @@ class Handler(base.Handler):
             PROPOSALS.clear()
             offered = allowed_ids(GUARDIAN.snapshot())
             core_requested = nexus_core_read.requested(d["prompt"])
-            if core_requested:
+            if nexus_agent_router.requested(d["prompt"]) and "attachment" not in d:
+                route = "LOCAL_CORE"
+                if os.environ.get("NEXUS_AGENT_ROUTER_ENABLED") != "1":
+                    local = "Nexus local router disabled. NEXUS_AGENT_ROUTER_ENABLED=1 is required. No model request."
+                else:
+                    local = nexus_agent_router.render(nexus_agent_router.execute(
+                        d["prompt"],core_sources(),SKILL_RUNTIME,GUARDIAN.authorize_skill_runtime,core_allowed,stop.is_set))
+            elif core_requested:
                 local = None if os.environ.get("NEXUS_CHAT_CORE_READS") == "1" and d.get("local_only") is False else "قراءة Nexus Core من Codex غير مفعّلة. فعّل Codex وNEXUS_CHAT_CORE_READS=1. لم تُرسل بيانات Core للنموذج."
             else:
                 local = None if "attachment" in d else local_answer(d["prompt"], offered)
             if local is None and d.get("local_only") is True:
                 local = "الوضع المحلي فقط: لا توجد مهمة محلية مطابقة. استخدم /tools أو فعّل Codex صراحة للتحليل الحر. لم يُرسل طلب للنموذج. / Local only: no matching built-in action; use /tools or explicitly enable Codex."
             if local is None:
+                route = "CODEX"
                 available = next((m for m in models() if m["model"] == d["model"]), None)
                 if not available or d["effort"] not in available["efforts"] or d["tier"] not in ("default", "priority") or (d["tier"] == "priority" and not (available["fast"] and TIER_FIELD)):
                     self.fixed(400, {"error": "unsupported model settings"})
@@ -984,6 +996,7 @@ class Handler(base.Handler):
             except OSError:
                 pass
         finally:
+            ROUTE_METRICS.record(route,outcome,int((time.monotonic()-route_started)*1000))
             if ENGINE is not None:
                 ENGINE.cancel = None
             with ACTIVE_LOCK:
