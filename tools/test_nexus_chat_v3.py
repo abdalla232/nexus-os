@@ -66,6 +66,38 @@ class TurnStatusTests(unittest.TestCase):
         self.assertEqual(len(v3.RECENT_TURNS), v3.MAX_TURN_RECEIPTS)
         self.assertEqual(v3.turn_status(self.query)["status"], "UNKNOWN")
 
+    def test_durable_receipt_status_after_bridge_restart(self):
+        import tempfile
+        from unittest.mock import patch
+        from nexus_turn_ledger import TurnLedger
+        with tempfile.TemporaryDirectory() as directory:
+            ledger = TurnLedger(directory)
+            self.assertTrue(ledger.begin(self.id, self.session))
+            with patch.object(v3, "TURN_LEDGER", TurnLedger(directory)):
+                self.assertEqual(v3.turn_status(self.query), {"status": "FAILED_OR_INTERRUPTED",
+                    "scope": "bridge_persistent", "response_recoverable": False})
+                self.assertEqual(v3.turn_status({**self.query, "session": str(uuid.uuid4())})["status"], "UNKNOWN")
+
+    def test_recorded_id_is_rejected_before_chat_dispatch(self):
+        import tempfile
+        from unittest.mock import Mock, patch
+        from nexus_turn_ledger import TurnLedger
+        handler = Mock()
+        handler.path = "/chat"
+        handler.auth.return_value = True
+        handler.payload.return_value = {**self.query, "prompt": "hello", "history": [],
+            "model": "example", "effort": "low", "tier": "default"}
+        with tempfile.TemporaryDirectory() as directory:
+            ledger = TurnLedger(directory)
+            ledger.begin(self.id, self.session)
+            ledger.finish(self.id, self.session, "COMPLETED_ON_BRIDGE")
+            with patch.object(v3, "TURN_LEDGER", ledger), patch.object(v3, "local_answer") as dispatch:
+                v3.Handler.do_POST(handler)
+                handler.fixed.assert_called_once_with(409, {"error": "request already recorded or active"})
+                dispatch.assert_not_called()
+            self.assertTrue(v3.LOCK.acquire(False))
+            v3.LOCK.release()
+
     def test_strict_payload(self):
         for bad in (None, {}, {"id": self.id}, {**self.query, "prompt": "not allowed"},
                     {**self.query, "id": "bad"}, {**self.query, "session": 1}):
