@@ -12,7 +12,7 @@ internal data class CoreView(val title: String, val sections: List<CoreSection>,
 
 internal object CoreResultPresentation {
     fun parse(source: String, arabic: Boolean): CoreView? {
-        if (source.length !in 1..8000) return null
+        if (source.length !in 1..8000 || !source.trimStart().startsWith("{")) return null
         return runCatching {
             val parser = JSONTokener(source.trim())
             val root = parser.nextValue() as? JSONObject ?: return null
@@ -182,8 +182,32 @@ internal object CoreResultPresentation {
                 val fields=mutableListOf(f("النبض مفعّل","Heartbeat enabled",flag(obj,"enabled")),
                     f("قديمة","Stale",flag(obj,"stale")),f("خطأ التخزين","Storage error",flag(obj,"storage_error")))
                 if(a!=null)fields.add(f("الأحداث المسجلة","Recorded events",a.length().toString()))
-                CoreView(t("أحداث النظام","System events"),listOf(CoreSection(t("الحالة","State"),fields)),
-                    t("افتح البيانات الخام لقراءة تفاصيل الأحداث.","Open raw data to inspect individual events."))
+                val sections=mutableListOf(CoreSection(t("الحالة","State"),fields))
+                if(a!=null) sections.addAll(rows(a) { event ->
+                    val code=str(event,"event")
+                    val title=when(code){
+                        "STARTED"->t("بدأ النبض","Heartbeat started")
+                        "STOPPED"->t("توقف النبض","Heartbeat stopped")
+                        "PREVIOUS_STOP_UNKNOWN"->t("سبب التوقف السابق غير معروف","Previous stop unknown")
+                        "SAMPLE_FAILED"->t("فشلت العينة","Sample failed")
+                        "SAMPLE_RECOVERED"->t("تعافت القراءة","Sample recovered")
+                        "STATE_CHANGED"->t("تغيرت حالة محرك","Service state changed")
+                        "TICK_GAP"->t("فجوة بين العينات","Sampling gap")
+                        else->code
+                    }
+                    val details=mutableListOf<CoreField>()
+                    val at=(event.opt("at") as? Number)?.toLong()
+                    if(at!=null && at in 1..253402300799L) details.add(f("الوقت","Time",
+                        java.text.DateFormat.getDateTimeInstance().format(java.util.Date(at*1000))))
+                    if(code=="STATE_CHANGED"){
+                        details.add(f("المحرك","Service",str(event,"service")))
+                        details.add(f("من","Before",state(str(event,"before"))))
+                        details.add(f("إلى","After",state(str(event,"after"))))
+                    }
+                    CoreSection(title,details)
+                }.ifEmpty { empty("لا أحداث مسجلة","No recorded events") })
+                CoreView(t("أحداث النظام","System events"),sections,
+                    t("تفاصيل الجدولة الإضافية متاحة في البيانات الخام.","Additional scheduler details are available in raw data."))
             }
             else -> null
         }
