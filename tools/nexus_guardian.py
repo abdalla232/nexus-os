@@ -226,6 +226,17 @@ class Guardian:
                 raise ValueError("Unknown action")
             self._event("REJECTED",name,"agent")
 
+    def authorize_remote_mcp_probe(self):
+        with self.lock:
+            if self.path is None or self.failed:
+                return False
+            try:
+                allowed = not self.paused and (self.admission is None or self.admission())
+                self._event("MCP_PROBE_APPROVED" if allowed else "MCP_PROBE_DENIED", "remote_mcp_catalog", "owner")
+                return allowed
+            except (OSError, ValueError):
+                return False
+
     def authorize_skill_runtime(self, action, name):
         if action not in ("install", "remove", "run") or not isinstance(name, str) or not 1 <= len(name) <= 40 or not name.isascii() or not all(c.islower() or c.isdigit() or c == "-" for c in name):
             raise ValueError("Invalid skill runtime action")
