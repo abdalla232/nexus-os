@@ -3,6 +3,7 @@ import re
 import threading
 import time
 import uuid
+import nexus_workflow_builder
 from nexus_capabilities import CATALOG, planner_context
 from nexus_plan import PLAN_ID, PLAN_MARKER, PLAN_TOOLS, parse_plan, ADAPT_MARKER, parse_adaptive
 
@@ -50,6 +51,9 @@ ALIASES = {
 ROUTES = {normalize_request(a): k for k, aliases in ALIASES.items() for a in aliases}
 
 def local_answer(prompt, offered=None):
+    workflow = nexus_workflow_builder.answer(prompt, offered)
+    if workflow is not None:
+        return workflow
     normalized = normalize_request(prompt)
     if normalized in ("/tools", "ما الادوات المتاحة", "شو الادوات المتاحة", "list my tools"):
         eligible = set(CATALOG) if offered is None else offered
