@@ -22,6 +22,7 @@ import nexus_heartbeat
 import nexus_goals
 import nexus_core_read
 import nexus_context
+import nexus_agent_policy
 import nexus_forge_preflight
 import nexus_core_batch
 import nexus_core_workflow
@@ -31,6 +32,7 @@ GOAL_EVENTS = None
 GOALS = None
 HEARTBEAT = None
 SKILL_RUNTIME = None
+AGENT_POLICY = None
 from nexus_turn_ledger import TurnLedger
 from nexus_chat_attachments import validate_attachment, codex_inputs, ATTACHED_BODY_LIMIT
 from nexus_guardian import Guardian
@@ -181,6 +183,22 @@ def core_allowed():
     return policy.get("ready") is True and policy.get("paused") is False and job_gate()
 
 
+def agent_policy_snapshot():
+    flags = {
+        "core_model_read":os.environ.get("NEXUS_CHAT_CORE_READS")=="1",
+        "local_core_read":os.environ.get("NEXUS_AGENT_ROUTER_ENABLED")=="1",
+        "local_skill_run":os.environ.get("NEXUS_AGENT_ROUTER_ENABLED")=="1"}
+    if AGENT_POLICY is None:
+        return {"schema":"nexus-agent-policy-v1","ready":False,"revision":0,
+                "capabilities":{name:{"enabled":False,"eligible":False,"reason":"POLICY_UNAVAILABLE"} for name in nexus_agent_policy.RULES},
+                "scope":"core-chat-routes-only","authorization":False,"last_change":None}
+    return AGENT_POLICY.snapshot(GUARDIAN.snapshot(),flags,job_gate(),SKILL_RUNTIME is not None)
+
+
+def agent_capability_allowed(name):
+    return agent_policy_snapshot()["capabilities"][name]["eligible"]
+
+
 class Engine(base.WarmCodex):
     def __init__(self):
         self.cancel = None
@@ -304,7 +322,7 @@ class Engine(base.WarmCodex):
             prompt, context_stats = nexus_context.restore(history,prompt,optimize=not attached and os.environ.get("NEXUS_CONTEXT_OPTIMIZATION_ENABLED")=="1")
         market_tools = MarketTools(GMGN, MARKET, GUARDIAN, self.cancel, social=SOCIAL,
                                    social_enabled=os.environ.get("NEXUS_CHAT_SOCIAL_READS") == "1", shrine=SHRINE, current_prompt=d["prompt"]) if self.experimental_api and not attached and not core_mode else None
-        core_tools = nexus_core_batch.Coordinator(nexus_core_read.CoreRead(d["prompt"], core_sources(), core_allowed, self.cancel.is_set)) if core_mode else None
+        core_tools = nexus_core_batch.Coordinator(nexus_core_read.CoreRead(d["prompt"], core_sources(), lambda: agent_capability_allowed("core_model_read"), self.cancel.is_set)) if core_mode else None
         def report_tool(label, name, args, result):
             trace={"type":"stage","stage":"tool_done","tool":label,"success":result["success"]}
             if not result["success"]:
@@ -481,6 +499,8 @@ class Handler(base.Handler):
             with ACTIVE_LOCK:
                 chat_active = ACTIVE is not None
             self.fixed(200, SUPERVISOR.snapshot(JOBS, GUARDIAN, ENGINE, chat_active))
+        elif self.path == "/guardian/agent-policy":
+            self.fixed(200,agent_policy_snapshot())
         elif self.path == "/guardian":
             self.fixed(200, GUARDIAN.snapshot())
         elif self.path == "/catalog":
@@ -831,6 +851,27 @@ class Handler(base.Handler):
             except (OSError,RuntimeError):
                 self.fixed(503,{"error":"forge unavailable; refresh dashboard"})
             return
+        if self.path == "/guardian/agent-policy":
+            if AGENT_POLICY is None:
+                self.fixed(503,{"error":"POLICY_UNAVAILABLE"})
+                return
+            if not LOCK.acquire(False):
+                self.fixed(409,{"error":"busy; refresh before retry"})
+                return
+            try:
+                d = self.payload()
+                if not isinstance(d,dict) or set(d)!={"capability","enabled","revision","approved"}:
+                    raise ValueError("Invalid request")
+                AGENT_POLICY.update(d["capability"],d["enabled"],d["revision"],d["approved"])
+                PROPOSALS.clear()
+                self.fixed(200,agent_policy_snapshot())
+            except (ValueError,TypeError,KeyError):
+                self.fixed(400,{"error":"invalid or stale policy request"})
+            except OSError:
+                self.fixed(503,{"error":"POLICY_UNAVAILABLE"})
+            finally:
+                LOCK.release()
+            return
         if self.path in ("/guardian/rule", "/guardian/pause"):
             try:
                 d = self.payload()
@@ -960,10 +1001,16 @@ class Handler(base.Handler):
                 if os.environ.get("NEXUS_AGENT_ROUTER_ENABLED") != "1":
                     local = "Nexus local router disabled. NEXUS_AGENT_ROUTER_ENABLED=1 is required. No model request."
                 else:
-                    local = nexus_agent_router.render(nexus_agent_router.execute(
-                        d["prompt"],core_sources(),SKILL_RUNTIME,GUARDIAN.authorize_skill_runtime,core_allowed,stop.is_set))
+                    capability = "local_skill_run" if nexus_agent_router.RUN.fullmatch(d["prompt"]) else "local_core_read"
+                    why = agent_policy_snapshot()["capabilities"][capability]["reason"]
+                    if why != "ELIGIBLE":
+                        local = "Guardian: "+why+". No model request."
+                    else:
+                        local = nexus_agent_router.render(nexus_agent_router.execute(
+                            d["prompt"],core_sources(),SKILL_RUNTIME,GUARDIAN.authorize_skill_runtime,lambda: agent_capability_allowed(capability),stop.is_set))
             elif core_requested:
-                local = None if os.environ.get("NEXUS_CHAT_CORE_READS") == "1" and d.get("local_only") is False else "قراءة Nexus Core من Codex غير مفعّلة. فعّل Codex وNEXUS_CHAT_CORE_READS=1. لم تُرسل بيانات Core للنموذج."
+                why = agent_policy_snapshot()["capabilities"]["core_model_read"]["reason"]
+                local = None if why=="ELIGIBLE" and d.get("local_only") is False else "Guardian: "+(why if why!="ELIGIBLE" else "LOCAL_ONLY")+". No model request."
             else:
                 local = None if "attachment" in d else local_answer(d["prompt"], offered)
             if local is None and d.get("local_only") is True:
@@ -1047,7 +1094,7 @@ def heartbeat_sample():
 
 
 def main():
-    global PAIRING, TURN_LEDGER, SKILL_RUNTIME, HEARTBEAT, GOALS, GOAL_EVENTS
+    global PAIRING, TURN_LEDGER, SKILL_RUNTIME, HEARTBEAT, GOALS, GOAL_EVENTS, AGENT_POLICY
     expected = os.path.realpath(os.path.expanduser("~/nexus-builder/codex-lab"))
     actual = os.environ.get("CODEX_HOME")
     if not actual or os.path.realpath(actual) != expected or not os.path.isdir(expected):
@@ -1062,6 +1109,7 @@ def main():
         directory = os.path.expanduser("~/nexus-builder/manager-data")
         JOBS.attach_ledger(directory)
         GUARDIAN.attach(directory)
+        AGENT_POLICY = nexus_agent_policy.AgentPolicy(directory)
         TURN_LEDGER = TurnLedger(directory)
         if os.environ.get('NEXUS_SKILL_RUNTIME_ENABLED') == '1':
             SKILL_RUNTIME = nexus_skill_runtime.RuntimeRegistry(directory)
