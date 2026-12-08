@@ -99,6 +99,11 @@ private fun answerBlocks(source:String):List<AnswerBlock>{
 
 @Composable
 internal fun NexusAnswerText(source:String,compact:Boolean=false,arabic:Boolean=false){
+    val core=remember(source,arabic){CoreResultPresentation.parse(source,arabic)}
+    if(core!=null){
+        CoreResultCard(core,source,arabic,compact)
+        return
+    }
     val blocks=remember(source){answerBlocks(source)}
     val color=MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(if(compact)6.dp else 12.dp)){
@@ -134,7 +139,30 @@ internal fun NexusAnswerText(source:String,compact:Boolean=false,arabic:Boolean=
 
 
 @Composable
-private fun JsonAnswerCard(value:String,arabic:Boolean){
+private fun CoreResultCard(view:CoreView,raw:String,arabic:Boolean,compact:Boolean){
+    val c=MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(8.dp)){
+        Text(view.title,style=MaterialTheme.typography.titleMedium.copy(fontWeight=FontWeight.SemiBold))
+        for(section in view.sections){
+            Surface(Modifier.fillMaxWidth(),shape=RoundedCornerShape(14.dp),color=c.surfaceVariant.copy(alpha=.45f)){
+                Column(Modifier.padding(if(compact)10.dp else 14.dp),verticalArrangement=Arrangement.spacedBy(7.dp)){
+                    Text(section.title,style=MaterialTheme.typography.titleSmall.copy(fontWeight=FontWeight.SemiBold),color=c.primary)
+                    for(field in section.fields){
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){
+                            Text(field.label,Modifier.weight(1f),style=MaterialTheme.typography.bodySmall,color=c.onSurfaceVariant)
+                            Text(field.value,Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium.copy(textDirection=TextDirection.ContentOrLtr,fontWeight=FontWeight.Medium),color=c.onSurface)
+                        }
+                    }
+                }
+            }
+        }
+        Text(view.note,style=MaterialTheme.typography.bodySmall,color=c.onSurfaceVariant)
+        JsonAnswerCard(raw,arabic,rawDetails=true)
+    }
+}
+
+@Composable
+private fun JsonAnswerCard(value:String,arabic:Boolean,rawDetails:Boolean=false){
     val c=MaterialTheme.colorScheme
     val clipboard=LocalClipboardManager.current
     var expanded by remember(value){mutableStateOf(false)}
@@ -142,7 +170,7 @@ private fun JsonAnswerCard(value:String,arabic:Boolean){
         Column(Modifier.padding(8.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                 TextButton(onClick={expanded=!expanded},modifier=Modifier.weight(1f)){
-                    Text(if(arabic) "بيانات منظمة · JSON" else "Structured data · JSON",style=MaterialTheme.typography.labelLarge)
+                    Text(if(rawDetails){if(arabic)"عرض البيانات الخام · JSON" else "View raw data · JSON"}else{if(arabic)"بيانات منظمة · JSON" else "Structured data · JSON"},style=MaterialTheme.typography.labelLarge)
                     Icon(Icons.Outlined.KeyboardArrowDown,if(arabic)"عرض أو طي البيانات" else "Toggle data",modifier=Modifier.size(18.dp))
                 }
                 IconButton(onClick={clipboard.setText(AnnotatedString(value))}){
