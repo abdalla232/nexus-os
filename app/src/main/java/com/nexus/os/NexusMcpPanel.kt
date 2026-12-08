@@ -122,6 +122,7 @@ internal fun NexusMcpPanel(state:NexusChatState,arabic:Boolean,open:(String)->Un
             }
         }
     }
+    McpGatewayPanel(state,arabic,open)
     RemoteMcpPanel(state,arabic,open)
     pending?.let{id->
         AlertDialog(onDismissRequest={pending=null},title={Text(tr("موافقة على فحص MCP","Approve MCP probe"))},text={

@@ -1,5 +1,6 @@
 """Owner-requested public HTTPS MCP catalog probe. No tool invocation or credentials."""
 import http.client
+import hashlib
 import ipaddress
 import json
 import re
@@ -158,6 +159,7 @@ def probe(url, transport_factory=Transport):
             annotations = tool.get("annotations")
             rows.append({"name":tool["name"], "description":text(tool.get("description"), 300),
                          "read_only_hint":isinstance(annotations,dict) and annotations.get("readOnlyHint") is True,
+                         "definition_sha256":hashlib.sha256(json.dumps(tool,sort_keys=True,ensure_ascii=True,allow_nan=False,separators=(",",":")).encode()).hexdigest(),
                          "schema":serialized if len(serialized)<=4096 else None})
         info = init.get("serverInfo")
         return {"schema":"nexus-remote-mcp-catalog-v1", "url":url, "protocol":version,

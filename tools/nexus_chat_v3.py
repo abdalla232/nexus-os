@@ -17,6 +17,7 @@ import nexus_skill_discovery
 import nexus_skill_runtime
 import nexus_mcp_registry
 import nexus_remote_mcp
+import nexus_mcp_gateway
 SKILL_RUNTIME = None
 from nexus_turn_ledger import TurnLedger
 from nexus_chat_attachments import validate_attachment, codex_inputs, ATTACHED_BODY_LIMIT
@@ -394,6 +395,13 @@ class Handler(base.Handler):
                 self.fixed(200, {"enabled": SKILL_RUNTIME is not None, "skills": SKILL_RUNTIME.list() if SKILL_RUNTIME is not None else [], "operations": list(nexus_skill_runtime.OPS)})
             except (OSError, ValueError, TypeError, RecursionError):
                 self.fixed(503, {"error": "SKILL_RUNTIME_UNAVAILABLE"})
+        elif self.path == "/mcp/gateway":
+            enabled = os.environ.get("NEXUS_MCP_GATEWAY_ENABLED") == "1" and os.environ.get("NEXUS_REMOTE_MCP_ENABLED") == "1"
+            try:
+                rows = nexus_mcp_gateway.catalog(os.path.expanduser("~/nexus-builder/manager-data")) if enabled else []
+                self.fixed(200, {"enabled": enabled, "actions": rows})
+            except (OSError, ValueError, TypeError, RecursionError):
+                self.fixed(503, {"error": "MCP_GATEWAY_MANIFEST_UNAVAILABLE"})
         elif self.path == "/mcp/remote/status":
             self.fixed(200, {"enabled": os.environ.get("NEXUS_REMOTE_MCP_ENABLED") == "1", "execution_enabled": False})
         elif self.path == "/mcp/registry":
@@ -428,6 +436,35 @@ class Handler(base.Handler):
         global ACTIVE
         if not self.auth():
             self.fixed(401, {"error": "unauthorized"})
+            return
+        if self.path == "/mcp/gateway/run":
+            if os.environ.get("NEXUS_MCP_GATEWAY_ENABLED") != "1" or os.environ.get("NEXUS_REMOTE_MCP_ENABLED") != "1":
+                self.fixed(403, {"error": "MCP_GATEWAY_DISABLED"})
+                return
+            if not LOCK.acquire(False):
+                self.fixed(409, {"error": "busy"})
+                return
+            dispatched = False
+            try:
+                d = self.payload()
+                if not isinstance(d, dict) or set(d) != {"id", "sha256", "approved"} or d["approved"] is not True:
+                    raise ValueError("MCP_GATEWAY_REQUEST")
+                directory = os.path.expanduser("~/nexus-builder/manager-data")
+                row = nexus_mcp_gateway.find(directory, d["id"], d["sha256"])
+                if not GUARDIAN.authorize_remote_mcp_probe():
+                    self.fixed(403, {"error": "GUARDIAN_DENIED"})
+                    return
+                def authorize():
+                    nonlocal dispatched
+                    if nexus_mcp_gateway.find(directory, d["id"], d["sha256"]) != row:
+                        return False
+                    dispatched = GUARDIAN.authorize_mcp_gateway(row["id"])
+                    return dispatched
+                self.fixed(200, nexus_mcp_gateway.invoke(row, authorize))
+            except (OSError, ValueError, TypeError, AttributeError, RecursionError, nexus_remote_mcp.http.client.HTTPException):
+                self.fixed(400, {"error": "MCP_CALL_OUTCOME_UNKNOWN_OR_REJECTED" if dispatched else "MCP_CALL_NOT_DISPATCHED", "retry_automatically": False})
+            finally:
+                LOCK.release()
             return
         if self.path == "/mcp/remote/probe":
             if os.environ.get("NEXUS_REMOTE_MCP_ENABLED") != "1":
