@@ -28,8 +28,10 @@ internal fun SkillInstallerPanel(state:NexusChatState,arabic:Boolean,onUse:(Inst
     var preview by remember{mutableStateOf<InstalledSkill?>(null)}
     var approved by remember{mutableStateOf(false)}
     var deleting by remember{mutableStateOf<InstalledSkill?>(null)}
+    LaunchedEffect(state.skillInstallUrl){
+        state.skillInstallUrl?.let{source=it;state.skillInstallUrl=null}
+    }
     LaunchedEffect(store){
-        state.skillInstallUrl=null
         try{rows=withContext(Dispatchers.IO){store.load()};ready=true}
         catch(e:CancellationException){throw e}
         catch(_:Exception){error=tr("تعذر قراءة المهارات المثبتة؛ لم تتغير البيانات.","Cannot read installed skills; data not replaced.")}
