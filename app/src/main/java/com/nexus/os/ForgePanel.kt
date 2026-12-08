@@ -358,6 +358,7 @@ internal fun ForgePanel(state:NexusChatState,arabic:Boolean,open:(String)->Unit)
                         HorizontalDivider()
                         ForgeStage(tr("المراجعة","Review"),row.getString("status"),arabic)
                         ForgeStage(tr("التخطيط","Planning"),row.getString("plan"),arabic)
+                        ForgePreflightPanel(state,arabic,id,refresh)
                         ForgePlannerPanel(state,arabic,id,row.getString("status"),row.getString("plan")) { refresh++ }
                         if(row.getString("developer")=="NOT_RECORDED") ForgeDeveloperPanel(state,arabic,id,row.getString("scope"),row.getString("status"),row.getString("plan")) { refresh++ }
                         if(row.getString("scope")=="chat-ui"){
