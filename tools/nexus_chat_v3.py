@@ -12,6 +12,7 @@ import nexus_chat_lab as base
 import nexus_tool_provider as tool_provider
 from nexus_jobs import Registry, ROOT as SKILL_ROOT, SKILLS as PROJECT_SKILLS
 import nexus_skill_registry
+import nexus_skill_preview
 from nexus_turn_ledger import TurnLedger
 from nexus_chat_attachments import validate_attachment, codex_inputs, ATTACHED_BODY_LIMIT
 from nexus_guardian import Guardian
@@ -410,6 +411,25 @@ class Handler(base.Handler):
         global ACTIVE
         if not self.auth():
             self.fixed(401, {"error": "unauthorized"})
+            return
+        if self.path == "/skills/preview":
+            try:
+                request = self.payload()
+                if not isinstance(request, dict) or set(request) != {"source"}:
+                    raise ValueError("SKILL_REQUEST")
+                nexus_skill_preview.parse_source(request["source"])
+            except (OSError, ValueError, TypeError):
+                self.fixed(400, {"error": "SKILL_SOURCE_INVALID"})
+                return
+            if not LOCK.acquire(False):
+                self.fixed(409, {"error": "busy"})
+                return
+            try:
+                self.fixed(200, nexus_skill_preview.preview(request["source"]))
+            except (OSError, ValueError, TypeError):
+                self.fixed(400, {"error": "SKILL_PREVIEW_UNAVAILABLE"})
+            finally:
+                LOCK.release()
             return
         if self.path == "/skills/detail":
             try:
