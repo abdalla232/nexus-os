@@ -22,6 +22,7 @@ import nexus_heartbeat
 import nexus_goals
 import nexus_core_read
 import nexus_context
+import nexus_forge_preflight
 import nexus_core_batch
 import nexus_core_workflow
 import nexus_agent_router
@@ -758,6 +759,20 @@ class Handler(base.Handler):
                 self.fixed(code,result)
             except (ValueError,TypeError,KeyError,OSError,RuntimeError):
                 self.fixed(400,{"error":"Invalid GMGN request"})
+            return
+        if self.path == "/forge/preflight":
+            if not LOCK.acquire(False):
+                self.fixed(409,{"error":"busy; refresh before retry"})
+                return
+            try:
+                data = self.payload()
+                if not isinstance(data,dict) or set(data)!={"id"}:
+                    raise ValueError("Invalid request")
+                self.fixed(200,nexus_forge_preflight.report(data["id"],GUARDIAN))
+            except (OSError,ValueError,TypeError,KeyError,RuntimeError,RecursionError):
+                self.fixed(409,{"error":"forge preflight unavailable; inspect candidate"})
+            finally:
+                LOCK.release()
             return
         if self.path in ("/forge/build/preview","/forge/build/run","/forge/build/status"):
             try:
