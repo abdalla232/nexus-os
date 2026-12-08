@@ -59,7 +59,7 @@ import java.net.URL
 import java.util.UUID
 
 private fun uid() = UUID.randomUUID().toString()
-internal data class ChatTurn(val user: String, val assistant: String, val tools: List<String> = emptyList(), val chart: String? = null)
+internal data class ChatTurn(val user: String, val assistant: String, val tools: List<String> = emptyList(), val chart: String? = null, val chartOffset: Int = 0)
 internal data class ChatSession(val id: String = uid(), val turns: List<ChatTurn> = emptyList()) {
     val name get() = turns.firstOrNull()?.user?.take(32) ?: ""
 }
@@ -102,6 +102,7 @@ internal class NexusChatState(context: Context) {
     var stage by mutableStateOf("")
     var toolTrace by mutableStateOf<List<String>>(emptyList())
     var latestChart by mutableStateOf<String?>(null)
+    var latestChartOffset by mutableIntStateOf(0)
     var runningTool by mutableStateOf("")
     var restored by mutableStateOf(false)
     var requestId by mutableStateOf("")
@@ -137,7 +138,7 @@ internal class NexusChatState(context: Context) {
             ChatSession(s.getString("id"), List(t.length()) { j ->
                 val v = t.getJSONObject(j)
                 val trace=v.optJSONArray("tools")
-                ChatTurn(v.getString("user"), v.getString("assistant"), if(trace==null) emptyList() else List(trace.length().coerceAtMost(8)){ k -> trace.optString(k).take(160) }, v.optString("chart").takeIf{it.length in 1..24000})
+                ChatTurn(v.getString("user"), v.getString("assistant"), if(trace==null) emptyList() else List(trace.length().coerceAtMost(8)){ k -> trace.optString(k).take(160) }, v.optString("chart").takeIf{it.length in 1..24000}, v.optInt("chartOffset",0).coerceIn(0,v.getString("assistant").length))
             }.takeLast(12))
         }.take(8).ifEmpty { listOf(ChatSession()) }
     }.getOrDefault(listOf(ChatSession()))
@@ -145,7 +146,7 @@ internal class NexusChatState(context: Context) {
         val a = JSONArray()
         rows.forEach { s ->
             val t = JSONArray()
-            s.turns.forEach { turn -> val trace=JSONArray(); turn.tools.forEach { trace.put(it) }; t.put(JSONObject().put("user", turn.user).put("assistant", turn.assistant).put("tools", trace).put("chart", turn.chart ?: "")) }
+            s.turns.forEach { turn -> val trace=JSONArray(); turn.tools.forEach { trace.put(it) }; t.put(JSONObject().put("user", turn.user).put("assistant", turn.assistant).put("tools", trace).put("chart", turn.chart ?: "").put("chartOffset",turn.chartOffset.coerceIn(0,turn.assistant.length))) }
             a.put(JSONObject().put("id", s.id).put("turns", t))
         }
         return a.toString()
@@ -217,7 +218,7 @@ internal class NexusChatState(context: Context) {
             else error = "Unable to save acknowledgement; request remains blocked."
         } finally { busy = false }
     }
-    fun select(id: String) { proposal = null; agentJob = null; selected = id; prefs.edit().putString("selected_session", id).apply(); sent = ""; reply = ""; prompt = ""; error = ""; stage = ""; toolTrace = emptyList(); latestChart=null; runningTool = ""; firstMs = null; totalMs = null; restored = false }
+    fun select(id: String) { proposal = null; agentJob = null; selected = id; prefs.edit().putString("selected_session", id).apply(); sent = ""; reply = ""; prompt = ""; error = ""; stage = ""; toolTrace = emptyList(); latestChart=null; latestChartOffset=0; runningTool = ""; firstMs = null; totalMs = null; restored = false }
     fun newChat() {
         val s = ChatSession()
         sessions = (listOf(s) + sessions).take(8)
@@ -234,10 +235,10 @@ internal class NexusChatState(context: Context) {
         sessions = sessions.map { if (it.id == selected) it.copy(turns = (it.turns + ChatTurn(user, answer.take(8000), tools.takeLast(8), chart?.takeIf{it.length<=24000})).takeLast(12)) else it }
         save()
     }
-    suspend fun completeJournaled(request: String, session: String, user: String, answer: String, tools: List<String> = emptyList(), chart: String? = null): Boolean {
+    suspend fun completeJournaled(request: String, session: String, user: String, answer: String, tools: List<String> = emptyList(), chart: String? = null, chartOffset: Int = 0): Boolean {
         if (!unresolvedTurn || prefs.getString(pendingTurnKey, null) != "$request:$session" ||
             sessions.none { it.id == session }) return false
-        val next = sessions.map { if (it.id == session) it.copy(turns = (it.turns + ChatTurn(user, answer.take(8000), tools.takeLast(8), chart?.takeIf{it.length<=24000})).takeLast(12)) else it }
+        val next = sessions.map { if (it.id == session) it.copy(turns = (it.turns + ChatTurn(user, answer.take(8000), tools.takeLast(8), chart?.takeIf{it.length<=24000}, chartOffset.coerceIn(0, minOf(8000,answer.length)))).takeLast(12)) else it }
         val snapshot = sessionJson(next)
         val previous = sessionJson(sessions)
         // One preference transaction: completed history and marker clearance cannot be split.
@@ -491,7 +492,7 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
         if(count>0)list.scrollToItem(count-1)
     }
     // Follow streaming only while the reader remains near the bottom.
-    LaunchedEffect(state.reply){
+    LaunchedEffect(state.reply,state.latestChart){
         if(state.busy&&state.sent.isNotBlank()&&!list.isScrollInProgress){
             val info=list.layoutInfo
             val last=info.visibleItemsInfo.lastOrNull()
@@ -530,7 +531,7 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
         state.proposal = null
         state.agentJob = null
         state.requestId = request; state.sent = prompt; state.prompt = ""; state.reply = ""; state.error = ""
-        state.toolTrace = emptyList(); state.latestChart=null; state.runningTool = ""; state.lastRoute=""; state.stage = "connecting"; state.restored = false; state.busy = true; state.firstMs = null; state.totalMs = null
+        state.toolTrace = emptyList(); state.latestChart=null; state.latestChartOffset=0; state.runningTool = ""; state.lastRoute=""; state.stage = "connecting"; state.restored = false; state.busy = true; state.firstMs = null; state.totalMs = null
         val started = SystemClock.elapsedRealtime()
         scope.launch {
             try {
@@ -544,7 +545,13 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
                 val completed = LabBridge.chat(token, body) { e ->
                     withContext(Dispatchers.Main) {
                         when(e.optString("type")) {
-                            "chart" -> { state.latestChart=e.toString().takeIf{it.length<=24000&&validatedChatChart(it)!=null} }
+                            "chart" -> {
+                                val raw = e.toString()
+                                if(raw.length<=24000&&validatedChatChart(raw)!=null){
+                                    state.latestChartOffset=state.reply.length
+                                    state.latestChart=raw
+                                }
+                            }
                             "stage" -> {
                                 state.stage = e.optString("stage")
                                 if(e.has("restored")) state.restored = e.optBoolean("restored")
@@ -570,8 +577,8 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
                 state.totalMs = SystemClock.elapsedRealtime()-started
                 state.checkpointTurn(request, session, state.reply, force = true)
                 if (completed) {
-                    if (state.completeJournaled(request, session, prompt, state.reply, state.toolTrace, state.latestChart)) {
-                        state.toolTrace=emptyList(); state.latestChart=null; state.proposal = candidate
+                    if (state.completeJournaled(request, session, prompt, state.reply, state.toolTrace, state.latestChart, state.latestChartOffset)) {
+                        state.toolTrace=emptyList(); state.latestChart=null; state.latestChartOffset=0; state.proposal = candidate
                         state.sent = ""; state.reply = ""; state.stage = "done"
                     } else {
                         state.error = tr("تعذر تأكيد حفظ الرد؛ راجع الحالة قبل إعادة الطلب","Response storage not confirmed; review before retrying.")
@@ -687,14 +694,12 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
             }
             itemsIndexed(state.current.turns){_,turn->
                 Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
-                    TurnCard(turn.user,turn.assistant,arabic,compact=compact,trace=turn.tools,copyUser={clipboard.setText(AnnotatedString(turn.user))}){clipboard.setText(AnnotatedString(ChatPresentation.displayAnswer(turn.assistant)))}
-                    turn.chart?.let{ChatCandleCard(it,arabic,compact)}
+                    TurnCard(turn.user,turn.assistant,arabic,compact=compact,trace=turn.tools,chart=turn.chart,chartOffset=turn.chartOffset,copyUser={clipboard.setText(AnnotatedString(turn.user))}){clipboard.setText(AnnotatedString(ChatPresentation.displayAnswer(turn.assistant)))}
                 }
             }
             if(state.sent.isNotBlank())item{
                 Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
-                    TurnCard(state.sent,state.reply.ifBlank{if(state.busy)status.ifBlank{tr("جارٍ المعالجة…","Working…")}else tr("لا يوجد رد مكتمل","No completed response")},arabic,streaming=state.busy,compact=compact,copyUser={clipboard.setText(AnnotatedString(state.sent))}){clipboard.setText(AnnotatedString(ChatPresentation.displayAnswer(state.reply,state.busy)))}
-                    state.latestChart?.let{ChatCandleCard(it,arabic,compact)}
+                    TurnCard(state.sent,if(state.latestChart!=null)state.reply else state.reply.ifBlank{if(state.busy)status.ifBlank{tr("جارٍ المعالجة…","Working…")}else tr("لا يوجد رد مكتمل","No completed response")},arabic,streaming=state.busy,compact=compact,chart=state.latestChart,chartOffset=state.latestChartOffset,copyUser={clipboard.setText(AnnotatedString(state.sent))}){clipboard.setText(AnnotatedString(ChatPresentation.displayAnswer(state.reply,state.busy)))}
                 }
             }
             if(state.toolTrace.isNotEmpty() || state.runningTool.isNotBlank()) item(key="live-tool-trace"){
@@ -896,8 +901,8 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
 }
 
 @Composable
-private fun TurnCard(user:String,answer:String,arabic:Boolean,streaming:Boolean=false,compact:Boolean=true,trace:List<String> = emptyList(),copyUser:()->Unit,copy:()->Unit){
-    val visible=ChatPresentation.displayAnswer(answer,streaming)
+private fun TurnCard(user:String,answer:String,arabic:Boolean,streaming:Boolean=false,compact:Boolean=true,trace:List<String> = emptyList(),chart:String?=null,chartOffset:Int=0,copyUser:()->Unit,copy:()->Unit){
+    val visible=remember(answer,streaming){ChatPresentation.displayAnswer(answer,streaming)}
     val snapshot=remember(user){ChatPresentation.isGmgnSnapshot(user)}
     val c=MaterialTheme.colorScheme
     var inspectUser by remember(user){mutableStateOf(false)}
@@ -927,8 +932,15 @@ private fun TurnCard(user:String,answer:String,arabic:Boolean,streaming:Boolean=
                     Text(if(arabic)"جارٍ الرد" else "Responding", color=c.onSurfaceVariant, style=MaterialTheme.typography.labelSmall)
                 }
             }
-            SelectionContainer{
-                NexusAnswerText(visible.ifBlank{if(arabic)"اقتراح مهمة"else "Task proposal"},compact,arabic)
+            if(chart==null){
+                SelectionContainer{
+                    NexusAnswerText(visible.ifBlank{if(arabic)"اقتراح مهمة"else "Task proposal"},compact,arabic)
+                }
+            }else{
+                val (before,after)=ChatPresentation.splitAtChart(visible,chartOffset)
+                if(before.isNotBlank())key("before-chart"){SelectionContainer{NexusAnswerText(before,compact,arabic)}}
+                key("inline-chart"){ChatCandleCard(chart,arabic,compact)}
+                if(after.isNotBlank())key("after-chart"){SelectionContainer{NexusAnswerText(after,compact,arabic)}}
             }
             if(!streaming)Row(verticalAlignment=Alignment.CenterVertically){
                 IconButton(onClick=copy,enabled=visible.isNotBlank()){Icon(Icons.Outlined.ContentCopy,if(arabic)"نسخ الرد"else "Copy answer",modifier=Modifier.size(19.dp),tint=c.onSurfaceVariant)}
