@@ -4,6 +4,7 @@ No arbitrary shell, filesystem, generic HTTP, wallet writes, or trade execution.
 The caller owns the bridge lock for the entire turn.
 """
 import json
+import re
 import time
 import shutil
 from pathlib import Path
@@ -63,6 +64,48 @@ class MarketTools:
         with self.guardian.lock:
             return not self.guardian.paused and not self.guardian.failed and self.guardian.path is not None
 
+    def shrine_read(self, args):
+        if self.shrine is None:
+            return 503, {"error":"SHRINE_LIVE_DISABLED"}
+        code,snapshot=self.shrine.handle("status",args)
+        if code!=200:return code,snapshot
+        if snapshot.get("source")!="SHRINE_LIVE":
+            return 503,{"error":"SHRINE_SOURCE_MISMATCH"}
+        monitor=next((m for m in snapshot.get("monitors",[]) if m.get("mint")==args["mint"]),None)
+        if monitor is None:
+            return 404,{"error":"SHRINE_NOT_OBSERVED","mint":args["mint"],
+                        "active":snapshot.get("active"),"stream_state":snapshot.get("stream_state"),
+                        "failure":snapshot.get("failure"),"next_step":"Start read-only observation in Shrine Live."}
+        data={k:v for k,v in snapshot.items() if k!="monitors"}
+        data.update(mint=args["mint"],frame=args["frame"],monitor=monitor)
+        return 200,data
+
+    def shrine_preflight(self, prompt, deadline):
+        """Deterministic read for explicit Shrine questions, not a model-selected action.
+        No start, GMGN query, or paper operation. Ambiguous mints remain unselected.
+        """
+        if self.shrine is None or not isinstance(prompt,str) or not re.search(r"shrine|شراين|شرين|شراين",prompt,re.I):
+            return None
+        if self.cancel.is_set() or self.clock()>=deadline or not self.allowed() or not self.admission():
+            return None
+        found=list(dict.fromkeys(x for x in re.findall(r"(?<![A-Za-z0-9])[1-9A-HJ-NP-Za-km-z]{32,44}(?![A-Za-z0-9])",prompt) if valid_mint(x)))
+        try:
+            if len(found)==1:
+                mint=found[0]
+            else:
+                code,state=self.shrine.handle("status",{})
+                if code!=200 or state.get("source")!="SHRINE_LIVE" or state.get("active") is not True:
+                    return None
+                candidates=[m for m in state.get("mints",[]) if valid_mint(m) and (not found or m in found)]
+                if len(candidates)!=1:return None
+                mint=candidates[0]
+            frame_match=re.search(r"(?<![0-9])(1|5|15|30)\s*(?:s\b|seconds?\b|ثانية|ثواني|ثوان)",prompt,re.I)
+            frame=int(frame_match.group(1)) if frame_match else 1
+            args={"mint":mint,"frame":frame}
+            return args,self.dispatch("nexus_shrine_live_read",args,deadline)
+        except (ValueError,TypeError,KeyError,OSError,RuntimeError,AttributeError):
+            return None
+
     def dispatch(self, name, args, deadline):
         self.calls += 1
         if self.calls > MAX_CALLS:
@@ -97,14 +140,7 @@ class MarketTools:
             elif name == "nexus_shrine_live_read":
                 if set(args)!={"mint","frame"} or not valid_mint(args["mint"]) or type(args["frame"]) is not int or args["frame"] not in MARKET_FRAMES:
                     raise ValueError()
-                if self.shrine is None:
-                    return response(False,{"error":"SHRINE_LIVE_DISABLED"})
-                code,snapshot=self.shrine.handle("status",args)
-                monitor=next((m for m in snapshot.get("monitors",[]) if m.get("mint")==args["mint"]),None)
-                if monitor is None:
-                    return response(False,{"error":"SHRINE_NOT_OBSERVED","active":snapshot.get("active"),"stream_state":snapshot.get("stream_state"),"failure":snapshot.get("failure"),"next_step":"Owner can start a read-only observation in Shrine Live."})
-                data={k:v for k,v in snapshot.items() if k!="monitors"}
-                data.update(mint=args["mint"],frame=args["frame"],monitor=monitor)
+                code,data=self.shrine_read(args)
             elif name == "nexus_market_snapshot":
                 if set(args) != {"mint", "frame"} or not valid_mint(args["mint"]) or type(args["frame"]) is not int or args["frame"] not in MARKET_FRAMES:
                     raise ValueError()
@@ -117,6 +153,15 @@ class MarketTools:
                     quote = snapshot.get("quote_monitor")
                     if not isinstance(quote, dict) or quote.get("mint") != mint:
                         quote = None
+                    # Older prompts may choose the paper snapshot tool for Shrine.
+                    # Only use a same-mint active independent observation if the
+                    # paper engine has no actual trade monitor. Preserve true source.
+                    if monitor is None and self.shrine is not None:
+                        shrine_code,shrine_data=self.shrine_read(args)
+                        if shrine_code==200 and shrine_data.get("active") is True:
+                            if self.cancel.is_set() or self.clock()>=deadline or not self.allowed():
+                                return response(False,{"error":"CANCELLED_OR_DENIED"})
+                            return response(True,dict(shrine_data,routed_from="nexus_market_snapshot"))
                     if monitor is None and quote is None:
                         return response(False, {"error": "NO_OBSERVATION_FOR_MINT", "mint": mint,
                             "active": snapshot.get("active"), "stream_state": snapshot.get("stream_state"),
@@ -182,7 +227,7 @@ def chart_event(name, args, result):
         chart, source, mint = data, "GMGN", data["address"]
         retrieved = data.get("retrieved_ms")
         cached = data.get("cached")
-    elif ((name == "nexus_market_snapshot" and data.get("source") == "NEXUS_MARKET") or (name == "nexus_shrine_live_read" and data.get("source") == "SHRINE_LIVE")) and data.get("mint") == args.get("mint"):
+    elif ((name == "nexus_market_snapshot" and data.get("source") == "NEXUS_MARKET") or (name in {"nexus_shrine_live_read","nexus_market_snapshot"} and data.get("source") == "SHRINE_LIVE")) and data.get("mint") == args.get("mint"):
         monitor = data.get("monitor")
         if not isinstance(monitor, dict) or monitor.get("mint") != args.get("mint"):
             return None
@@ -194,7 +239,7 @@ def chart_event(name, args, result):
     else:
         return None
     rows = chart.get("candles")
-    if not valid_mint(mint) or not isinstance(rows, list) or not 1 <= len(rows) <= 60:
+    if not valid_mint(mint) or not isinstance(rows, list) or not 0 <= len(rows) <= 60 or (not rows and not (source=="SHRINE" and isinstance(chart.get("forming"),dict))):
         return None
     keys = ("frame","step_ms","expected_count","window_start_ms","window_end_ms","missing_count","candles")
     if any(k not in chart for k in keys):
@@ -202,6 +247,8 @@ def chart_event(name, args, result):
     projected = {k:chart[k] for k in keys}
     if source == "SHRINE":
         projected["forming"] = chart.get("forming")
+        if valid_mint(chart.get("quote_mint")):
+            projected.update(quote_mint=chart["quote_mint"],volume_unit=chart.get("volume_unit"),history_volume_unit=chart.get("history_volume_unit"),coverage=chart.get("coverage"))
     event = {"type":"chart","source":source,"mint":mint,"retrieved_ms":retrieved,"cached":cached,"data":projected}
     if len(json.dumps(event, allow_nan=False).encode("utf-8")) > 24000:
         return None

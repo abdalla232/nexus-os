@@ -47,6 +47,31 @@ class ChatToolTests(unittest.TestCase):
         self.assertTrue(body(result)["monitor"]["fresh"])
         self.tools.shrine.handle.assert_called_once_with("status",{"mint":MINT,"frame":1})
         self.market.handle.assert_not_called()
+    def test_explicit_shrine_preflight_reads_exact_mint_and_frame(self):
+        self.tools.shrine=Mock()
+        self.tools.shrine.handle.return_value=(200,{"source":"SHRINE_LIVE","active":True,"monitors":[{"mint":MINT,"fresh":True}]})
+        args,result=self.tools.shrine_preflight("حلل Shrine "+MINT+" بفريم 5s",self.deadline)
+        self.assertEqual(args,{"mint":MINT,"frame":5})
+        self.assertTrue(result["success"])
+        self.market.handle.assert_not_called()
+        self.gmgn.query.assert_not_called()
+
+    def test_shrine_preflight_does_not_guess_between_two_mints(self):
+        self.tools.shrine=Mock()
+        self.tools.shrine.handle.return_value=(200,{"source":"SHRINE_LIVE","active":True,"mints":[MINT,OTHER]})
+        self.assertIsNone(self.tools.shrine_preflight("حلل Shrine",self.deadline))
+        self.tools.shrine.handle.assert_called_once_with("status",{})
+
+    def test_old_snapshot_routes_to_active_same_mint_shrine(self):
+        self.market.handle.return_value=(200,{"monitors":[],"failure":{"code":"POOL_MINT"}})
+        self.tools.shrine=Mock()
+        self.tools.shrine.handle.return_value=(200,{"source":"SHRINE_LIVE","active":True,"monitors":[{"mint":MINT,"fresh":True}]})
+        result=self.call("nexus_market_snapshot",{"mint":MINT,"frame":1})
+        self.assertTrue(result["success"])
+        self.assertEqual(body(result)["source"],"SHRINE_LIVE")
+        self.assertEqual(body(result)["routed_from"],"nexus_market_snapshot")
+        self.assertNotIn("failure",body(result))
+
     def test_gmgn_result_is_returned_without_invention(self):
         data={"source":"GMGN","action":"info","address":MINT,"retrieved_ms":123,"cached":False,"token":{"price":0.1}}
         self.gmgn.query.return_value=(200,data)
@@ -164,6 +189,20 @@ class ChartEventTests(unittest.TestCase):
         self.assertEqual(event["data"]["frame"],"1s")
         self.assertIsNone(chart_event("nexus_market_snapshot",{"mint":MINT,"frame":1},response(True,dict(data,monitor=None))))
 
+    def test_native_quote_shrine_chart_provenance(self):
+        quote="3NZ9JMVBmGAqocybic2c7LQCJScmgsAZ6vQqTDzcqmJh"
+        row={"time":60000,"open":1e-8,"high":1.1e-8,"low":1e-8,"close":1.1e-8,
+             "origin":"HISTORY","observed_seconds":1,"provider_volume":0.001}
+        chart={"frame":"1s","step_ms":1000,"expected_count":1,"window_start_ms":60000,
+               "window_end_ms":61000,"missing_count":0,"candles":[row],"forming":None,
+               "quote_mint":quote,"volume_unit":"NATIVE_QUOTE_OBSERVED_ONLY",
+               "history_volume_unit":"PROVIDER_UNSPECIFIED","coverage":"PARTIAL_SECONDS_POSSIBLE"}
+        data={"source":"SHRINE_LIVE","mint":MINT,"snapshot_ms":62000,"monitor":{"mint":MINT,"chart":chart}}
+        event=chart_event("nexus_shrine_live_read",{"mint":MINT,"frame":1},response(True,data))
+        self.assertEqual(event["data"]["quote_mint"],quote)
+        self.assertEqual(event["data"]["candles"],[row])
+        self.assertEqual(event["data"]["history_volume_unit"],"PROVIDER_UNSPECIFIED")
+
 class ProtocolFixture(unittest.TestCase):
     def test_freeform_chat_tool_result_returns_to_same_turn(self):
         import nexus_chat_v3 as bridge
@@ -182,6 +221,7 @@ class ProtocolFixture(unittest.TestCase):
         ])
         guardian=Mock(); guardian.snapshot.return_value={"ready":True,"paused":False,"allowed":{}}
         market_tools=Mock()
+        market_tools.shrine_preflight.return_value=None
         actual=response(True,{"source":"GMGN","address":MINT,"action":"info","retrieved_ms":1})
         market_tools.dispatch.return_value=actual
         events=[]

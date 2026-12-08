@@ -128,6 +128,7 @@ private fun marketLabel(value: String, arabic: Boolean): String {
     arabic: Boolean,
     initialMint: String,
     openMarket: () -> Unit,
+    openShrine: (String) -> Unit,
     openResearch: (String) -> Boolean
 ) {
     var legacy by rememberSaveable { mutableStateOf(false) }
@@ -139,7 +140,7 @@ private fun marketLabel(value: String, arabic: Boolean): String {
             modifier = Modifier.weight(1f).heightIn(min = 48.dp))
     }
     if (legacy) AutoTradePanel(state, arabic, initialMint, openMarket)
-    else LiveAutoTradePanel(state, arabic, initialMint, openMarket, openResearch)
+    else LiveAutoTradePanel(state, arabic, initialMint, openMarket, openShrine, openResearch)
 }
 
 @Composable private fun LiveAutoTradePanel(
@@ -147,6 +148,7 @@ private fun marketLabel(value: String, arabic: Boolean): String {
     arabic: Boolean,
     initialMint: String,
     openMarket: () -> Unit,
+    openShrine: (String) -> Unit,
     openResearch: (String) -> Boolean
 ) {
     fun tr(a: String, b: String) = if (arabic) a else b
@@ -457,6 +459,8 @@ private fun marketLabel(value: String, arabic: Boolean): String {
                             "Select a mint and start a paper session, or use the GMGN monitor for read-only quotes."),
                             style = MaterialTheme.typography.bodySmall)
                         if(failure!=null)Text(listOf(failure.optString("stage"),failure.optString("code")).filter{it.isNotBlank()&&it!="null"}.joinToString(" · "),color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.labelSmall)
+                        if(failure?.optString("code")=="POOL_MINT")Text(tr("المجمع قد يكون مقترناً بعملة غير SOL. الرصد المستقل يدعم التسعير الأصلي دون تنفيذ صفقات.","The pool may use a non-SOL quote. Independent observation supports native quotes without orders."),style=MaterialTheme.typography.bodySmall)
+                        OutlinedButton(enabled=validSolanaMint(fallbackMint),onClick={openShrine(fallbackMint)}){Text(tr("افتح Shrine Live · 1s","Open Shrine Live · 1s"))}
                         OutlinedButton(enabled=state.connected&&!active&&!fallbackBusy&&!busy&&validSolanaMint(fallbackMint),onClick={
                             fallbackBusy=true;fallbackError=""
                             val token=state.token
@@ -939,7 +943,9 @@ private fun autoShortMint(mint: String) = when {
     val accent = MaterialTheme.colorScheme.primary
     val low = rows.minOfOrNull { it.value("low")!! }
     val high = rows.maxOfOrNull { it.value("high")!! }
-    val maxVol = (rows.maxOfOrNull { it.value("volume_tokens") ?: 0.0 } ?: 0.0).coerceAtLeast(1e-18)
+    val nativeQuote=chart.optString("volume_unit")=="NATIVE_QUOTE_OBSERVED_ONLY"
+    val volumeKey=if(nativeQuote)"volume_quote" else "volume_tokens"
+    val maxVol = (rows.maxOfOrNull { it.value(volumeKey) ?: 0.0 } ?: 0.0).coerceAtLeast(1e-18)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         listOf("open" to "O","high" to "H","low" to "L","close" to "C").forEach { (field,label) ->
             AutoMetric(label, autoPrice(inspected?.value(field)), Modifier.weight(1f))
@@ -985,7 +991,7 @@ private fun autoShortMint(mint: String) = when {
                             val color = if (row.optLong("time")==end) raw.copy(alpha=.55f) else raw
                             drawLine(color, Offset(x,y(row.value("high")!!)), Offset(x,y(row.value("low")!!)), 1.5f)
                             drawLine(color, Offset(x,y(open)), Offset(x,if(y(open)==y(close))y(close)+1f else y(close)), (slotWidth*.65f).coerceAtLeast(1f))
-                            row.value("volume_tokens")?.takeIf { it>=0 }?.let {
+                            row.value(volumeKey)?.takeIf { it>=0 }?.let {
                                 drawLine(color.copy(alpha=.5f), Offset(x,size.height), Offset(x,size.height-(it/maxVol*size.height*.18).toFloat()), (slotWidth*.65f).coerceAtLeast(1f))
                             }
                         }
@@ -1039,6 +1045,11 @@ private fun autoShortMint(mint: String) = when {
         (if (arabic) " · فجوات " else " · gaps ") + chart.optInt("missing_count", total-1-closed.size),
         style = MaterialTheme.typography.labelSmall)
     Text(if(providerSeries) { if(arabic) "سلسلة GMGN · شموع مغلقة · وحدة السعر حسب المصدر" else "GMGN series · closed candles · provider price unit" }
+        else if(nativeQuote) {
+            val q=chart.optString("quote_mint")
+            val unit=if(q=="So11111111111111111111111111111111111111112")"SOL"else if(validSolanaMint(q))q.take(6)+"…"+q.takeLast(4)else "—"
+            if(arabic)"$unit / رمز · حجم الصفقات المرصودة فقط · التاريخ دون حجم مرسوم · تغطية جزئية ممكنة" else "$unit / token · observed quote volume only · history volume hidden · partial coverage possible"
+        }
         else if (arabic) "SOL · حجم بالرمز · الشمعة الحالية مؤقتة · الخط المتقطع VWAP إن توفر"
         else "SOL · token volume · forming candle provisional · dashed VWAP when in range",
         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
