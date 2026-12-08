@@ -8,9 +8,10 @@ import urllib.request
 
 MAX_BYTES = 64 * 1024
 COMPONENT = r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}"
+PATH_COMPONENT = r"(?:[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}|\.[A-Za-z0-9_][A-Za-z0-9_.-]{0,98})"
 SOURCE = re.compile(
     rf"https://github\.com/({COMPONENT})/({COMPONENT})/blob/([0-9a-f]{{40}})/"
-    rf"((?:{COMPONENT}/){{0,12}}SKILL\.md)\Z"
+    rf"((?:{PATH_COMPONENT}/){{0,12}}SKILL\.md)\Z"
 )
 
 
