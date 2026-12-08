@@ -93,6 +93,7 @@ internal class NexusChatState(context: Context) {
     var token by mutableStateOf("")
     var prompt by mutableStateOf("")
     var skillInstallUrl by mutableStateOf<String?>(null)
+    var skillSuggestedKey by mutableStateOf<String?>(null)
     var attachment by mutableStateOf<ChatAttachment?>(null)
     var attachmentLoading by mutableStateOf(false)
     var reply by mutableStateOf("")
@@ -461,6 +462,20 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
     val list = rememberLazyListState()
     val clipboard = LocalClipboardManager.current
     val attachmentContext=LocalContext.current.applicationContext
+    var skillCandidates by remember{mutableStateOf<List<SkillRouteCandidate>>(emptyList())}
+    var suggestedSkills by remember{mutableStateOf<List<SkillRouteCandidate>>(emptyList())}
+    LaunchedEffect(Unit){
+        try{skillCandidates=withContext(Dispatchers.IO){InstalledSkillStore(attachmentContext).load().map{SkillRouteCandidate(it.key,it.name,it.description,it.enabled)}}}
+        catch(e:CancellationException){throw e}
+        catch(_:Exception){skillCandidates=emptyList()}
+    }
+    LaunchedEffect(state.prompt,skillCandidates,state.attachment,state.selected){
+        suggestedSkills=emptyList()
+        if(state.attachment==null&&state.prompt.isNotBlank()){
+            delay(350)
+            suggestedSkills=SkillRouting.rank(state.prompt,skillCandidates)
+        }
+    }
     var pickerOwner by rememberSaveable { mutableStateOf<String?>(null) }
     val attachmentPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
         val owner=pickerOwner;pickerOwner=null
@@ -800,6 +815,15 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
         }
         if(memorySuggestion!=null&&!state.unresolvedTurn&&state.sent.isBlank()){
             TextButton(enabled=idle,onClick={smartMemoryDraft=state.prompt}){Text(tr("اقتراح حفظ في الذاكرة","Suggested memory to save"),style=MaterialTheme.typography.labelMedium)}
+        }
+        if(suggestedSkills.isNotEmpty()&&!state.unresolvedTurn&&state.attachment==null&&state.prompt.isNotBlank()){
+            Row(Modifier.fillMaxWidth().padding(horizontal=4.dp),verticalAlignment=Alignment.CenterVertically){
+                Text(tr("مهارة مقترحة","Suggested skill"),style=MaterialTheme.typography.labelSmall)
+                TextButton(enabled=idle&&!state.attachmentLoading,onClick={
+                    state.skillSuggestedKey=suggestedSkills.firstOrNull()?.key
+                    openModule("skills")
+                },modifier=Modifier.weight(1f)){Text(suggestedSkills.first().name,maxLines=1,overflow=TextOverflow.Ellipsis)}
+            }
         }
         if(state.attachmentLoading)LinearProgressIndicator(Modifier.fillMaxWidth())
         state.attachment?.let{file->
