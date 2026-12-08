@@ -475,6 +475,9 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
             }
         }
     }
+    var smartMemoryDraft by remember(state.selected) { mutableStateOf<String?>(null) }
+    val lastOwnerMessage=state.current.turns.lastOrNull()?.user.orEmpty()
+    val memorySuggestion=remember(lastOwnerMessage){AutomaticMemoryRules.suggest(lastOwnerMessage)}
     var settings by remember { mutableStateOf(false) }
     var connectionDialog by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
@@ -683,6 +686,7 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
                         DropdownMenuItem(text={Text(tr("الملفات والاختبارات في Forge","Files & tests in Forge"))},onClick={menu=false;forgeEvidence=true})
                         DropdownMenuItem(text={Text(tr("سجل المهام ونتائجها","Job history & results"))},onClick={menu=false;openModule("jobs")})
                         DropdownMenuItem(text={Text(tr("ذاكرة المشاريع","Project Memory"))},onClick={menu=false;openModule("memory")})
+                        DropdownMenuItem(text={Text(tr("الذاكرة الذكية","Smart memory"))},onClick={menu=false;smartMemoryDraft=state.prompt})
                         DropdownMenuItem(text={Text(if(compact)tr("عرض مريح أكبر","Comfortable view")else tr("عرض مدمج","Compact view"))},onClick={state.updateChatDensity(!compact);menu=false})
                         HorizontalDivider()
                         DropdownMenuItem(text={Text(tr("الرئيسية","Home"))},onClick={menu=false;onHome()})
@@ -791,6 +795,9 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
         if(!state.connected){
             TextButton(onClick={connectionDialog=true},enabled=idle,modifier=Modifier.align(Alignment.CenterHorizontally)){Text(tr("ربط المحرك لإرسال الرسائل","Connect engine to send"))}
         }
+        if(memorySuggestion!=null&&!state.unresolvedTurn&&state.sent.isBlank()){
+            TextButton(enabled=idle,onClick={smartMemoryDraft=state.prompt}){Text(tr("اقتراح حفظ في الذاكرة","Suggested memory to save"),style=MaterialTheme.typography.labelMedium)}
+        }
         if(state.attachmentLoading)LinearProgressIndicator(Modifier.fillMaxWidth())
         state.attachment?.let{file->
             Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically){
@@ -830,6 +837,13 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
                 }
             }
         }
+    }
+    smartMemoryDraft?.let{original->
+        AutomaticMemoryDialog(arabic,original,memorySuggestion,
+            canInsert=idle&&!state.unresolvedTurn&&!state.attachmentLoading&&state.attachment==null&&state.prompt==original,
+            insert={next->
+                if(!state.busy&&!state.agentBusy&&!state.unresolvedTurn&&!state.attachmentLoading&&state.attachment==null&&state.prompt==original){state.prompt=next;true}else false
+            },close={smartMemoryDraft=null})
     }
     pendingShrine?.let{mints->AlertDialog(onDismissRequest={pendingShrine=null},title={Text("Shrine Live")},text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
         mints.forEach{TechnicalText(it)}
