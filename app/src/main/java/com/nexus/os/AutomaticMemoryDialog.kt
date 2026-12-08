@@ -31,9 +31,14 @@ internal fun AutomaticMemoryDialog(
     var kind by remember(candidate){mutableStateOf(candidate?.kind?:"FACT")}
     var expanded by remember{mutableStateOf(false)}
     val spaces=remember(rows){rows.map{it.workspace}.distinct().sorted()}
-    val ranked=remember(rows,workspace,currentDraft){AutomaticMemoryRules.relevant(rows,workspace,currentDraft)}
-    var selected by remember(ranked){mutableStateOf(ranked.map{it.id}.toSet())}
-    val preview=remember(rows,workspace,selected){ProjectMemoryRules.context(rows,workspace,selected)}
+    var searchOverride by remember(workspace){mutableStateOf("")}
+    var filter by remember(workspace){mutableStateOf<String?>(null)}
+    var filterOpen by remember{mutableStateOf(false)}
+    val query=searchOverride.ifBlank{currentDraft}
+    val ranked=remember(rows,workspace,query,filter){AutomaticMemoryRules.ranked(rows,workspace,query,filter)}
+    var selected by remember(ranked,workspace,query,filter){mutableStateOf(emptySet<String>())}
+    val packed=remember(ranked,workspace,selected,currentDraft){AutomaticMemoryRules.reviewContext(ranked,workspace,selected,currentDraft)}
+    val preview=packed.text
     val duplicate=remember(rows,workspace,note){AutomaticMemoryRules.duplicate(rows,workspace,note)}
     val valid=ProjectMemoryRules.validWorkspace(workspace)
     LaunchedEffect(store){
@@ -92,14 +97,31 @@ internal fun AutomaticMemoryDialog(
                 }
                 if(ready&&valid){
                     Text(tr("السياق المقترح للمسودة","Suggested draft context"),style=MaterialTheme.typography.titleSmall)
-                    if(currentDraft.isBlank())Text(tr("اكتب سؤالاً في المحادثة أولاً للاسترجاع.","Write a chat question first to retrieve context."),style=MaterialTheme.typography.bodySmall)
-                    else if(ranked.isEmpty())Text(tr("لا توجد ذاكرة مطابقة في هذا المشروع.","No relevant memory in this workspace."),style=MaterialTheme.typography.bodySmall)
-                    ranked.forEach{fact->
-                        Row(verticalAlignment=Alignment.CenterVertically){
-                            Checkbox(checked=fact.id in selected,enabled=!busy,onCheckedChange={checked->selected=if(checked)selected+fact.id else selected-fact.id})
-                            Text(fact.text,Modifier.weight(1f),style=MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(searchOverride,{searchOverride=it.take(400)},label={Text(tr("بحث مخصص اختياري","Optional search override"))},singleLine=true,enabled=!busy,modifier=Modifier.fillMaxWidth())
+                    Text(tr("البحث محلي ولا يغير مسودة المحادثة.","Search is local and does not change your chat draft."),style=MaterialTheme.typography.bodySmall)
+                    Box{
+                        TextButton(onClick={filterOpen=true},enabled=!busy){Text(tr("التصنيف: ","Category: ")+(filter?:tr("الكل","All")))}
+                        DropdownMenu(expanded=filterOpen,onDismissRequest={filterOpen=false}){
+                            DropdownMenuItem(text={Text(tr("الكل","All"))},onClick={filter=null;filterOpen=false})
+                            ProjectMemoryRules.kinds.forEach{k->DropdownMenuItem(text={Text(k)},onClick={filter=k;filterOpen=false})}
                         }
                     }
+                    if(currentDraft.isBlank())Text(tr("يمكن البحث هنا؛ اكتب مسودة قبل إضافة السياق.","Search here; write a draft before appending context."),style=MaterialTheme.typography.bodySmall)
+                    if(ranked.isEmpty())Text(tr("لا توجد ذاكرة مطابقة في هذا المشروع.","No relevant memory in this workspace."),style=MaterialTheme.typography.bodySmall)
+                    else TextButton(enabled=!busy,onClick={selected=ranked.take(4).map{it.fact.id}.toSet()}){Text(tr("اختيار أفضل النتائج","Select top matches"))}
+                    ranked.forEach{match->
+                        val fact=match.fact
+                        Row(verticalAlignment=Alignment.CenterVertically){
+                            Checkbox(checked=fact.id in selected,enabled=!busy&&(fact.id in selected||selected.size<4),onCheckedChange={checked->selected=if(checked)selected+fact.id else selected-fact.id})
+                            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){
+                                Text(fact.kind,style=MaterialTheme.typography.labelSmall)
+                                Text(fact.text,style=MaterialTheme.typography.bodySmall)
+                                Text(tr("كلمات مطابقة: ","Matched terms: ")+match.matched.take(6).joinToString(" · "),style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                    }
+                    Text(tr("المحدد: ","Selected: ")+selected.size+"/4 · "+tr("في المعاينة: ","In preview: ")+packed.included.size,style=MaterialTheme.typography.labelMedium)
+                    if(packed.omitted>0)Text(tr("لم تُدرج بعض السجلات بسبب حدود السياق أو المسودة؛ راجع المعاينة.","Some selected records were not included due to context or draft limits; review the preview."),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.error)
                     if(preview.isNotBlank()){
                         Text(tr("النص الذي سيضاف إلى مسودتك (قد يصل إلى مزود النموذج عند إرسالها):","Exact text to append to your draft (may reach the model provider when sent):"),style=MaterialTheme.typography.labelMedium)
                         Text(preview,style=MaterialTheme.typography.bodySmall)
