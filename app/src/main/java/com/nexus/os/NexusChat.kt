@@ -631,6 +631,7 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
                         DropdownMenuItem(text={Text(tr("الأدوات والمهارات","Tools & skills"))},onClick={menu=false;tools=true})
                         DropdownMenuItem(text={Text(tr("الملفات والاختبارات في Forge","Files & tests in Forge"))},onClick={menu=false;forgeEvidence=true})
                         DropdownMenuItem(text={Text(tr("سجل المهام ونتائجها","Job history & results"))},onClick={menu=false;openModule("jobs")})
+                        DropdownMenuItem(text={Text(tr("ذاكرة المشاريع","Project Memory"))},onClick={menu=false;openModule("memory")})
                         DropdownMenuItem(text={Text(if(compact)tr("عرض مريح أكبر","Comfortable view")else tr("عرض مدمج","Compact view"))},onClick={state.updateChatDensity(!compact);menu=false})
                         HorizontalDivider()
                         DropdownMenuItem(text={Text(tr("الرئيسية","Home"))},onClick={menu=false;onHome()})
