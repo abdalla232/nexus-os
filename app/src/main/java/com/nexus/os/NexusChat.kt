@@ -94,6 +94,7 @@ internal class NexusChatState(context: Context) {
     var prompt by mutableStateOf("")
     var skillInstallUrl by mutableStateOf<String?>(null)
     var skillSuggestedKey by mutableStateOf<String?>(null)
+    var skillRunId by mutableStateOf<String?>(null)
     var attachment by mutableStateOf<ChatAttachment?>(null)
     var attachmentLoading by mutableStateOf(false)
     var reply by mutableStateOf("")
@@ -550,6 +551,8 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
         val attachment=state.attachment
         val prompt = state.prompt.trim().ifBlank{if(attachment!=null)tr("حلل المرفق المرسل.","Analyze the selected attachment.")else ""}
         if (prompt.isBlank() || state.busy || state.agentBusy || state.attachmentLoading || !state.connected) return
+        val runId=if(attachment==null&&!state.unresolvedTurn)Regex("^/skill run ([a-z0-9][a-z0-9-]{0,39})$").matchEntire(prompt)?.groupValues?.get(1)else null
+        if(runId!=null){state.skillRunId=runId;state.prompt="";openModule("skills");return}
         val skillUrl=if(attachment==null&&!state.unresolvedTurn)SkillInstallRules.requestedUrl(prompt)else null
         if(skillUrl!=null){state.skillInstallUrl=skillUrl;state.prompt="";openModule("skills");return}
         if(attachment!=null&&state.localOnly){state.error=tr("فعّل Codex لإرسال المرفقات.","Enable Codex to send attachments.");return}
