@@ -104,6 +104,10 @@ internal class NexusChatState(context: Context) {
     var requestId by mutableStateOf("")
     // Metadata only: no prompt, credentials, or tool payload in the interruption marker.
     private val pendingTurnKey = "pending_chat_turn_v1"
+    private val pendingPreviewKey = "pending_chat_preview_v1"
+    private var lastPreviewAt = 0L
+    var interruptedPreview by mutableStateOf(loadInterruptedPreview())
+        private set
     var unresolvedTurn by mutableStateOf(prefs.contains(pendingTurnKey))
         private set
     var reconciliationStatus by mutableStateOf("UNCHECKED")
@@ -116,6 +120,12 @@ internal class NexusChatState(context: Context) {
     var chatMissionMint by mutableStateOf("")
     var chatMissionSnapshot by mutableStateOf<JSONObject?>(null)
     var chatMissionRenew by mutableStateOf(false)
+    private fun loadInterruptedPreview(): String = runCatching {
+        val marker = prefs.all[pendingTurnKey] as? String ?: return@runCatching ""
+        val saved = JSONObject(prefs.getString(pendingPreviewKey, "") ?: "")
+        val text = saved.getString("text")
+        if (saved.getString("marker") == marker && text.length <= 8000) text else ""
+    }.getOrDefault("")
     private fun load(): List<ChatSession> = runCatching {
         val a = JSONArray(prefs.getString("sessions", "[]") ?: "[]")
         List(a.length()) { i ->
@@ -145,11 +155,34 @@ internal class NexusChatState(context: Context) {
         if (unresolvedTurn || sessions.none { it.id == session }) return false
         unresolvedTurn = true
         reconciliationStatus = "UNCHECKED"
+        interruptedPreview = ""
+        lastPreviewAt = 0L
         val snapshot = sessionJson(sessions)
         return withContext(Dispatchers.IO) {
             prefs.edit().putString("sessions", snapshot).putString("selected_session", session)
-                .putString(pendingTurnKey, "$request:$session").commit()
+                .putString(pendingTurnKey, "$request:$session").remove(pendingPreviewKey).commit()
         }
+    }
+    // Private local preview only; not a completed turn and never included in model history.
+    suspend fun checkpointTurn(request: String, session: String, answer: String, force: Boolean = false) {
+        val marker = "$request:$session"
+        if (!unresolvedTurn || prefs.all[pendingTurnKey] != marker) return
+        val text = answer.take(8000)
+        if (text.isEmpty() || text == interruptedPreview) return
+        val now = SystemClock.elapsedRealtime()
+        if (!force && lastPreviewAt != 0L && now - lastPreviewAt < 2000L) return
+        lastPreviewAt = now
+        val saved = JSONObject().put("marker", marker).put("text", text).toString()
+        try {
+            val ok = withContext(Dispatchers.IO) {
+                val previous = prefs.getString(pendingPreviewKey, null)
+                val committed = prefs.edit().putString(pendingPreviewKey, saved).commit()
+                if (!committed) prefs.edit().putString(pendingPreviewKey, previous).commit()
+                committed
+            }
+            if (ok) interruptedPreview = text
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { /* Preview failure does not authorize replay or stop streaming. */ }
     }
     suspend fun reconcileInterruptedTurn() {
         if (busy || agentBusy || !unresolvedTurn || !connected) return
@@ -172,11 +205,12 @@ internal class NexusChatState(context: Context) {
         try {
             val ok = withContext(Dispatchers.IO) {
                 val marker = prefs.all[pendingTurnKey] as? String ?: "unresolved"
-                val committed = prefs.edit().remove(pendingTurnKey).commit()
-                if (!committed) prefs.edit().putString(pendingTurnKey, marker).commit()
+                val preview = prefs.getString(pendingPreviewKey, null)
+                val committed = prefs.edit().remove(pendingTurnKey).remove(pendingPreviewKey).commit()
+                if (!committed) prefs.edit().putString(pendingTurnKey, marker).putString(pendingPreviewKey, preview).commit()
                 committed
             }
-            if (ok) { unresolvedTurn = false; reconciliationStatus = "UNCHECKED"; error = "" }
+            if (ok) { unresolvedTurn = false; interruptedPreview = ""; reconciliationStatus = "UNCHECKED"; error = "" }
             else error = "Unable to save acknowledgement; request remains blocked."
         } finally { busy = false }
     }
@@ -205,15 +239,16 @@ internal class NexusChatState(context: Context) {
         val previous = sessionJson(sessions)
         // One preference transaction: completed history and marker clearance cannot be split.
         val ok = withContext(Dispatchers.IO) {
-            val committed = prefs.edit().putString("sessions", snapshot).remove(pendingTurnKey).commit()
+            val preview = prefs.getString(pendingPreviewKey, null)
+            val committed = prefs.edit().putString("sessions", snapshot).remove(pendingTurnKey).remove(pendingPreviewKey).commit()
             if (!committed) {
                 // SharedPreferences can change its in-memory map even when disk commit fails.
                 // Restore the conservative marker and prior history before any later edit.
-                prefs.edit().putString("sessions", previous).putString(pendingTurnKey, "$request:$session").commit()
+                prefs.edit().putString("sessions", previous).putString(pendingTurnKey, "$request:$session").putString(pendingPreviewKey, preview).commit()
             }
             committed
         }
-        if (ok) { sessions = next; unresolvedTurn = false; reconciliationStatus = "UNCHECKED" }
+        if (ok) { sessions = next; unresolvedTurn = false; interruptedPreview = ""; reconciliationStatus = "UNCHECKED" }
         return ok
     }
     fun reloadRecoveredChats() {
@@ -523,11 +558,13 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
                             "delta" -> {
                                 if (state.firstMs == null) state.firstMs = SystemClock.elapsedRealtime()-started
                                 state.stage = "receiving"; state.reply += e.getString("text")
+                                state.checkpointTurn(request, session, state.reply)
                             }
                         }
                     }
                 }
                 state.totalMs = SystemClock.elapsedRealtime()-started
+                state.checkpointTurn(request, session, state.reply, force = true)
                 if (completed) {
                     if (state.completeJournaled(request, session, prompt, state.reply, state.toolTrace, state.latestChart)) {
                         state.toolTrace=emptyList(); state.latestChart=null; state.proposal = candidate
@@ -538,7 +575,7 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
                     }
                 } else { state.stage = "stopped"; state.prompt = prompt }
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { state.error = e.message ?: "Bridge error"; state.prompt = prompt; state.stage = "failed" }
+            catch (e: Exception) { state.checkpointTurn(request, session, state.reply, force = true); state.error = e.message ?: "Bridge error"; state.prompt = prompt; state.stage = "failed" }
             finally { state.busy = false; state.stopping = false; state.runningTool = "" }
         }
     }
@@ -615,6 +652,13 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
                         else -> tr("لم تُفحص حالة المحرك بعد","Bridge status not checked")
                     }
                     Text(statusLabel, style=MaterialTheme.typography.bodySmall)
+                    if(state.interruptedPreview.isNotEmpty()){
+                        Text(tr("آخر جزء محفوظ محلياً — ليس رداً مكتملاً","Last locally saved preview — not a completed reply"),style=MaterialTheme.typography.labelMedium)
+                        Text(state.interruptedPreview,maxLines=3,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.bodySmall)
+                        TextButton(onClick={clipboard.setText(AnnotatedString(state.interruptedPreview))}){
+                            Text(tr("نسخ الجزء المحفوظ","Copy saved preview"))
+                        }
+                    }
                     TextButton(enabled=state.connected,onClick={scope.launch{state.reconcileInterruptedTurn()}}){
                         Text(tr("فحص حالة الطلب في Termux","Check request status in Termux"))
                     }
