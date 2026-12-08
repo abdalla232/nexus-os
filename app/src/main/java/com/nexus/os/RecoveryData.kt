@@ -8,8 +8,9 @@ import java.util.UUID
 
 internal object RecoveryData {
     const val MAX_BYTES = 8 * 1024 * 1024
-    private const val FORMAT = "nexus-data-v2"
+    private const val FORMAT = "nexus-data-v3"
     private const val LEGACY_FORMAT = "nexus-data-v1"
+    private const val CHART_FORMAT = "nexus-data-v2"
     private fun hash(s:String)=MessageDigest.getInstance("SHA-256")
         .digest(s.toByteArray(Charsets.UTF_8)).joinToString(""){"%02x".format(it.toInt() and 255)}
     private fun keys(j:JSONObject,vararg names:String){
@@ -52,7 +53,7 @@ internal object RecoveryData {
             for(n in 0 until turns.length()){
                 val t=turns.getJSONObject(n)
                 val fields=t.keys().asSequence().toSet()
-                require(fields==setOf("user","assistant") || fields==setOf("user","assistant","tools","chart")){"Unexpected chat fields"}
+                require(fields==setOf("user","assistant") || fields==setOf("user","assistant","tools","chart") || fields==setOf("user","assistant","tools","chart","chartOffset")){"Unexpected chat fields"}
                 string(t,"user",4000);string(t,"assistant",8000)
                 if(t.has("tools")){
                     val trace=t.getJSONArray("tools")
@@ -63,6 +64,10 @@ internal object RecoveryData {
                     }
                     val chart=string(t,"chart",24000)
                     require(chart.isEmpty() || validatedChatChart(chart)!=null){"Invalid chat chart"}
+                    if(t.has("chartOffset")){
+                        val offset=t.get("chartOffset")
+                        require(offset is Int && offset in 0..t.getString("assistant").length){"Invalid chart position"}
+                    }
                 }
             }
         }
@@ -81,7 +86,7 @@ internal object RecoveryData {
     fun decode(raw:String):Snapshot{
         require(raw.toByteArray(Charsets.UTF_8).size<=MAX_BYTES){"Backup exceeds limit"}
         val j=JSONObject(raw);keys(j,"format","payload","sha256")
-        require(string(j,"format",32) in setOf(FORMAT,LEGACY_FORMAT)){"Unsupported backup format"}
+        require(string(j,"format",32) in setOf(FORMAT,LEGACY_FORMAT,CHART_FORMAT)){"Unsupported backup format"}
         val s=validate(string(j,"payload",MAX_BYTES))
         require(s.digest==string(j,"sha256",64)){"Backup checksum mismatch"}
         return s

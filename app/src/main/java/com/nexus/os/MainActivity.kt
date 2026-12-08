@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
 import android.os.Bundle
+import android.os.PowerManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
@@ -110,6 +111,7 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
     var compact by remember { mutableStateOf(prefs.getBoolean("experience_compact",true)) }
     var showClock by remember { mutableStateOf(prefs.getBoolean("experience_clock",true)) }
     var showWidgets by remember { mutableStateOf(prefs.getBoolean("experience_widgets",true)) }
+    var highRefresh by remember { mutableStateOf(prefs.getBoolean("experience_high_refresh",false)) }
     var dexMint by rememberSaveable { mutableStateOf("") }
     var paperMint by rememberSaveable { mutableStateOf("") }
     var autoMint by rememberSaveable { mutableStateOf("") }
@@ -133,6 +135,23 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
         val observer=LifecycleEventObserver{_,_->resumed=lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)}
         lifecycle.addObserver(observer)
         onDispose{lifecycle.removeObserver(observer)}
+    }
+    // A window-local preference only; Android retains final refresh/thermal policy.
+    LaunchedEffect(resumed,highRefresh){
+        val activity=ctx as? Activity ?: return@LaunchedEffect
+        val power=activity.getSystemService(PowerManager::class.java)
+        @Suppress("DEPRECATION")
+        val display=activity.windowManager.defaultDisplay
+        val mode=display.mode
+        val preferred=if(resumed&&highRefresh&&power?.isPowerSaveMode!=true)
+            display.supportedModes.filter{it.physicalWidth==mode.physicalWidth&&it.physicalHeight==mode.physicalHeight&&it.refreshRate<=120.5f}
+                .maxOfOrNull{it.refreshRate} ?: 0f
+            else 0f
+        val params=activity.window.attributes
+        if(params.preferredRefreshRate!=preferred){
+            params.preferredRefreshRate=preferred
+            activity.window.attributes=params
+        }
     }
     LaunchedEffect(resumed,bridge.keepAlive,bridge.wantsConnection){
         if(!bridge.keepAlive||!bridge.wantsConnection) NexusConnectionService.stop(ctx)
@@ -221,6 +240,15 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                                 {compact=it;prefs.edit().putBoolean("experience_compact",it).apply()},
                                 {showClock=it;prefs.edit().putBoolean("experience_clock",it).apply()},
                                 {showWidgets=it;prefs.edit().putBoolean("experience_widgets",it).apply()})
+                            }
+                            Glass(Modifier.fillMaxWidth()) {
+                                Row(verticalAlignment=Alignment.CenterVertically){
+                                    Column(Modifier.weight(1f)){
+                                        Text(tr("سلاسة أعلى للشاشة","High refresh preference"))
+                                        Text(tr("حتى 120Hz حسب الشاشة وإعدادات النظام؛ قد يزيد استهلاك الطاقة.","Up to 120 Hz where supported; Android decides actual rate. May use more power."),style=MaterialTheme.typography.bodySmall)
+                                    }
+                                    Switch(highRefresh,{highRefresh=it;prefs.edit().putBoolean("experience_high_refresh",it).apply()})
+                                }
                             }
                             NexusSection(tr("النظام","System"))
                             ModuleRow("activity",tr("النشاط والإشعارات","Activity and notifications"),tr("حالة المحركات والمهام","Engine and task status"),Icons.Outlined.Notifications){navigate("activity")}
