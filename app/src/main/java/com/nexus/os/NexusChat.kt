@@ -7,6 +7,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.Image
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.window.Dialog
@@ -368,13 +371,14 @@ private object LabBridge {
         c.outputStream.use { it.write(bytes) }
         check(c.responseCode == 200) { "Bridge HTTP " + c.responseCode }
     }
-    suspend fun health(token:String)=withContext(Dispatchers.IO){
+    suspend fun health(token:String,requireAttachments:Boolean=false)=withContext(Dispatchers.IO){
         val c=connection("/health",token)
         try{
             c.readTimeout=3000
             check(c.responseCode==200){"Bridge HTTP "+c.responseCode}
             val info=JSONObject(c.inputStream.bufferedReader().use{it.readText()})
             check(info.optString("service")=="nexus-lab-v2"&&info.optBoolean("local_only_supported")){"Update Nexus bridge to Build 43"}
+            if(requireAttachments)check(info.optBoolean("chat_attachments_v1")){"Update the Termux bridge to support attachments"}
         }finally{c.disconnect()}
     }
     suspend fun models(token: String): List<ChatModel> = withContext(Dispatchers.IO) {
@@ -456,15 +460,15 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
     val list = rememberLazyListState()
     val clipboard = LocalClipboardManager.current
     val attachmentContext=LocalContext.current.applicationContext
-    var pickerOwner by remember { mutableStateOf<String?>(null) }
+    var pickerOwner by rememberSaveable { mutableStateOf<String?>(null) }
     val attachmentPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
         val owner=pickerOwner;pickerOwner=null
-        if(uri!=null&&owner==state.selected&&!state.attachmentLoading){
+        if(uri!=null&&owner==state.selected&&!state.attachmentLoading&&!state.unresolvedTurn&&!state.agentBusy&&(!state.busy||state.connectionRefreshing)){
             state.attachmentLoading=true
             scope.launch{
                 try{
                     val picked=withContext(Dispatchers.IO){ChatAttachmentReader.read(attachmentContext,uri)}
-                    if(state.selected==owner){state.attachment=picked;state.error=""}
+                    if(state.selected==owner&&!state.unresolvedTurn&&!state.agentBusy&&(!state.busy||state.connectionRefreshing)){state.attachment=picked;state.error=""}
                 }catch(e:CancellationException){throw e}
                 catch(_:Exception){state.error=tr("تعذر قراءة المرفق. اختر JPG أو PNG أو ملف UTF-8 ضمن الحجم المسموح.","Cannot read attachment. Select a supported JPG, PNG or UTF-8 file within limits.")}
                 finally{state.attachmentLoading=false}
@@ -561,15 +565,25 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
         val started = SystemClock.elapsedRealtime()
         scope.launch {
             try {
+                if(attachment!=null){
+                    // Confirm the matching bridge before recording an in-flight turn.
+                    // Failed preflight leaves the draft intact and sends no chat request.
+                    try{
+                        LabBridge.health(token,requireAttachments=true)
+                        val encoded=withContext(Dispatchers.IO){attachment.json()}
+                        body.put("attachment",encoded)
+                    }catch(e:CancellationException){throw e}
+                    catch(_:Exception){
+                        state.prompt=prompt;state.sent="";state.stage="failed"
+                        state.error=tr("لم يُرسل المرفق. تحقق من تشغيل السيرفر المحدث ثم أعد المحاولة.","Attachment not sent. Check the updated bridge and try again.")
+                        return@launch
+                    }
+                }
                 if (!state.beginTurn(request, session)) {
                     state.error = tr("تعذر حفظ حالة الطلب؛ لم يُرسل","Could not persist request state; not sent.")
                     state.prompt = prompt
                     state.stage = "failed"
                     return@launch
-                }
-                if(attachment!=null){
-                    val encoded=withContext(Dispatchers.IO){attachment.json()}
-                    body.put("attachment",encoded)
                 }
                 var candidate: AgentProposal? = null
                 val completed = LabBridge.chat(token, body) { e ->
@@ -780,7 +794,9 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
         if(state.attachmentLoading)LinearProgressIndicator(Modifier.fillMaxWidth())
         state.attachment?.let{file->
             Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically){
-                Icon(Icons.Outlined.AttachFile,null,tint=c.primary)
+                val thumb=file.thumbnail
+                if(thumb!=null)Image(thumb,contentDescription=tr("معاينة الصورة","Image preview"),modifier=Modifier.size(48.dp),contentScale=ContentScale.Fit)
+                else Icon(Icons.Outlined.AttachFile,null,tint=c.primary)
                 Column(Modifier.weight(1f).padding(horizontal=8.dp)){
                     Text(file.name,maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.labelLarge)
                     Text(tr("سيُرسل إلى Codex عند الإرسال","Sent to Codex on Send")+" · "+((file.bytes.size+1023)/1024)+" KB",style=MaterialTheme.typography.bodySmall)
