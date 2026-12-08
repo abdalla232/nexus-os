@@ -16,6 +16,13 @@ internal object ChatPresentation {
         if (!isGmgnSnapshot(value)) return null
         return Regex(""""action"\s*:\s*"([a-zA-Z0-9_-]{1,40})"""").find(value.substringAfter("\n"))?.groupValues?.get(1)
     }
+    // The stream flushes text before chart events. Keep that offset in completed history.
+    // Older turns have no offset; display their chart before analysis.
+    fun splitAtChart(text: String, offset: Int): Pair<String,String> {
+        var index=offset.coerceIn(0,text.length)
+        if(index>0 && index<text.length && Character.isHighSurrogate(text[index-1]) && Character.isLowSurrogate(text[index])) index--
+        return text.substring(0,index) to text.substring(index)
+    }
     fun displayAnswer(raw: String, streaming: Boolean = false): String {
         val tail = raw.trimEnd()
         val last = tail.substringAfterLast('\n').trimEnd('\r')
