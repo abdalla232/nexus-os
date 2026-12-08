@@ -9,7 +9,8 @@ import java.util.UUID
 internal class ProjectMemoryStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("nexus_project_memory_v1", Context.MODE_PRIVATE)
     private val key = "facts"
-    fun load(): List<ProjectFact> {
+    private companion object { val lock=Any() }
+    fun load(): List<ProjectFact> = synchronized(lock) {
         val raw = prefs.getString(key, "[]") ?: error("Memory unavailable")
         require(raw.length <= 512000) { "Memory exceeds size limit" }
         val a = JSONArray(raw)
@@ -20,9 +21,9 @@ internal class ProjectMemoryStore(context: Context) {
             ProjectFact(j.getString("id"), j.getString("workspace"), j.getString("kind"), j.getString("text"), j.getLong("updatedMs"))
         }
         require(rows.all(ProjectMemoryRules::validFact) && rows.map { it.id }.distinct().size == rows.size) { "Invalid memory data" }
-        return rows
+        rows
     }
-    fun save(expected: List<ProjectFact>, next: List<ProjectFact>) {
+    fun save(expected: List<ProjectFact>, next: List<ProjectFact>) = synchronized(lock) {
         check(load() == expected) { "Memory changed; reopen the screen" }
         require(next.size <= ProjectMemoryRules.MAX_FACTS && next.all(ProjectMemoryRules::validFact))
         require(next.map { it.id }.distinct().size == next.size)
