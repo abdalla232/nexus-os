@@ -17,10 +17,10 @@ BUILDER=Path.home()/"nexus-builder"
 HARNESS=Path(__file__).resolve().with_name("ForgeChatContract.kt")
 EXPECTED="KOTLIN_CONTRACT_PASS 23"
 
-def verified_candidate(cid,base=BASE):
+def verified_candidate(cid,base=BASE,*,persist=True):
     if not isinstance(cid,str) or not ID.fullmatch(cid) or Path(base).is_symlink():
         raise ValueError("Invalid candidate")
-    data=inspect_candidate(cid,base)
+    data=inspect_candidate(cid,base) if persist else inspect_candidate(cid,base,persist=False)
     checkout=Path(base)/cid/"checkout"
     if (data["scope"]!="chat-ui" or data["status"]!="REVIEW_REQUIRED"
         or data["changed"]!=[TARGET] or data.get("blocked")
