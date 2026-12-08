@@ -89,6 +89,7 @@ internal fun GuardianPanel(state:NexusChatState,arabic:Boolean,open: (String)->U
             OutlinedButton(enabled=state.connected&&!busy,onClick={request()},modifier=Modifier.fillMaxWidth()){Text(tr("تحديث الحالة","Refresh status"))}
         }
     }
+    AgentPolicyPanel(state,arabic)
     if(current!=null){
         NexusGlassCard(Modifier.fillMaxWidth()){
             Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
