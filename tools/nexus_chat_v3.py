@@ -23,6 +23,7 @@ import nexus_goals
 import nexus_core_read
 import nexus_context
 import nexus_agent_policy
+import nexus_core_recovery
 import nexus_forge_preflight
 import nexus_core_batch
 import nexus_core_workflow
@@ -33,6 +34,7 @@ GOALS = None
 HEARTBEAT = None
 SKILL_RUNTIME = None
 AGENT_POLICY = None
+CORE_RECOVERY = None
 from nexus_turn_ledger import TurnLedger
 from nexus_chat_attachments import validate_attachment, codex_inputs, ATTACHED_BODY_LIMIT
 from nexus_guardian import Guardian
@@ -499,6 +501,19 @@ class Handler(base.Handler):
             with ACTIVE_LOCK:
                 chat_active = ACTIVE is not None
             self.fixed(200, SUPERVISOR.snapshot(JOBS, GUARDIAN, ENGINE, chat_active))
+        elif self.path == "/recovery/core":
+            if CORE_RECOVERY is None or GOALS is None or SKILL_RUNTIME is None:
+                self.fixed(403,{"error":"RECOVERY_DISABLED"})
+                return
+            if not LOCK.acquire(False):
+                self.fixed(409,{"error":"busy; refresh before retry"})
+                return
+            try:
+                self.fixed(200,CORE_RECOVERY.status(GOALS,SKILL_RUNTIME))
+            except (OSError,ValueError,TypeError,KeyError,RecursionError):
+                self.fixed(409,{"error":"RECOVERY_INSPECTION_FAILED"})
+            finally:
+                LOCK.release()
         elif self.path == "/guardian/agent-policy":
             self.fixed(200,agent_policy_snapshot())
         elif self.path == "/guardian":
@@ -851,6 +866,29 @@ class Handler(base.Handler):
             except (OSError,RuntimeError):
                 self.fixed(503,{"error":"forge unavailable; refresh dashboard"})
             return
+        if self.path in ("/recovery/core/capture","/recovery/core/restore"):
+            if CORE_RECOVERY is None or GOALS is None or SKILL_RUNTIME is None:
+                self.fixed(403,{"error":"RECOVERY_DISABLED"})
+                return
+            if not LOCK.acquire(False):
+                self.fixed(409,{"error":"busy; refresh before retry"})
+                return
+            try:
+                d=self.payload()
+                if not isinstance(d,dict):
+                    raise ValueError("Invalid request")
+                if self.path.endswith("/capture") and set(d)=={"expected","approved"}:
+                    result=CORE_RECOVERY.capture(GOALS,SKILL_RUNTIME,d["expected"],d["approved"])
+                elif self.path.endswith("/restore") and set(d)=={"section","expected","approved"}:
+                    result=CORE_RECOVERY.restore(GOALS,SKILL_RUNTIME,d["section"],d["expected"],d["approved"],core_allowed,GUARDIAN.authorize_skill_runtime)
+                else:
+                    raise ValueError("Invalid request")
+                self.fixed(200,result)
+            except (OSError,ValueError,TypeError,KeyError,RecursionError):
+                self.fixed(409,{"error":"RECOVERY_UNCONFIRMED; inspect before retry"})
+            finally:
+                LOCK.release()
+            return
         if self.path == "/guardian/agent-policy":
             if AGENT_POLICY is None:
                 self.fixed(503,{"error":"POLICY_UNAVAILABLE"})
@@ -1094,7 +1132,7 @@ def heartbeat_sample():
 
 
 def main():
-    global PAIRING, TURN_LEDGER, SKILL_RUNTIME, HEARTBEAT, GOALS, GOAL_EVENTS, AGENT_POLICY
+    global PAIRING, TURN_LEDGER, SKILL_RUNTIME, HEARTBEAT, GOALS, GOAL_EVENTS, AGENT_POLICY, CORE_RECOVERY
     expected = os.path.realpath(os.path.expanduser("~/nexus-builder/codex-lab"))
     actual = os.environ.get("CODEX_HOME")
     if not actual or os.path.realpath(actual) != expected or not os.path.isdir(expected):
@@ -1110,6 +1148,7 @@ def main():
         JOBS.attach_ledger(directory)
         GUARDIAN.attach(directory)
         AGENT_POLICY = nexus_agent_policy.AgentPolicy(directory)
+        CORE_RECOVERY = nexus_core_recovery.RecoveryStore(directory)
         TURN_LEDGER = TurnLedger(directory)
         if os.environ.get('NEXUS_SKILL_RUNTIME_ENABLED') == '1':
             SKILL_RUNTIME = nexus_skill_runtime.RuntimeRegistry(directory)
