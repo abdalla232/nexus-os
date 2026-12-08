@@ -107,6 +107,7 @@ internal fun RecoveryPanel(state:NexusChatState,arabic:Boolean,onRestored:()->Un
             if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
         }
     }
+    BridgeRecoveryPanel(state,arabic)
     snapshot?.let{s->
         NexusGlassCard(Modifier.fillMaxWidth()){
             Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
