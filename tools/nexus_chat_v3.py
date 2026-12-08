@@ -15,6 +15,7 @@ import nexus_skill_registry
 import nexus_skill_preview
 import nexus_skill_discovery
 import nexus_skill_runtime
+import nexus_mcp_registry
 SKILL_RUNTIME = None
 from nexus_turn_ledger import TurnLedger
 from nexus_chat_attachments import validate_attachment, codex_inputs, ATTACHED_BODY_LIMIT
@@ -392,6 +393,11 @@ class Handler(base.Handler):
                 self.fixed(200, {"enabled": SKILL_RUNTIME is not None, "skills": SKILL_RUNTIME.list() if SKILL_RUNTIME is not None else [], "operations": list(nexus_skill_runtime.OPS)})
             except (OSError, ValueError, TypeError, RecursionError):
                 self.fixed(503, {"error": "SKILL_RUNTIME_UNAVAILABLE"})
+        elif self.path == "/mcp/registry":
+            self.fixed(200, nexus_mcp_registry.snapshot(
+                os.environ.get("PREFIX", ""), GUARDIAN.snapshot(), JOBS.list(),
+                social_enabled=os.environ.get("NEXUS_SOCIAL_ENABLED") == "1",
+                chat_social_enabled=os.environ.get("NEXUS_CHAT_SOCIAL_READS") == "1" and os.environ.get("NEXUS_CHAT_MARKET_READS") == "1"))
         elif self.path == "/skills/registry":
             self.fixed(200, nexus_skill_registry.catalog(SKILL_ROOT, PROJECT_SKILLS))
         elif self.path == "/jobs":
