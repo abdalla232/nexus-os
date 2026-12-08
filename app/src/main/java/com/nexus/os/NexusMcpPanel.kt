@@ -122,6 +122,7 @@ internal fun NexusMcpPanel(state:NexusChatState,arabic:Boolean,open:(String)->Un
             }
         }
     }
+    RemoteMcpPanel(state,arabic,open)
     pending?.let{id->
         AlertDialog(onDismissRequest={pending=null},title={Text(tr("موافقة على فحص MCP","Approve MCP probe"))},text={
             Text(label(id)+"\n"+if(id=="api_anything_read")tr("سيُرسل طلب عام إلى Hacker News فقط.","A fixed public Hacker News request will be sent.")else tr("سيتم تشغيل مزود MCP وفحص الفهرس المحلي.","Start the MCP provider and inspect its local catalog."))
