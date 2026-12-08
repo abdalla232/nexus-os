@@ -948,6 +948,7 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
             if (state.runningTool.isNotBlank()) NexusStatus(state.runningTool, loading = true)
             TextButton(onClick={tools=false;openModule("tools")}){Text(tr("أدوات Termux وحالتها","Termux tools & status"))}
             TextButton(onClick={tools=false;openModule("skills")}){Text(tr("مهارات المشروع المثبتة","Installed project skills"))}
+            TextButton(onClick={tools=false;openModule("mcp")}){Text(tr("اتصالات وأدوات MCP","MCP connections and tools"))}
             HorizontalDivider()
             val actions=listOf(
                 tr("Shrine Live (أضف عقداً أو عقدين)","Shrine Live (append one or two mints)") to "/shrine ",
