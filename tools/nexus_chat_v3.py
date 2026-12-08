@@ -11,6 +11,7 @@ from http.server import ThreadingHTTPServer
 import nexus_chat_lab as base
 import nexus_tool_provider as tool_provider
 from nexus_jobs import Registry
+from nexus_turn_ledger import TurnLedger
 from nexus_guardian import Guardian
 from nexus_supervisor import Supervisor, job_gate
 from nexus_forge import list_candidates
@@ -53,6 +54,7 @@ ACTIVE = None
 # Bounded process-local receipts, no prompts, responses, tokens or tool payloads.
 RECENT_TURNS = {}
 MAX_TURN_RECEIPTS = 32
+TURN_LEDGER = None
 ENGINE = None
 MODELS = []
 PAIRING = None
@@ -72,9 +74,12 @@ def turn_status(data):
     with ACTIVE_LOCK:
         if ACTIVE is not None and (ACTIVE[0], ACTIVE[2]) == key:
             status = "STOPPING" if ACTIVE[1].is_set() else "RUNNING"
+        elif TURN_LEDGER is not None and not TURN_LEDGER.failed:
+            status = TURN_LEDGER.status(*key)
         else:
             status = RECENT_TURNS.get(key, "UNKNOWN")
-    return {"status": status, "scope": "bridge_process", "response_recoverable": False}
+        scope = "bridge_persistent" if TURN_LEDGER is not None and not TURN_LEDGER.failed else "bridge_process"
+    return {"status": status, "scope": scope, "response_recoverable": False}
 
 
 def record_turn_locked(key, status):
@@ -595,10 +600,20 @@ class Handler(base.Handler):
         if not LOCK.acquire(False):
             self.fixed(409, {"error": "busy"})
             return
-        PROPOSALS.clear()
         stop = threading.Event()
-        with ACTIVE_LOCK:
-            ACTIVE = (d["id"], stop, d["session"])
+        try:
+            with ACTIVE_LOCK:
+                admitted = TURN_LEDGER is None or TURN_LEDGER.begin(d["id"], d["session"])
+                if admitted:
+                    ACTIVE = (d["id"], stop, d["session"])
+        except (OSError, ValueError, RuntimeError):
+            LOCK.release()
+            self.fixed(503, {"error": "chat receipt storage unavailable"})
+            return
+        if not admitted:
+            LOCK.release()
+            self.fixed(409, {"error": "request already recorded or active"})
+            return
         streaming = False
         completed = False
         outcome = "FAILED_OR_INTERRUPTED"
@@ -610,6 +625,7 @@ class Handler(base.Handler):
             self.wfile.write((json.dumps(event, ensure_ascii=False)+"\n").encode("utf-8"))
             self.wfile.flush()
         try:
+            PROPOSALS.clear()
             offered = allowed_ids(GUARDIAN.snapshot())
             local = local_answer(d["prompt"], offered)
             if local is None and d.get("local_only") is True:
@@ -667,6 +683,12 @@ class Handler(base.Handler):
                 ENGINE.cancel = None
             with ACTIVE_LOCK:
                 record_turn_locked((d["id"], d["session"]), outcome)
+                if TURN_LEDGER is not None:
+                    try:
+                        TURN_LEDGER.finish(d["id"], d["session"], outcome)
+                    except (OSError, ValueError, RuntimeError):
+                        TURN_LEDGER.failed = True
+                        print("Chat receipt storage failed; further chat admission blocked", flush=True)
                 ACTIVE = None
             LOCK.release()
         if completed:
@@ -678,7 +700,7 @@ class Handler(base.Handler):
 
 
 def main():
-    global PAIRING
+    global PAIRING, TURN_LEDGER
     expected = os.path.realpath(os.path.expanduser("~/nexus-builder/codex-lab"))
     actual = os.environ.get("CODEX_HOME")
     if not actual or os.path.realpath(actual) != expected or not os.path.isdir(expected):
@@ -693,6 +715,7 @@ def main():
         directory = os.path.expanduser("~/nexus-builder/manager-data")
         JOBS.attach_ledger(directory)
         GUARDIAN.attach(directory)
+        TURN_LEDGER = TurnLedger(directory)
         server.timeout = 1
         print("NEXUS V0.20 LAB BRIDGE: 127.0.0.1:18765", flush=True)
         if PAIRING is None:
