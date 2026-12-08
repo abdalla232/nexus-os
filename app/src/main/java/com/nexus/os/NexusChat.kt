@@ -2,6 +2,10 @@ package com.nexus.os
 
 import android.content.Context
 import android.os.SystemClock
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -85,6 +89,8 @@ internal class NexusChatState(context: Context) {
     val current get() = sessions.first { it.id == selected }
     var token by mutableStateOf("")
     var prompt by mutableStateOf("")
+    var attachment by mutableStateOf<ChatAttachment?>(null)
+    var attachmentLoading by mutableStateOf(false)
     var reply by mutableStateOf("")
     var sent by mutableStateOf("")
     var error by mutableStateOf("")
@@ -218,7 +224,7 @@ internal class NexusChatState(context: Context) {
             else error = "Unable to save acknowledgement; request remains blocked."
         } finally { busy = false }
     }
-    fun select(id: String) { proposal = null; agentJob = null; selected = id; prefs.edit().putString("selected_session", id).apply(); sent = ""; reply = ""; prompt = ""; error = ""; stage = ""; toolTrace = emptyList(); latestChart=null; latestChartOffset=0; runningTool = ""; firstMs = null; totalMs = null; restored = false }
+    fun select(id: String) { proposal = null; agentJob = null; selected = id; attachment=null; prefs.edit().putString("selected_session", id).apply(); sent = ""; reply = ""; prompt = ""; error = ""; stage = ""; toolTrace = emptyList(); latestChart=null; latestChartOffset=0; runningTool = ""; firstMs = null; totalMs = null; restored = false }
     fun newChat() {
         val s = ChatSession()
         sessions = (listOf(s) + sessions).take(8)
@@ -411,7 +417,7 @@ private object LabBridge {
     }
     suspend fun chat(token: String, body: JSONObject, event: suspend (JSONObject) -> Unit): Boolean =
         withContext(Dispatchers.IO) {
-            val c = connection("/chat", token)
+            val c = connection(if(body.has("attachment")) "/chat/attached" else "/chat", token)
             try {
                 post(c, body)
                 val pending = StringBuilder()
@@ -449,6 +455,22 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
     fun tr(ar: String, en: String) = if (arabic) ar else en
     val list = rememberLazyListState()
     val clipboard = LocalClipboardManager.current
+    val attachmentContext=LocalContext.current.applicationContext
+    var pickerOwner by remember { mutableStateOf<String?>(null) }
+    val attachmentPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
+        val owner=pickerOwner;pickerOwner=null
+        if(uri!=null&&owner==state.selected&&!state.attachmentLoading){
+            state.attachmentLoading=true
+            scope.launch{
+                try{
+                    val picked=withContext(Dispatchers.IO){ChatAttachmentReader.read(attachmentContext,uri)}
+                    if(state.selected==owner){state.attachment=picked;state.error=""}
+                }catch(e:CancellationException){throw e}
+                catch(_:Exception){state.error=tr("تعذر قراءة المرفق. اختر JPG أو PNG أو ملف UTF-8 ضمن الحجم المسموح.","Cannot read attachment. Select a supported JPG, PNG or UTF-8 file within limits.")}
+                finally{state.attachmentLoading=false}
+            }
+        }
+    }
     var settings by remember { mutableStateOf(false) }
     var connectionDialog by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
@@ -502,8 +524,11 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
         }
     }
     fun send() {
-        val prompt = state.prompt.trim()
-        if (prompt.isBlank() || state.busy || state.agentBusy || !state.connected) return
+        val attachment=state.attachment
+        val prompt = state.prompt.trim().ifBlank{if(attachment!=null)tr("حلل المرفق المرسل.","Analyze the selected attachment.")else ""}
+        if (prompt.isBlank() || state.busy || state.agentBusy || state.attachmentLoading || !state.connected) return
+        if(attachment!=null&&state.localOnly){state.error=tr("فعّل Codex لإرسال المرفقات.","Enable Codex to send attachments.");return}
+        if(attachment!=null&&prompt.startsWith("/")){state.error=tr("استخدم طلباً نصياً عادياً مع المرفق.","Use an ordinary text request with an attachment.");return}
         if (state.unresolvedTurn) {
             state.error = tr("راجع الطلب السابق قبل إرسال طلب جديد","Review the previous request before sending another.")
             return
@@ -518,7 +543,7 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
         val shrineConversation=!state.localOnly&&!prompt.startsWith("/")&&(
             prompt.contains("shrine",ignoreCase=true)||prompt.contains("شراين")||prompt.contains("شرين")||
             Regex("^(راقب|ارصد|أرصد|monitor|observe|watch)(?:\\s|$)",RegexOption.IGNORE_CASE).containsMatchIn(prompt))
-        val mission=if(shrineConversation)null else tokenMissionCommand(prompt)
+        val mission=if(shrineConversation||attachment!=null)null else tokenMissionCommand(prompt)
         if(mission!=null){pendingMission=mission;return}
         val past = JSONArray()
         state.current.turns.forEach { past.put(JSONObject().put("user", it.user).put("assistant", it.assistant)) }
@@ -527,10 +552,11 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
         val body = JSONObject().put("id", request).put("session", session)
             .put("prompt", prompt).put("history", past).put("model", if(state.localOnly)"" else state.model)
             .put("effort", if(state.localOnly)"" else state.effort).put("tier", if (state.fast && !state.localOnly) "priority" else "default").put("local_only",state.localOnly)
+        val displayPrompt=if(attachment==null)prompt else (prompt.take(3800)+"\n["+tr("مرفق","Attachment")+": "+attachment.name+"]").take(4000)
         val token = state.token
         state.proposal = null
         state.agentJob = null
-        state.requestId = request; state.sent = prompt; state.prompt = ""; state.reply = ""; state.error = ""
+        state.requestId = request; state.sent = displayPrompt; state.prompt = ""; state.reply = ""; state.error = ""
         state.toolTrace = emptyList(); state.latestChart=null; state.latestChartOffset=0; state.runningTool = ""; state.lastRoute=""; state.stage = "connecting"; state.restored = false; state.busy = true; state.firstMs = null; state.totalMs = null
         val started = SystemClock.elapsedRealtime()
         scope.launch {
@@ -540,6 +566,10 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
                     state.prompt = prompt
                     state.stage = "failed"
                     return@launch
+                }
+                if(attachment!=null){
+                    val encoded=withContext(Dispatchers.IO){attachment.json()}
+                    body.put("attachment",encoded)
                 }
                 var candidate: AgentProposal? = null
                 val completed = LabBridge.chat(token, body) { e ->
@@ -577,8 +607,8 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
                 state.totalMs = SystemClock.elapsedRealtime()-started
                 state.checkpointTurn(request, session, state.reply, force = true)
                 if (completed) {
-                    if (state.completeJournaled(request, session, prompt, state.reply, state.toolTrace, state.latestChart, state.latestChartOffset)) {
-                        state.toolTrace=emptyList(); state.latestChart=null; state.latestChartOffset=0; state.proposal = candidate
+                    if (state.completeJournaled(request, session, displayPrompt, state.reply, state.toolTrace, state.latestChart, state.latestChartOffset)) {
+                        state.toolTrace=emptyList(); state.latestChart=null; state.latestChartOffset=0; state.attachment=null; state.proposal = candidate
                         state.sent = ""; state.reply = ""; state.stage = "done"
                     } else {
                         state.error = tr("تعذر تأكيد حفظ الرد؛ راجع الحالة قبل إعادة الطلب","Response storage not confirmed; review before retrying.")
@@ -747,9 +777,21 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
         if(!state.connected){
             TextButton(onClick={connectionDialog=true},enabled=idle,modifier=Modifier.align(Alignment.CenterHorizontally)){Text(tr("ربط المحرك لإرسال الرسائل","Connect engine to send"))}
         }
+        if(state.attachmentLoading)LinearProgressIndicator(Modifier.fillMaxWidth())
+        state.attachment?.let{file->
+            Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically){
+                Icon(Icons.Outlined.AttachFile,null,tint=c.primary)
+                Column(Modifier.weight(1f).padding(horizontal=8.dp)){
+                    Text(file.name,maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.labelLarge)
+                    Text(tr("سيُرسل إلى Codex عند الإرسال","Sent to Codex on Send")+" · "+((file.bytes.size+1023)/1024)+" KB",style=MaterialTheme.typography.bodySmall)
+                }
+                IconButton(enabled=idle&&!state.attachmentLoading,onClick={state.attachment=null}){Icon(Icons.Outlined.Close,tr("إزالة المرفق","Remove attachment"))}
+            }
+        }
         Surface(Modifier.fillMaxWidth(),shape=RoundedCornerShape(if(compact)20.dp else 28.dp),color=c.surfaceVariant,border=BorderStroke(1.dp,c.outlineVariant)){
             Row(Modifier.padding(start=if(compact)2.dp else 5.dp,end=if(compact)3.dp else 6.dp,top=if(compact)1.dp else 5.dp,bottom=if(compact)1.dp else 5.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(if(compact)2.dp else 4.dp)){
                 IconButton(onClick={tools=true},enabled=idle){Icon(Icons.Outlined.Add,tr("الأدوات","Tools"),tint=c.onSurfaceVariant)}
+                IconButton(onClick={pickerOwner=state.selected;attachmentPicker.launch(arrayOf("image/jpeg","image/png","text/*","application/json","application/octet-stream"))},enabled=idle&&!state.attachmentLoading&&!state.unresolvedTurn){Icon(Icons.Outlined.AttachFile,tr("إرفاق صورة أو ملف","Attach image or file"),tint=c.onSurfaceVariant)}
                 if(ChatPresentation.isGmgnSnapshot(state.prompt)&&!editSnapshot){
                     Column(Modifier.weight(1f)){
                         Text(tr("بيانات GMGN جاهزة للتحليل","GMGN snapshot ready"),style=MaterialTheme.typography.bodyMedium)
@@ -767,7 +809,7 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
                             finally{state.stopping=false}
                         }
                     }){Icon(Icons.Outlined.Stop,tr("إيقاف","Stop"))}
-                }else FilledIconButton(modifier=Modifier.size(48.dp),enabled=state.connected&&idle&&state.prompt.isNotBlank(),onClick={send()}){
+                }else FilledIconButton(modifier=Modifier.size(48.dp),enabled=state.connected&&idle&&!state.attachmentLoading&&(state.prompt.isNotBlank()||state.attachment!=null),onClick={send()}){
                     Icon(Icons.Outlined.ArrowUpward,tr("إرسال","Send"))
                 }
             }
