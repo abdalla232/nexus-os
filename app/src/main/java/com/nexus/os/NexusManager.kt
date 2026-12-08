@@ -100,6 +100,9 @@ internal fun NexusManager(state:NexusChatState, arabic:Boolean, section:String, 
             }){Text(tr("موافق، تشغيل","Approve and run"))}},
             dismissButton={TextButton(onClick={pending=null}){Text(tr("إلغاء","Cancel"))}})
     }
+    if(section=="scripts")WorkflowBuilderPanel(state,arabic,
+        scripts.map{WorkflowOption(it.id,if(arabic)it.ar else it.en,it.description,it.timeout,it.policy=="ALLOWED")},
+        loaded&&error.isBlank()&&!ledgerError&&!sending&&jobs.none{it.active},open)
     NexusGlassCard(Modifier.fillMaxWidth()){
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
             Text(when(section){"skills"->"Nexus Skills";"jobs"->"Nexus Jobs";else->"Nexus Scripts"},style=MaterialTheme.typography.headlineSmall)
