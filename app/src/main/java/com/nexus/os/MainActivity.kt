@@ -72,6 +72,7 @@ internal val tiles = listOf(
     Tile("forge","التطوير","Forge",Icons.Outlined.Construction),
     Tile("recovery","الاستعادة","Recovery",Icons.Outlined.Restore),
     Tile("library","مكتبتي","Library",Icons.Outlined.CollectionsBookmark),
+    Tile("memory","ذاكرة المشاريع","Project Memory",Icons.Outlined.Memory),
     Tile("scripts","السكربتات","Scripts",Icons.Outlined.Code),
     Tile("jobs","سجل التنفيذ","Jobs",Icons.Outlined.History)
 )
@@ -279,6 +280,11 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                         "activity" -> NexusActivityCenter(bridge,arabic,tasks.count{!it.done},tasks.count{it.done}){navigate(it)}
                         "apps" -> NexusApps(arabic, pinned, ::changeShortcuts, ::navigate)
                         "library" -> NexusLibrary(arabic)
+                        "memory" -> ProjectMemoryPanel(arabic,!bridge.busy&&!bridge.agentBusy&&!bridge.unresolvedTurn&&bridge.prompt.isBlank()){brief->
+                            if(!bridge.busy&&!bridge.agentBusy&&!bridge.unresolvedTurn&&bridge.prompt.isBlank()){
+                                bridge.prompt=brief; navigate("ai"); true
+                            }else false
+                        }
                         "skills", "scripts", "jobs" -> NexusManager(bridge, arabic, screen, resumed) { navigate(it) }
                         "recovery" -> RecoveryPanel(bridge, arabic) {
                             arabic=prefs.getBoolean("arabic",true)
