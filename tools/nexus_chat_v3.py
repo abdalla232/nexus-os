@@ -21,6 +21,8 @@ import nexus_mcp_gateway
 import nexus_heartbeat
 import nexus_goals
 import nexus_core_read
+import nexus_goal_events
+GOAL_EVENTS = None
 GOALS = None
 HEARTBEAT = None
 SKILL_RUNTIME = None
@@ -140,7 +142,8 @@ def core_sources():
         if HEARTBEAT is None:
             return {"enabled":False}
         data = HEARTBEAT.snapshot()
-        return {"enabled":data["enabled"],"stale":data["stale"],"storage_error":data["storage_error"],"events":data["events"][:12]}
+        return {"enabled":data["enabled"],"stale":data["stale"],"storage_error":data["storage_error"],"events":data["events"][:12],
+                "goal_tasks":GOAL_EVENTS.snapshot() if GOAL_EVENTS is not None else {"enabled":False}}
     def goals():
         if GOALS is None:
             raise ValueError("GOALS_DISABLED")
@@ -438,6 +441,8 @@ class Handler(base.Handler):
                 self.fixed(200, {"candidates": list_candidates(), "mode": "manual-candidate"})
             except OSError:
                 self.fixed(503, {"error": "forge inventory unavailable"})
+        elif self.path == "/goals/events":
+            self.fixed(200, GOAL_EVENTS.snapshot() if GOAL_EVENTS is not None else {"enabled":False,"storage_error":False,"tasks":[],"automatic_goal_completion":False})
         elif self.path == "/goals":
             try:
                 self.fixed(200, {"schema":"nexus-goals-v1","enabled":GOALS is not None,
@@ -500,6 +505,26 @@ class Handler(base.Handler):
         global ACTIVE
         if not self.auth():
             self.fixed(401, {"error": "unauthorized"})
+            return
+        if self.path in ("/goals/events/arm", "/goals/events/change"):
+            if GOAL_EVENTS is None:
+                self.fixed(403, {"error":"GOAL_EVENTS_DISABLED"})
+                return
+            try:
+                d = self.payload()
+                if not isinstance(d,dict) or d.get("approved") is not True:
+                    raise ValueError("EVENT_APPROVAL_REQUIRED")
+                if self.path.endswith("/arm"):
+                    if set(d) != {"goal","revision","trigger","approved"} or not identifier(d["goal"]) or type(d["revision"]) is not int or not isinstance(d["trigger"],str):
+                        raise ValueError("EVENT_REQUEST")
+                    row = GOAL_EVENTS.arm(d["goal"],d["revision"],d["trigger"])
+                else:
+                    if set(d) != {"id","action","approved"} or not identifier(d["id"]) or d["action"] not in ("cancel","delete"):
+                        raise ValueError("EVENT_REQUEST")
+                    row = GOAL_EVENTS.change(d["id"],d["action"])
+                self.fixed(200,row)
+            except (OSError,ValueError,TypeError,KeyError,RecursionError):
+                self.fixed(400,{"error":"GOAL_EVENT_CHANGE_UNCONFIRMED"})
             return
         if self.path in ("/goals/create", "/goals/change"):
             if GOALS is None:
@@ -971,7 +996,7 @@ def heartbeat_sample():
 
 
 def main():
-    global PAIRING, TURN_LEDGER, SKILL_RUNTIME, HEARTBEAT, GOALS
+    global PAIRING, TURN_LEDGER, SKILL_RUNTIME, HEARTBEAT, GOALS, GOAL_EVENTS
     expected = os.path.realpath(os.path.expanduser("~/nexus-builder/codex-lab"))
     actual = os.environ.get("CODEX_HOME")
     if not actual or os.path.realpath(actual) != expected or not os.path.isdir(expected):
@@ -994,6 +1019,8 @@ def main():
             HEARTBEAT.start()
         if os.environ.get('NEXUS_GOALS_ENABLED') == '1':
             GOALS = nexus_goals.GoalRegistry(directory)
+        if os.environ.get("NEXUS_GOAL_EVENTS_ENABLED") == "1" and GOALS is not None and HEARTBEAT is not None:
+            GOAL_EVENTS = nexus_goal_events.GoalEvents(directory,GOALS,HEARTBEAT,core_allowed,LOCK)
         server.timeout = 1
         print("NEXUS V0.20 LAB BRIDGE: 127.0.0.1:18765", flush=True)
         if PAIRING is None:
@@ -1012,6 +1039,8 @@ def main():
                         LOCK.release()
                 if HEARTBEAT is not None:
                     HEARTBEAT.tick()
+                if GOAL_EVENTS is not None:
+                    GOAL_EVENTS.tick()
         except KeyboardInterrupt:
             with ACTIVE_LOCK:
                 if ACTIVE is not None:
