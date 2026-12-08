@@ -50,6 +50,9 @@ SUPERVISOR = Supervisor()
 PROPOSALS = Proposals(GUARDIAN)
 ACTIVE_LOCK = threading.Lock()
 ACTIVE = None
+# Bounded process-local receipts, no prompts, responses, tokens or tool payloads.
+RECENT_TURNS = {}
+MAX_TURN_RECEIPTS = 32
 ENGINE = None
 MODELS = []
 PAIRING = None
@@ -59,6 +62,28 @@ class Stopped(Exception):
 
 def identifier(value):
     return isinstance(value, str) and len(value) == 36 and str(uuid.UUID(value)) == value
+
+def turn_status(data):
+    if not isinstance(data, dict) or set(data) != {"id", "session"}:
+        raise ValueError()
+    if not all(identifier(data[k]) for k in ("id", "session")):
+        raise ValueError()
+    key = (data["id"], data["session"])
+    with ACTIVE_LOCK:
+        if ACTIVE is not None and (ACTIVE[0], ACTIVE[2]) == key:
+            status = "STOPPING" if ACTIVE[1].is_set() else "RUNNING"
+        else:
+            status = RECENT_TURNS.get(key, "UNKNOWN")
+    return {"status": status, "scope": "bridge_process", "response_recoverable": False}
+
+
+def record_turn_locked(key, status):
+    # Caller holds ACTIVE_LOCK. Refresh insertion order and bound memory.
+    RECENT_TURNS.pop(key, None)
+    RECENT_TURNS[key] = status
+    while len(RECENT_TURNS) > MAX_TURN_RECEIPTS:
+        del RECENT_TURNS[next(iter(RECENT_TURNS))]
+
 
 def validate(data):
     if not isinstance(data, dict):
@@ -371,6 +396,12 @@ class Handler(base.Handler):
         if not self.auth():
             self.fixed(401, {"error": "unauthorized"})
             return
+        if self.path == "/chat/status":
+            try:
+                self.fixed(200, turn_status(self.payload()))
+            except (ValueError, TypeError, OSError, KeyError):
+                self.fixed(400, {"error": "invalid status request"})
+            return
         if self.path in ("/shrine/start","/shrine/status","/shrine/stop"):
             try:
                 code,result=SHRINE.handle(self.path.rsplit("/",1)[-1],self.payload())
@@ -567,9 +598,10 @@ class Handler(base.Handler):
         PROPOSALS.clear()
         stop = threading.Event()
         with ACTIVE_LOCK:
-            ACTIVE = (d["id"], stop)
+            ACTIVE = (d["id"], stop, d["session"])
         streaming = False
         completed = False
+        outcome = "FAILED_OR_INTERRUPTED"
         def emit(event):
             nonlocal completed
             if event.get("type") == "done":
@@ -607,7 +639,11 @@ class Handler(base.Handler):
                 e = engine()
                 e.cancel = stop
                 e.run_chat(d, emit)
+            if completed:
+                outcome = "COMPLETED_ON_BRIDGE"
         except Stopped:
+            completed = False
+            outcome = "STOPPED_ON_BRIDGE"
             PROPOSALS.clear()
             close_engine()
             if streaming:
@@ -616,6 +652,7 @@ class Handler(base.Handler):
                 except OSError:
                     pass
         except Exception as exc:
+            completed = False
             PROPOSALS.clear()
             close_engine()
             try:
@@ -629,6 +666,7 @@ class Handler(base.Handler):
             if ENGINE is not None:
                 ENGINE.cancel = None
             with ACTIVE_LOCK:
+                record_turn_locked((d["id"], d["session"]), outcome)
                 ACTIVE = None
             LOCK.release()
         if completed:
