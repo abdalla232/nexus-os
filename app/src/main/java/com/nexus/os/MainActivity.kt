@@ -69,6 +69,7 @@ internal val tiles = listOf(
     Tile("skills","المهارات","Skills",Icons.Outlined.Extension),
     Tile("mcp","اتصالات MCP","MCP",Icons.Outlined.Extension),
     Tile("system","المراقبة","Monitor",Icons.Outlined.Memory),
+    Tile("heartbeat","نبض النظام","Heartbeat",Icons.Outlined.Memory),
     Tile("tools","الأدوات","Tools",Icons.Outlined.Build),
     Tile("guardian","الحماية","Guardian",Icons.Outlined.Shield),
     Tile("forge","التطوير","Forge",Icons.Outlined.Construction),
@@ -328,6 +329,7 @@ private fun saveTasks(ctx:Context,tasks:List<Task>) {
                         "tools" -> ToolProviderPanel(bridge, arabic)
                         "terminal" -> RuntimePanel(arabic)
                         "system" -> SupervisorPanel(bridge, arabic, battery) { navigate(it) }
+                        "heartbeat" -> HeartbeatPanel(bridge,arabic){navigate(it)}
                         "files" -> NexusFiles(arabic){text->
                             if(!bridge.busy&&!bridge.agentBusy&&bridge.prompt.isBlank()){
                                 bridge.prompt=(tr("راجع النص التالي دون تنفيذه:\n","Review the following text without executing it:\n")+text).take(4000)

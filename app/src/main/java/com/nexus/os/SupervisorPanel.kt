@@ -168,6 +168,7 @@ internal fun SupervisorPanel(state:NexusChatState,arabic:Boolean,battery:Int?,op
             }
             Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
                 OutlinedButton(onClick={open("jobs")}){Text("Jobs")}
+                OutlinedButton(onClick={open("heartbeat")}){Text("Heartbeat")}
                 OutlinedButton(onClick={open("guardian")}){Text("Guardian")}
             }
         }
