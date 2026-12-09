@@ -28,7 +28,7 @@ def syntax_check(root):
     for directory in (root / "tools", root / "tools" / "nexus_market"):
         if directory.is_symlink() or not directory.is_dir():
             complete = False
-            continue
+            break
         try:
             # Enumerate at most MAX_FILES + 1 matching entries.
             entries = []
