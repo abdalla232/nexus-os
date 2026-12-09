@@ -1,7 +1,10 @@
+import errno
 import hashlib
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from nexus_projects import Projects
@@ -62,16 +65,44 @@ class ProjectsTests(unittest.TestCase):
             with self.assertRaises(OSError):
                 self.engine.read("nexus-current",path)
 
-    def test_large_binary_and_hardlink_rejected(self):
+    def test_large_and_binary_rejected(self):
         (self.checkout/"large.py").write_bytes(b"x"*16385)
         (self.checkout/"binary.txt").write_bytes(b"\0")
         (self.checkout/"invalid.txt").write_bytes(b"\xff")
-        source=self.root/"outside.py"
-        source.write_text("outside")
-        (self.checkout/"hard.py").hardlink_to(source)
-        for path in ("large.py","binary.txt","invalid.txt","hard.py"):
+        for path in ("large.py","binary.txt","invalid.txt"):
             with self.subTest(path=path), self.assertRaises(ValueError):
                 self.engine.read("nexus-current",path)
+
+    def test_hardlink_policy_rejected_without_platform_link(self):
+        # Exercise the actual rejection branch even on Android without os.link.
+        source=self.checkout/"hard.py"
+        source.write_text("outside")
+        original=os.fstat
+        def multiple_links(fd):
+            info=original(fd)
+            return SimpleNamespace(st_mode=info.st_mode,st_size=info.st_size,st_nlink=2)
+        with patch("nexus_projects.os.fstat",side_effect=multiple_links):
+            with self.assertRaisesRegex(ValueError,"PROJECT_FILE_LIMIT"):
+                self.engine.read("nexus-current","hard.py")
+
+    def test_real_hardlink_rejected_when_supported(self):
+        link=getattr(os,"link",None)
+        if link is None:
+            self.skipTest("Platform does not provide os.link")
+        source=self.root/"outside.py"
+        source.write_text("outside")
+        target=self.checkout/"hard.py"
+        try:
+            link(source,target)
+        except NotImplementedError:
+            self.skipTest("Platform does not implement hard links")
+        except OSError as exc:
+            if exc.errno in {errno.ENOSYS,errno.EOPNOTSUPP,errno.ENOTSUP,errno.EPERM,errno.EACCES}:
+                self.skipTest("Hard links unavailable or prohibited on this filesystem")
+            raise
+        self.assertGreater(target.stat().st_nlink,1)
+        with self.assertRaisesRegex(ValueError,"PROJECT_FILE_LIMIT"):
+            self.engine.read("nexus-current","hard.py")
 
     def test_bounded_listing(self):
         for name in ("a.py","b.py","c.py"):
