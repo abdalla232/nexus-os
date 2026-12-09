@@ -2,7 +2,7 @@ package com.nexus.os
 
 // Presentation only. Never use these functions to authorize or dispatch an action.
 internal object ChatPresentation {
-    private val action = Regex("NEXUS_ACTION: (python_check|tools_check|workspace_check|api_anything_check|api_anything_read|session_research|session_learn)")
+    private val action = Regex("NEXUS_ACTION: (python_check|tools_check|workspace_check|api_anything_check|api_anything_read|session_research|session_learn|project_syntax_check|project_regression_check|build_environment_check)")
     private const val marker = "NEXUS_ACTION:"
     private const val planMarker = "NEXUS_PLAN:"
     private const val adaptMarker = "NEXUS_ADAPT:"
@@ -30,7 +30,7 @@ internal object ChatPresentation {
         // Withhold a partial protocol line while receiving text; don't change history.
         val partial = streaming && last.isNotEmpty() &&
             (marker.startsWith(last) || (last.startsWith(marker) &&
-                listOf("python_check","tools_check","workspace_check","api_anything_check","api_anything_read","session_research","session_learn").any {
+                listOf("python_check","tools_check","workspace_check","api_anything_check","api_anything_read","session_research","session_learn","project_syntax_check","project_regression_check","build_environment_check").any {
                     (marker + " " + it).startsWith(last)
                 }))
         val partialPlan = streaming && last.isNotEmpty() && (planMarker.startsWith(last) || last.startsWith(planMarker))
