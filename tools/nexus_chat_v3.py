@@ -623,7 +623,12 @@ class Handler(base.Handler):
                 if not core_allowed():
                     raise ValueError("CODE_PERMISSION_CHANGED")
                 self.fixed(200,result)
-            except (OSError,ValueError,TypeError,KeyError,AttributeError,RuntimeError,RecursionError):
+            except ValueError as exc:
+                if self.path=="/projects/code/preview" and str(exc) in {"CODE_SYNTAX","CODE_SIZE","CODE_TEXT","CODE_UNCHANGED","CODE_DIFF_LIMIT"}:
+                    self.fixed(200,{"error":str(exc),"applied":False})
+                else:
+                    self.fixed(409,{"error":"CODE_REQUEST_UNCONFIRMED"})
+            except (OSError,TypeError,KeyError,AttributeError,RuntimeError,RecursionError):
                 self.fixed(409,{"error":"CODE_REQUEST_UNCONFIRMED"})
             finally:
                 LOCK.release()
