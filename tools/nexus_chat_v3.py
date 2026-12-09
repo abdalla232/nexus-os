@@ -30,6 +30,8 @@ import nexus_core_workflow
 import nexus_orchestrator
 import nexus_agent_router
 import nexus_goal_events
+import nexus_missions
+MISSIONS = None
 GOAL_EVENTS = None
 GOALS = None
 HEARTBEAT = None
@@ -497,6 +499,11 @@ class Handler(base.Handler):
                 self.fixed(200, {"candidates": list_candidates(), "mode": "manual-candidate"})
             except OSError:
                 self.fixed(503, {"error": "forge inventory unavailable"})
+        elif self.path == "/missions":
+            try:
+                self.fixed(200, MISSIONS.snapshot() if MISSIONS is not None else {"schema":"nexus-missions-v1","enabled":False,"missions":[],"automatic_execution":False})
+            except (OSError,ValueError,TypeError,KeyError,RecursionError):
+                self.fixed(503,{"error":"MISSION_STORAGE_UNAVAILABLE"})
         elif self.path == "/goals/events":
             self.fixed(200, GOAL_EVENTS.snapshot() if GOAL_EVENTS is not None else {"enabled":False,"storage_error":False,"tasks":[],"automatic_goal_completion":False})
         elif self.path == "/goals":
@@ -576,6 +583,24 @@ class Handler(base.Handler):
         global ACTIVE
         if not self.auth():
             self.fixed(401, {"error": "unauthorized"})
+            return
+        if self.path in ("/missions/create", "/missions/change"):
+            if MISSIONS is None:
+                self.fixed(403,{"error":"MISSIONS_DISABLED"})
+                return
+            try:
+                d=self.payload()
+                if not isinstance(d,dict) or d.get("approved") is not True:
+                    raise ValueError("MISSION_APPROVAL_REQUIRED")
+                if self.path=="/missions/create" and set(d)=={"title","steps","approved"}:
+                    row=MISSIONS.create(d["title"],d["steps"])
+                elif self.path=="/missions/change" and set(d)=={"id","revision","action","approved"}:
+                    row=MISSIONS.change(d["id"],d["revision"],d["action"])
+                else:
+                    raise ValueError("MISSION_REQUEST")
+                self.fixed(200,row)
+            except (OSError,ValueError,TypeError,KeyError,AttributeError,RuntimeError,RecursionError):
+                self.fixed(409,{"error":"MISSION_CHANGE_UNCONFIRMED"})
             return
         if self.path in ("/goals/events/arm", "/goals/events/change"):
             if GOAL_EVENTS is None:
@@ -1142,7 +1167,7 @@ def heartbeat_sample():
 
 
 def main():
-    global PAIRING, TURN_LEDGER, SKILL_RUNTIME, HEARTBEAT, GOALS, GOAL_EVENTS, AGENT_POLICY, CORE_RECOVERY
+    global PAIRING, TURN_LEDGER, SKILL_RUNTIME, HEARTBEAT, GOALS, GOAL_EVENTS, AGENT_POLICY, CORE_RECOVERY, MISSIONS
     expected = os.path.realpath(os.path.expanduser("~/nexus-builder/codex-lab"))
     actual = os.environ.get("CODEX_HOME")
     if not actual or os.path.realpath(actual) != expected or not os.path.isdir(expected):
@@ -1167,6 +1192,7 @@ def main():
             HEARTBEAT.start()
         if os.environ.get('NEXUS_GOALS_ENABLED') == '1':
             GOALS = nexus_goals.GoalRegistry(directory)
+            MISSIONS = nexus_missions.Missions(directory,JOBS,GUARDIAN)
         if os.environ.get("NEXUS_GOAL_EVENTS_ENABLED") == "1" and GOALS is not None and HEARTBEAT is not None:
             GOAL_EVENTS = nexus_goal_events.GoalEvents(directory,GOALS,HEARTBEAT,core_allowed,LOCK)
         server.timeout = 1

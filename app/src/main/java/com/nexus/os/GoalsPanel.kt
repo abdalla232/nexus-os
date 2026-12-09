@@ -137,6 +137,7 @@ internal fun GoalsPanel(state:NexusChatState,arabic:Boolean,open:(String)->Unit)
             }
         }
     }
+    MissionPanel(state,arabic,open)
     GoalEventsPanel(state,arabic,if(ready&&enabled)goals else emptyList())
     createReview?.let{body->
         AlertDialog(onDismissRequest={if(!busy)createReview=null},title={Text(tr("اعتماد هدف جديد","Approve new goal"))},text={
