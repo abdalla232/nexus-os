@@ -140,9 +140,9 @@ class Projects:
                     if entry.is_dir(follow_symlinks=False):
                         if len(components)<8:
                             rows.append({"name":name,"kind":"DIRECTORY"})
-                    elif visible_file(name) and entry.is_file(follow_symlinks=False):
-                        size=entry.stat(follow_symlinks=False).st_size
-                        rows.append({"name":name,"kind":"FILE","bytes":size,"readable":size<=MAX_FILE})
+                    elif len(components)<8 and visible_file(name) and entry.is_file(follow_symlinks=False):
+                        info=entry.stat(follow_symlinks=False)
+                        rows.append({"name":name,"kind":"FILE","bytes":info.st_size,"readable":info.st_size<=MAX_FILE and info.st_nlink==1})
         rows.sort(key=lambda item:(item["kind"]!="DIRECTORY",item["name"].lower(),item["name"]))
         return {"id":identifier,"path":relative,"entries":rows,"complete":complete}
 
