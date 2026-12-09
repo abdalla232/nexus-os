@@ -1,7 +1,9 @@
 """Explicit Core workflow requests and bounded receipts; no dispatch here."""
 import json
 
-TOOLS = frozenset({"python_check", "tools_check", "workspace_check", "session_research"})
+from nexus_capabilities import DEVELOPER_TOOLS
+
+TOOLS = frozenset({"python_check", "tools_check", "workspace_check", "session_research"}) | DEVELOPER_TOOLS
 STATUSES = frozenset({"QUEUED","RUNNING","STOPPING","COMPLETED","FAILED","STOPPED","TIMEOUT","INTERRUPTED","PARTIAL","PENDING","NOT_RUN","DENIED","NOT_RUN_STORAGE","BRANCH_NOT_SELECTED"})
 
 def requested(prompt):
