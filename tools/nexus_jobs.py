@@ -211,6 +211,8 @@ class Registry:
             with tempfile.TemporaryDirectory(prefix="nexus-job-") as work:
                 env = {"PREFIX": prefix, "PATH": prefix + "/bin:/system/bin",
                        "HOME": work, "TMPDIR": work, "LANG": "C.UTF-8"}
+                if name == "build_environment_check":
+                    env["NEXUS_BUILDER_DIR"] = str(Path.home() / "nexus-builder")
                 if name in ("session_research", "session_learn"):
                     env["NEXUS_RESEARCH_DB"] = str(Path.home() / "nexus-builder/market-data/autotrade.sqlite3")
                 if name == "session_learn":
