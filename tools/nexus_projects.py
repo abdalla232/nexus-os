@@ -55,9 +55,10 @@ class Projects:
         self.checkout=Path(checkout)
         self.workspace=Path(workspace)
 
-    def _workspace(self):
+    def _workspace(self,create=False):
         # The parent is the existing Nexus-owned builder directory, never owner input.
-        self.workspace.mkdir(mode=0o700,exist_ok=True)
+        if create:
+            self.workspace.mkdir(mode=0o700,exist_ok=True)
         fd=os.open(self.workspace,DIR_FLAGS)
         try:
             info=os.fstat(fd)
@@ -80,8 +81,11 @@ class Projects:
         return sorted(names)
 
     def catalog(self):
-        with directory_at(self._workspace()) as fd:
-            names=self._names(fd)
+        try:
+            with directory_at(self._workspace()) as fd:
+                names=self._names(fd)
+        except FileNotFoundError:
+            names=[]
         return {"schema":"nexus-projects-v1","projects":[{"id":"nexus-current","kind":"CHECKOUT","writable":False}]
                 +[{"id":name,"kind":"WORKSPACE","writable":False} for name in names]}
 
@@ -99,12 +103,14 @@ class Projects:
     def create(self,name):
         if not isinstance(name,str) or not SLUG.fullmatch(name) or name=="nexus-current":
             raise ValueError("PROJECT_ID")
-        with directory_at(self._workspace()) as parent:
+        with directory_at(self._workspace(create=True)) as parent:
             if len(self._names(parent))>=MAX_PROJECTS:
                 raise ValueError("PROJECT_LIMIT")
             os.mkdir(name,mode=0o700,dir_fd=parent)
             # Exclusive creation: never overwrite existing files or projects.
-            with directory_at(self.workspace,[name]) as fd:
+            fd=os.open(name,DIR_FLAGS,dir_fd=parent)
+            with contextlib.ExitStack() as stack:
+                stack.callback(os.close,fd)
                 for filename,content in (
                     ("README.md","# "+name+"\n\nNexus Python starter project.\n"),
                     ("main.py",'def main():\n    print("Hello from Nexus")\n\nif __name__ == "__main__":\n    main()\n'),
@@ -148,7 +154,7 @@ class Projects:
             handle=os.open(components[-1],FILE_FLAGS,dir_fd=fd)
             with os.fdopen(handle,"rb") as stream:
                 info=os.fstat(stream.fileno())
-                if not stat.S_ISREG(info.st_mode) or info.st_size>MAX_FILE:
+                if not stat.S_ISREG(info.st_mode) or info.st_size>MAX_FILE or info.st_nlink!=1:
                     raise ValueError("PROJECT_FILE_LIMIT")
                 raw=stream.read(MAX_FILE+1)
         if len(raw)>MAX_FILE or b"\0" in raw:
