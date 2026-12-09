@@ -113,7 +113,7 @@ internal class NexusChatState(context: Context) {
     var fast by mutableStateOf(false)
     var autoReasoning by mutableStateOf(prefs.getBoolean("auto_reasoning_v1",false))
         private set
-    fun setAutoReasoning(value:Boolean){autoReasoning=value;prefs.edit().putBoolean("auto_reasoning_v1",value).apply()}
+    fun updateAutoReasoning(value:Boolean){autoReasoning=value;prefs.edit().putBoolean("auto_reasoning_v1",value).apply()}
     var lastRequestedEffort by mutableStateOf("")
     var stage by mutableStateOf("")
     var toolTrace by mutableStateOf<List<String>>(emptyList())
@@ -1016,7 +1016,7 @@ internal fun NexusChat(state: NexusChatState, arabic: Boolean, scope: CoroutineS
                         Text(tr("التفكير التلقائي","Automatic reasoning"),style=MaterialTheme.typography.titleSmall)
                         Text(tr("اختيار مستوى مدعوم للنموذج المحدد حسب المهمة. لا يغير النموذج أو وضع Fast.","Choose a supported effort for the selected model by task. Model and Fast stay unchanged."),style=MaterialTheme.typography.bodySmall)
                     }
-                    Switch(checked=state.autoReasoning,onCheckedChange={state.setAutoReasoning(it)})
+                    Switch(checked=state.autoReasoning,onCheckedChange={state.updateAutoReasoning(it)})
                 }
                 val selected=state.models.firstOrNull{it.id==state.model}
                 val suggested=ModelRouter.choose(state.autoReasoning,state.localOnly,state.attachment!=null,state.prompt,selected?.efforts.orEmpty(),state.effort,selected?.default.orEmpty())
