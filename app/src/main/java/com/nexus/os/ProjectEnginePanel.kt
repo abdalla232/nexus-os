@@ -168,9 +168,19 @@ internal fun ProjectEnginePanel(state:NexusChatState,arabic:Boolean){
             val proposal=review
             if(proposal==null)TextButton(enabled=idle&&ready&&valid,onClick={
                 request("/projects/code/preview",body()){result->
+                    if(result.has("error")){
+                        review=null
+                        error=when(result.optString("error")){
+                            "CODE_SYNTAX"->tr("صياغة Python غير صالحة؛ صحح الكود وأعد المعاينة.","Invalid Python syntax; correct the code and preview again.")
+                            "CODE_SIZE","CODE_DIFF_LIMIT"->tr("تجاوز التعديل الحجم المسموح.","Edit exceeds the size limit.")
+                            "CODE_TEXT"->tr("المحتوى يتضمن محارف غير مدعومة.","Unsupported text characters.")
+                            else->tr("لم يتغير المحتوى.","Content unchanged.")
+                        }
+                    }else{
                     check(result.getString("id")==project&&result.getString("path")==path&&result.getString("base_sha256")==file.getString("sha256")&&!result.getBoolean("applied"))
                     check(result.getString("ticket").length==32&&result.getString("new_sha256").length==64&&result.getString("diff").toByteArray(Charsets.UTF_8).size<=32768)
                     review=result
+                    }
                 }
             }){Text(tr("معاينة الفرق","Preview diff"))}
             else TextButton(enabled=idle&&ready&&valid,onClick={
