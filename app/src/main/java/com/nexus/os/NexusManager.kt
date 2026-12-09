@@ -100,6 +100,7 @@ internal fun NexusManager(state:NexusChatState, arabic:Boolean, section:String, 
             }){Text(tr("موافق، تشغيل","Approve and run"))}},
             dismissButton={TextButton(onClick={pending=null}){Text(tr("إلغاء","Cancel"))}})
     }
+    if(section=="scripts")ProjectEnginePanel(state,arabic)
     if(section=="scripts")WorkflowBuilderPanel(state,arabic,
         scripts.map{WorkflowOption(it.id,if(arabic)it.ar else it.en,it.description,it.timeout,it.policy=="ALLOWED")},
         loaded&&error.isBlank()&&!ledgerError&&!sending&&jobs.none{it.active},open)
