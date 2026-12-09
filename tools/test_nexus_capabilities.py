@@ -12,7 +12,11 @@ def policy(*names, ready=True, paused=False):
 
 class CapabilityTests(unittest.TestCase):
     def test_exact_registry_and_defaults(self):
-        self.assertEqual(len(CATALOG), 7)
+        self.assertEqual(set(CATALOG), {
+            "python_check", "tools_check", "workspace_check",
+            "api_anything_check", "api_anything_read", "session_research", "session_learn",
+            "project_syntax_check", "project_regression_check", "build_environment_check",
+        })
         self.assertEqual({name for name, row in CATALOG.items() if row["default_allowed"]},
                          {"python_check", "tools_check", "workspace_check"})
         self.assertTrue(all(name == row["id"] and row["approval"] == "single_use_owner"
