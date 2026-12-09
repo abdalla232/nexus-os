@@ -15,7 +15,7 @@ MAX_LINES = 1000
 MAX_BACKUPS = 8
 TICKET_TTL = 300
 DIGEST = re.compile(r"[a-f0-9]{64}\Z")
-BACKUP = re.compile(r"\.nexus-edit-[a-f0-9]{32}\.bak\Z")
+BACKUP = re.compile(r"\.nexus-edit-(?:main\.py|README\.md)-[a-f0-9]{32}\.bak\Z")
 
 
 def digest(raw):
@@ -119,7 +119,7 @@ class CodeEngine:
             if not self.allowed():
                 raise ValueError("CODE_DENIED")
             unique=secrets.token_hex(16)
-            backup=".nexus-edit-"+unique+".bak"
+            backup=".nexus-edit-"+path+"-"+unique+".bak"
             temporary=".nexus-edit-"+unique+".tmp"
             def write_new(name,raw):
                 handle=os.open(name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=fd)
