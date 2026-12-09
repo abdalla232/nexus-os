@@ -80,6 +80,19 @@ def result_summary(name, status, log):
         row["result"] = {"write_read": data.get("write_read")}
         if data.get("write_read") is not True:
             row["status"] = "PARTIAL"
+    elif name == "project_syntax_check":
+        row["result"] = {k:data.get(k) for k in ("files","bytes","syntax_errors","complete")}
+        if data.get("complete") is not True or type(data.get("files")) is not int or data["files"]<1 or data.get("syntax_errors")!=0:
+            row["status"]="PARTIAL"
+    elif name == "project_regression_check":
+        row["result"] = {k:data.get(k) for k in ("tests_run","failures","errors","skipped","expected_failures","passed")}
+        if data.get("passed") is not True or type(data.get("tests_run")) is not int or data["tests_run"]<1 or any(data.get(k)!=0 for k in ("failures","errors","skipped","expected_failures")):
+            row["status"]="PARTIAL"
+    elif name == "build_environment_check":
+        checks=data.get("checks")
+        row["result"] = {"ready":data.get("ready"),"checks":checks,"build_executed":False}
+        if data.get("ready") is not True or data.get("build_executed") is not False or not isinstance(checks,dict) or set(checks)!={"java17","gradle89","sdk35","aapt2","apksigner"} or not all(v is True for v in checks.values()):
+            row["status"]="PARTIAL"
     elif name == "api_anything_check":
         row["result"] = {"mcp_initialized":data.get("mcp_initialized"),
                          "upstream_tools_count":data.get("upstream_tools_count"),

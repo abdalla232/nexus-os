@@ -26,7 +26,7 @@ internal data class AgentProposal(val ticket:String,val session:String,val reque
             check(UUID.fromString(ticket).toString()==ticket)
             check(e.getString("session")==session && e.getString("request")==request)
             val script=e.getString("script")
-            val known=setOf("python_check","tools_check","workspace_check","api_anything_check","api_anything_read","session_research","session_learn")
+            val known=setOf("python_check","tools_check","workspace_check","api_anything_check","api_anything_read","session_research","session_learn","project_syntax_check","project_regression_check","build_environment_check")
             val adaptive=e.optString("mode")=="adaptive"
             check(!e.has("mode") || (adaptive && script=="multi_step_plan"))
             val steps=if(script=="multi_step_plan"){
@@ -34,7 +34,7 @@ internal data class AgentProposal(val ticket:String,val session:String,val reque
                 check(a.length() in 2..3)
                 List(a.length()){a.getString(it)}.also{items->
                     check(items.distinct().size==items.size && items.all{it in known && it!="api_anything_read"})
-                    fun seconds(name:String)=if(name in setOf("session_research","session_learn"))25L else 10L
+                    fun seconds(name:String)=if(name in setOf("session_research","session_learn","project_regression_check"))25L else 10L
                     if(adaptive){
                         check(items.size==3 && items.first()!="session_learn" && items.last() in setOf("python_check","tools_check","api_anything_check"))
                         check(seconds(items[0])+maxOf(seconds(items[1]),seconds(items[2]))<=60L)
@@ -119,6 +119,9 @@ internal fun AgentActionPanel(state:NexusChatState,arabic:Boolean,scope:Coroutin
             "api_anything_check"->tr("اختبار API Anything MCP","API Anything MCP check")
             "api_anything_read"->tr("قراءة Hacker News العامة","Hacker News public read")
             "session_research"->tr("بحث الجلسة الورقية · Nexus Core","Paper session research · Nexus Core")
+            "project_syntax_check"->tr("فحص صياغة كود المشروع","Project Python syntax check")
+            "project_regression_check"->tr("اختبارات المشروع المحددة","Project regression checks")
+            "build_environment_check"->tr("فحص بيئة بناء Android","Android build environment check")
             "session_learn"->tr("ذاكرة الأبحاث · Nexus Memory","Research memory · Nexus Memory")
             "multi_step_plan"->if(proposal.adaptive)tr("خطة متكيفة","Adaptive plan")else tr("خطة متعددة الخطوات","Multi-step plan")
             else->tr("اختبار مجلد مؤقت","Temporary workspace test")
@@ -133,6 +136,9 @@ internal fun AgentActionPanel(state:NexusChatState,arabic:Boolean,scope:Coroutin
                     "api_anything_read"->tr("طلب HTTPS عام إلى Hacker News، دون حساب أو متصفح.","Public HTTPS request to Hacker News, no account or browser.")
                     "api_anything_check"->tr("تشغيل MCP وقراءة الفهرس المحلي فقط.","Start MCP and read the local catalog only.")
                     "session_research"->tr("قراءة التسجيل المحلي ومقارنة محدودة وتقييم الأدلة. دون تغيير التداول أو إرسال البيانات إلى الشبكة.","Read local recording, bounded replay and evidence evaluation. No trading changes or network transmission.")
+                    "project_syntax_check"->tr("تحليل ملفات Python المحددة دون تنفيذها أو تعديلها.","Parse bounded Python source without executing or changing it.")
+                    "project_regression_check"->tr("تشغيل اختبارات محلية محددة ببيانات اختبار فقط.","Run fixed local regression tests with fixtures only.")
+                    "build_environment_check"->tr("التحقق من وجود أدوات البناء؛ لا بناء APK أو تثبيت.","Check build tool paths; no APK build or installation.")
                     "session_learn"->tr("مراجعة التسجيل وحفظ أدلة مجمعة في ذاكرة أبحاث محلية مستقلة. لا تغيير لدفتر التداول أو الاستراتيجيات.","Review recording and save aggregate evidence in separate local research memory. No trading ledger or strategy changes.")
                     "multi_step_plan"->if(proposal.adaptive)tr("موافقة واحدة على الفحص والمسارين المحتملين. يُنفذ مسار واحد فقط وفق النتيجة؛ الفشل يوقف الخطة.","One approval for the root and both possible branches. Only one branch runs according to the result; failure stops the plan.")else tr("موافقة واحدة على الخطوات التالية بالترتيب. تتوقف الخطة عند الفشل أو رفض الصلاحية. لا أوامر مخصصة.","One approval for the following ordered steps. Stops on failure or denied permission. No custom commands.")
                     else->tr("فحص تشخيصي للقراءة","Read-only diagnostic")
@@ -159,6 +165,9 @@ internal fun AgentActionPanel(state:NexusChatState,arabic:Boolean,scope:Coroutin
             "api_anything_check"->tr("اختبار API Anything MCP","API Anything MCP check")
             "api_anything_read"->tr("قراءة Hacker News العامة","Hacker News public read")
             "session_research"->tr("بحث الجلسة الورقية · Nexus Core","Paper session research · Nexus Core")
+            "project_syntax_check"->tr("فحص صياغة كود المشروع","Project Python syntax check")
+            "project_regression_check"->tr("اختبارات المشروع المحددة","Project regression checks")
+            "build_environment_check"->tr("فحص بيئة بناء Android","Android build environment check")
             "session_learn"->tr("ذاكرة الأبحاث · Nexus Memory","Research memory · Nexus Memory")
             "multi_step_plan"->tr("خطة متعددة الخطوات","Multi-step plan")
             else->tr("مهمة تشخيصية","Diagnostic job")
@@ -343,11 +352,17 @@ private fun planToolLabel(name:String,arabic:Boolean):String=when(name){
     "workspace_check"->if(arabic)"اختبار مساحة العمل" else "Workspace test"
     "api_anything_check"->if(arabic)"فحص فهرس API Anything" else "API Anything catalog"
     "session_research"->if(arabic)"مراجعة جلسة ورقية" else "Paper session review"
+    "project_syntax_check"->if(arabic)"فحص صياغة المشروع" else "Project syntax check"
+    "project_regression_check"->if(arabic)"اختبارات المشروع" else "Project regression checks"
+    "build_environment_check"->if(arabic)"فحص بيئة البناء" else "Build environment check"
     "session_learn"->if(arabic)"حفظ معرفة الجلسة" else "Save research memory"
     else->name
 }
 private fun planToolScope(name:String,arabic:Boolean):String=when(name){
     "workspace_check"->if(arabic)"كتابة ملف مؤقت فقط" else "Disposable file write only"
+    "project_syntax_check"->if(arabic)"قراءة وتحليل ملفات Python دون تنفيذ" else "Read and parse Python files without execution"
+    "project_regression_check"->if(arabic)"اختبارات ثابتة ببيانات اختبار محلية" else "Fixed local fixture tests"
+    "build_environment_check"->if(arabic)"فحص أدوات البناء دون بناء أو تثبيت" else "Check build tools; no build or install"
     "session_learn"->if(arabic)"قراءة السجل وحفظ ذاكرة الأبحاث محلياً؛ لا تداول" else "Read ledger and save local research memory; no trades"
     else->if(arabic)"قراءة محلية فقط" else "Local read only"
 }

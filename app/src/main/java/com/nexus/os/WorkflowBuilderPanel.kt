@@ -14,7 +14,7 @@ internal fun WorkflowBuilderPanel(state:NexusChatState,arabic:Boolean,options:Li
     fun tr(ar:String,en:String)=if(arabic)ar else en
     var expanded by remember(state.token){mutableStateOf(false)}
     var selected by remember(state.token){mutableStateOf<List<String>>(emptyList())}
-    val supported=options.filter{it.id in setOf("python_check","tools_check","workspace_check","session_research")}
+    val supported=options.filter{it.id in setOf("python_check","tools_check","workspace_check","session_research","project_syntax_check","project_regression_check","build_environment_check")}
     val byId=supported.associateBy{it.id}
     val idle=ready&&state.connected&&!state.busy&&!state.agentBusy&&!state.unresolvedTurn&&!state.attachmentLoading&&state.attachment==null
     val timeout=selected.sumOf{byId[it]?.timeout?:0}

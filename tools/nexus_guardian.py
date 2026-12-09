@@ -6,16 +6,19 @@ import threading
 import time
 from pathlib import Path
 from nexus_jobs import CATALOG
+from nexus_capabilities import DEVELOPER_TOOLS
 from nexus_plan import PLAN_ID, valid_steps, valid_adaptive
 
 # Chat control is a separate persistent permission, not an executable diagnostic
 # or proposal/plan identifier. Old policy files migrate with it disabled.
 SHRINE_RULE = "shrine_chat_control"
 RULES = frozenset(CATALOG) | {SHRINE_RULE}
+LEGACY_CATALOG = set(CATALOG) - DEVELOPER_TOOLS
 LEGACY_RULE_SETS = (
-    set(CATALOG), set(CATALOG) - {"session_learn"},
-    set(CATALOG) - {"session_research","session_learn"},
-    set(CATALOG) - {"api_anything_check","api_anything_read","session_research","session_learn"},
+    set(CATALOG), LEGACY_CATALOG | {SHRINE_RULE}, LEGACY_CATALOG,
+    LEGACY_CATALOG - {"session_learn"},
+    LEGACY_CATALOG - {"session_research","session_learn"},
+    LEGACY_CATALOG - {"api_anything_check","api_anything_read","session_research","session_learn"},
 )
 
 class Guardian:

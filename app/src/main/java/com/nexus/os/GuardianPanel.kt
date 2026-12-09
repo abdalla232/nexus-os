@@ -47,7 +47,10 @@ internal fun GuardianPanel(state:NexusChatState,arabic:Boolean,open: (String)->U
         "api_anything_read" to tr("قراءة API عامة · X عند الحاجة","Public API read · on-demand X"),
         "shrine_chat_control" to tr("تحكم Codex برصد Shrine · قراءة فقط","Codex Shrine observation control · read only"),
         "session_research" to tr("بحث الجلسة الورقية · Nexus Core","Paper session research · Nexus Core"),
-        "session_learn" to tr("ذاكرة الأبحاث والتعلم","Research memory and learning"))
+        "session_learn" to tr("ذاكرة الأبحاث والتعلم","Research memory and learning"),
+        "project_syntax_check" to tr("فحص صياغة المشروع","Project syntax check"),
+        "project_regression_check" to tr("اختبارات المشروع","Project regression checks"),
+        "build_environment_check" to tr("فحص بيئة البناء","Build environment check"))
     fun request(path:String="/guardian",body:JSONObject?=null){
         if(!state.connected||busy)return
         busy=true;error=""

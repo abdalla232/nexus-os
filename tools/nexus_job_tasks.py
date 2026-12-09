@@ -7,6 +7,12 @@ import tempfile
 from pathlib import Path
 
 def run(name):
+    if name in ("project_syntax_check","project_regression_check","build_environment_check"):
+        sys.dont_write_bytecode=True
+        sys.path.insert(0,str(Path(__file__).resolve().parent))
+        from nexus_developer_tools import run as developer_run
+        builder=Path(os.environ["NEXUS_BUILDER_DIR"]) if name=="build_environment_check" else None
+        return developer_run(name,Path(__file__).resolve().parent.parent,Path(os.environ["PREFIX"]),builder)
     if name == "session_learn":
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         from nexus_memory import learn_latest

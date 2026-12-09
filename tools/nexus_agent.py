@@ -40,6 +40,9 @@ def normalize_request(text):
     return " ".join(text.strip().casefold().rstrip(".!?؟").replace("أ","ا").replace("إ","ا").replace("آ","ا").split())
 
 ALIASES = {
+    "project_syntax_check": ("/check project", "افحص صياغة كود المشروع", "check project syntax"),
+    "project_regression_check": ("/test project", "شغل اختبارات المشروع المحددة", "run project regression checks"),
+    "build_environment_check": ("/check build", "افحص بيئة البناء", "check Android build environment"),
     "session_learn": ("/learn session", "تعلم من جلسات التداول الورقي", "حلل آخر جلسة وتعلم منها", "learn from my paper sessions"),
     "session_research": ("/research session", "حلل آخر جلسة تداول ورقي", "راجع آخر جلسة تداول ورقي", "ادرس آخر جلسة ورقية", "review my latest paper session"),
     "python_check": ("/check python", "نفذ اختبار Python وتأكد من سلامة البيئة.", "افحصلي بيئة Python وتأكد إنها شغالة.", "افحص بيئة Python", "اختبر Python", "نفذ اختبار Python"),

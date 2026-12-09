@@ -16,7 +16,10 @@ internal fun MissionPanel(state:NexusChatState,arabic:Boolean,open:(String)->Uni
     val choices=linkedMapOf("python_check" to tr("فحص Python","Python check"),
         "tools_check" to tr("فحص أدوات Termux","Termux tools check"),
         "workspace_check" to tr("فحص مساحة مؤقتة","Temporary workspace check"),
-        "session_research" to tr("بحث جلسة ورقية محفوظة","Review saved paper session"))
+        "session_research" to tr("بحث جلسة ورقية محفوظة","Review saved paper session"),
+        "project_syntax_check" to tr("فحص صياغة المشروع","Project syntax check"),
+        "project_regression_check" to tr("اختبارات المشروع","Project regression checks"),
+        "build_environment_check" to tr("فحص بيئة البناء","Build environment check"))
     val scope=rememberCoroutineScope()
     var rows by remember{mutableStateOf<List<JSONObject>>(emptyList())}
     var ready by remember{mutableStateOf(false)}
