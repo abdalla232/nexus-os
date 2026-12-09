@@ -31,6 +31,8 @@ import nexus_orchestrator
 import nexus_agent_router
 import nexus_goal_events
 import nexus_missions
+import nexus_projects
+PROJECTS = None
 MISSIONS = None
 GOAL_EVENTS = None
 GOALS = None
@@ -499,6 +501,21 @@ class Handler(base.Handler):
                 self.fixed(200, {"candidates": list_candidates(), "mode": "manual-candidate"})
             except OSError:
                 self.fixed(503, {"error": "forge inventory unavailable"})
+        elif self.path == "/projects":
+            if PROJECTS is None or not core_allowed():
+                self.fixed(403,{"error":"PROJECTS_DISABLED_OR_DENIED"})
+                return
+            if not LOCK.acquire(False):
+                self.fixed(409,{"error":"busy"})
+                return
+            try:
+                if not core_allowed():
+                    raise ValueError("PROJECT_DENIED")
+                self.fixed(200,PROJECTS.catalog())
+            except (OSError,ValueError,TypeError,RuntimeError,RecursionError):
+                self.fixed(409,{"error":"PROJECT_CATALOG_UNAVAILABLE"})
+            finally:
+                LOCK.release()
         elif self.path == "/missions":
             try:
                 self.fixed(200, MISSIONS.snapshot() if MISSIONS is not None else {"schema":"nexus-missions-v1","enabled":False,"missions":[],"automatic_execution":False})
@@ -583,6 +600,33 @@ class Handler(base.Handler):
         global ACTIVE
         if not self.auth():
             self.fixed(401, {"error": "unauthorized"})
+            return
+        if self.path in ("/projects/create","/projects/tree","/projects/read"):
+            if PROJECTS is None or not core_allowed():
+                self.fixed(403,{"error":"PROJECTS_DISABLED_OR_DENIED"})
+                return
+            if not LOCK.acquire(False):
+                self.fixed(409,{"error":"busy"})
+                return
+            try:
+                d=self.payload()
+                if not core_allowed() or not isinstance(d,dict) or d.get("approved") is not True:
+                    raise ValueError("PROJECT_APPROVAL_REQUIRED")
+                if self.path=="/projects/create" and set(d)=={"name","approved"}:
+                    result=PROJECTS.create(d["name"])
+                elif set(d)=={"id","path","approved"} and self.path=="/projects/tree":
+                    result=PROJECTS.tree(d["id"],d["path"])
+                elif set(d)=={"id","path","approved"} and self.path=="/projects/read":
+                    result=PROJECTS.read(d["id"],d["path"])
+                else:
+                    raise ValueError("PROJECT_REQUEST")
+                if not core_allowed():
+                    raise ValueError("PROJECT_PERMISSION_CHANGED")
+                self.fixed(200,result)
+            except (OSError,ValueError,TypeError,KeyError,AttributeError,RuntimeError,RecursionError):
+                self.fixed(409,{"error":"PROJECT_REQUEST_UNCONFIRMED"})
+            finally:
+                LOCK.release()
             return
         if self.path in ("/missions/create", "/missions/change"):
             if MISSIONS is None:
@@ -1167,7 +1211,7 @@ def heartbeat_sample():
 
 
 def main():
-    global PAIRING, TURN_LEDGER, SKILL_RUNTIME, HEARTBEAT, GOALS, GOAL_EVENTS, AGENT_POLICY, CORE_RECOVERY, MISSIONS
+    global PAIRING, TURN_LEDGER, SKILL_RUNTIME, HEARTBEAT, GOALS, GOAL_EVENTS, AGENT_POLICY, CORE_RECOVERY, MISSIONS, PROJECTS
     expected = os.path.realpath(os.path.expanduser("~/nexus-builder/codex-lab"))
     actual = os.environ.get("CODEX_HOME")
     if not actual or os.path.realpath(actual) != expected or not os.path.isdir(expected):
@@ -1195,6 +1239,8 @@ def main():
             MISSIONS = nexus_missions.Missions(directory,JOBS,GUARDIAN)
         if os.environ.get("NEXUS_GOAL_EVENTS_ENABLED") == "1" and GOALS is not None and HEARTBEAT is not None:
             GOAL_EVENTS = nexus_goal_events.GoalEvents(directory,GOALS,HEARTBEAT,core_allowed,LOCK)
+        if os.environ.get("NEXUS_PROJECTS_ENABLED") == "1":
+            PROJECTS = nexus_projects.Projects(SKILL_ROOT,os.path.expanduser("~/nexus-builder/projects-v1"))
         server.timeout = 1
         print("NEXUS V0.20 LAB BRIDGE: 127.0.0.1:18765", flush=True)
         if PAIRING is None:
