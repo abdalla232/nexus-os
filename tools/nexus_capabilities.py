@@ -25,7 +25,18 @@ CATALOG = {
                           "local-read and research-memory-write (no trading changes)",
                           "Review completed session, store aggregate evidence, retrieve compatible history and propose a research test; no policy changes",
                           "Completed local paper session and writable separate knowledge database", 25),
+    "project_syntax_check": tool("project_syntax_check", "فحص صياغة كود المشروع", "Project Python syntax check",
+                               "local-read-only", "Parse bounded Python source in the current Nexus checkout; no execution",
+                               "Current Nexus tools source", 10),
+    "project_regression_check": tool("project_regression_check", "اختبارات المشروع المحددة", "Project regression checks",
+                                   "local fixture tests", "Run fixed workflow, orchestrator and mission regression tests; no live data",
+                                   "Current trusted Nexus checkout", 25),
+    "build_environment_check": tool("build_environment_check", "فحص بيئة بناء Android", "Android build environment check",
+                                   "local-read-only", "Check existing Java 17, Gradle 8.9, SDK 35, AAPT2 and apksigner paths; no build",
+                                   "Owner's Nexus builder and Termux toolchain", 10),
 }
+
+DEVELOPER_TOOLS = frozenset({"project_syntax_check","project_regression_check","build_environment_check"})
 
 
 def allowed_ids(policy):
