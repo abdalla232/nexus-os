@@ -9,3 +9,7 @@ The explorer allows bounded directory listings and previews of selected UTF-8 so
 ## Validation
 
 Ran the 10 isolated Python unit tests in a Linux temporary directory: all passed. Verified exact uploaded source and test blob IDs ecc808ff3968b934a91e3d36c865868e93589d2c and adbebf6981296f9bf048890f58799564a1ce59f0. Android/Termux filesystem compatibility, bridge endpoint integration, Kotlin compilation, native rendering and full stacked regression have not been tested. PR70–72 also remain pending device QA. Preserve the old guardian.json and jobs.json before first starting the stacked bridge containing the PR72 permission migration.
+
+## Termux QA correction
+
+Owner's Core V4 device build at 13ddde901552c2e6d181185b0ae9e060aa6ef150 ran 484 Python tests in 19.886 seconds, with one failure and one error: the capability inventory still expected seven entries, and Python 3.14 on Android did not support Path.hardlink_to(). Updated the exact inventory assertion to the ten intended IDs while preserving default permission assertions. Split file-limit/encoding coverage from the hard-link integration test. A mandatory mocked fstat test exercises the actual hard-link rejection policy on every platform; the separate real-link integration test skips only when the OS/filesystem does not support or permits no hard links. Production code and access controls are unchanged. The corrected full suite and Android build have not yet been rerun on device.
