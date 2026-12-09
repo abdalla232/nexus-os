@@ -32,6 +32,8 @@ import nexus_agent_router
 import nexus_goal_events
 import nexus_missions
 import nexus_projects
+import nexus_code_engine
+CODE_ENGINE = None
 PROJECTS = None
 MISSIONS = None
 GOAL_EVENTS = None
@@ -511,7 +513,7 @@ class Handler(base.Handler):
             try:
                 if not core_allowed():
                     raise ValueError("PROJECT_DENIED")
-                self.fixed(200,PROJECTS.catalog())
+                self.fixed(200,dict(PROJECTS.catalog(),code_edits_enabled=CODE_ENGINE is not None))
             except (OSError,ValueError,TypeError,RuntimeError,RecursionError):
                 self.fixed(409,{"error":"PROJECT_CATALOG_UNAVAILABLE"})
             finally:
@@ -600,6 +602,36 @@ class Handler(base.Handler):
         global ACTIVE
         if not self.auth():
             self.fixed(401, {"error": "unauthorized"})
+            return
+        if self.path in ("/projects/code/preview","/projects/code/apply"):
+            if CODE_ENGINE is None or not core_allowed():
+                self.fixed(403,{"error":"CODE_DISABLED_OR_DENIED"})
+                return
+            if not LOCK.acquire(False):
+                self.fixed(409,{"error":"busy"})
+                return
+            try:
+                d=self.payload()
+                if not core_allowed() or not isinstance(d,dict) or d.get("approved") is not True:
+                    raise ValueError("CODE_APPROVAL_REQUIRED")
+                if self.path=="/projects/code/preview" and set(d)=={"id","path","base_sha256","text","approved"}:
+                    result=CODE_ENGINE.preview(d["id"],d["path"],d["base_sha256"],d["text"])
+                elif self.path=="/projects/code/apply" and set(d)=={"id","path","base_sha256","text","ticket","approved"}:
+                    result=CODE_ENGINE.apply(d["ticket"],d["id"],d["path"],d["base_sha256"],d["text"])
+                else:
+                    raise ValueError("CODE_REQUEST")
+                if not core_allowed():
+                    raise ValueError("CODE_PERMISSION_CHANGED")
+                self.fixed(200,result)
+            except ValueError as exc:
+                if self.path=="/projects/code/preview" and str(exc) in {"CODE_SYNTAX","CODE_SIZE","CODE_TEXT","CODE_UNCHANGED","CODE_DIFF_LIMIT"}:
+                    self.fixed(200,{"error":str(exc),"applied":False})
+                else:
+                    self.fixed(409,{"error":"CODE_REQUEST_UNCONFIRMED"})
+            except (OSError,TypeError,KeyError,AttributeError,RuntimeError,RecursionError):
+                self.fixed(409,{"error":"CODE_REQUEST_UNCONFIRMED"})
+            finally:
+                LOCK.release()
             return
         if self.path in ("/projects/create","/projects/tree","/projects/read"):
             if PROJECTS is None or not core_allowed():
@@ -1211,7 +1243,7 @@ def heartbeat_sample():
 
 
 def main():
-    global PAIRING, TURN_LEDGER, SKILL_RUNTIME, HEARTBEAT, GOALS, GOAL_EVENTS, AGENT_POLICY, CORE_RECOVERY, MISSIONS, PROJECTS
+    global PAIRING, TURN_LEDGER, SKILL_RUNTIME, HEARTBEAT, GOALS, GOAL_EVENTS, AGENT_POLICY, CORE_RECOVERY, MISSIONS, PROJECTS, CODE_ENGINE
     expected = os.path.realpath(os.path.expanduser("~/nexus-builder/codex-lab"))
     actual = os.environ.get("CODEX_HOME")
     if not actual or os.path.realpath(actual) != expected or not os.path.isdir(expected):
@@ -1241,6 +1273,8 @@ def main():
             GOAL_EVENTS = nexus_goal_events.GoalEvents(directory,GOALS,HEARTBEAT,core_allowed,LOCK)
         if os.environ.get("NEXUS_PROJECTS_ENABLED") == "1":
             PROJECTS = nexus_projects.Projects(SKILL_ROOT,os.path.expanduser("~/nexus-builder/projects-v1"))
+            if os.environ.get("NEXUS_CODE_EDITS_ENABLED") == "1":
+                CODE_ENGINE = nexus_code_engine.CodeEngine(PROJECTS,core_allowed)
         server.timeout = 1
         print("NEXUS V0.20 LAB BRIDGE: 127.0.0.1:18765", flush=True)
         if PAIRING is None:
